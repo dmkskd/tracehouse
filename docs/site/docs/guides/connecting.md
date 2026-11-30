@@ -65,6 +65,8 @@ Grants are only one of the two requirements. A feature the connecting user has a
 
 ### Object browser
 
+For navigation, diagram controls, and interpreting configured access answers, see [Object browser](../features/object-browser.mdx).
+
 The object browser reads access and table definitions. Without the access tables it still shows tables and the links between them.
 
 | Table | What it lists for every account and object |

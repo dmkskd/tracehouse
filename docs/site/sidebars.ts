@@ -33,6 +33,7 @@ const sidebars: SidebarsConfig = {
         'features/analytics-query-language',
         'features/events',
         'features/database-explorer',
+        'features/object-browser',
         'features/cluster',
         'features/replication',
         'features/engine-internals',
