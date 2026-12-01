@@ -102,6 +102,7 @@ import {
 } from './timeTravelCoordinates';
 import { defineShareSchema } from '../share/shareSchema';
 import { createUrlWriteEchoes } from '../utils/urlWriteEchoes';
+import { isPinDismissPress } from '../utils/pinDismissal';
 import {
   isRangeCovered,
   mergeCoverage,
@@ -638,15 +639,19 @@ export const TimeTravelPage: React.FC = () => {
 
   // Auto-analyze when params change (debounced)
   const fetchDataTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fetchedMetricModeRef = useRef(metricMode);
   useEffect(() => {
     // Invalidate an in-flight response immediately when its request scope
     // changes, including while the previous request is still loading.
     fetchDataRequestGateRef.current.invalidate();
+    // A metric switch refetches the same window: pin and zoom stay valid
+    const metricSwitch = fetchedMetricModeRef.current !== metricMode;
+    fetchedMetricModeRef.current = metricMode;
     if (services && isConnected) {
       // Clear zoom/pin when user changes time parameters
       if (preserveInitialInspectionRef.current) {
         preserveInitialInspectionRef.current = false;
-      } else {
+      } else if (!metricSwitch) {
         setZoomRange(null);
         setPinnedMs(null);
         if (pendingEventPinRef.current == null) setSelectedEventId(null);
@@ -1007,6 +1012,19 @@ export const TimeTravelPage: React.FC = () => {
 
   const handleUnpin = useCallback(() => setPinnedMs(null), []);
 
+  // A primary press on blank page surface unpins (see isPinDismissPress)
+  const pageRootRef = useRef<HTMLDivElement>(null);
+  const isPinned = pinnedMs !== null;
+  useEffect(() => {
+    if (!isPinned) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const root = pageRootRef.current;
+      if (event.button === 0 && root && isPinDismissPress(event.target, root)) setPinnedMs(null);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [isPinned]);
+
   const handleClearEventSelection = useCallback(() => {
     pendingEventPinRef.current = null;
     setSelectedEventId(null);
@@ -1314,7 +1332,7 @@ export const TimeTravelPage: React.FC = () => {
   );
 
   return (
-    <div style={{ height:'100%', display:'flex', flexDirection:'column', overflow:'hidden', background:'var(--bg-primary)' }}>
+    <div ref={pageRootRef} style={{ height:'100%', display:'flex', flexDirection:'column', overflow:'hidden', background:'var(--bg-primary)' }}>
       {/* Header bar */}
       <div className={`tt-header ${headerStyle}`} style={{ padding:'12px 16px 10px', borderBottom:'1px solid var(--border-primary)', background:'var(--bg-secondary)', flexShrink:0 }}>
         {/* First row: title, stats */}
@@ -1634,7 +1652,7 @@ export const TimeTravelPage: React.FC = () => {
           <RefreshingOverlay active={rowHosts.length > 0 ? splitLoading : isLoading} dim={!isLive}>
           {rowHosts.length > 0 ? (
             /* Per-server view: one chart per selected host */
-            <div ref={chartAnchorRef} style={{ display:'flex', flexDirection:'column', gap:2, position:'relative' }}>
+            <div ref={chartAnchorRef} data-pin-scope style={{ display:'flex', flexDirection:'column', gap:2, position:'relative' }}>
               {/* All rows share one zoom and one pin: one set of chips over the first row */}
               {(pinnedMs !== null || zoomRange !== null) && (
                 <div style={{ position:'absolute', top:8, right:8, zIndex:30, display:'flex', alignItems:'center', gap:6 }}>
@@ -1710,7 +1728,7 @@ export const TimeTravelPage: React.FC = () => {
             </div>
           ) : (
           /* Single chart (Overall selected-host total or one server) */
-          <div ref={chartAnchorRef} style={{
+          <div ref={chartAnchorRef} data-pin-scope style={{
             borderRadius:10, padding:0, background:'var(--bg-secondary)', border:'1px solid var(--border-primary)',
             boxShadow:'0 1px 3px rgba(0,0,0,0.2)', overflow:viewMode === '2d' ? 'visible' : 'hidden', position:'relative',
           }}>
@@ -1773,7 +1791,7 @@ export const TimeTravelPage: React.FC = () => {
 
           {/* Timeline Navigator */}
           {navigatorRange && (
-            <div style={{ marginTop: 12 }}>
+            <div data-pin-scope style={{ marginTop: 12 }}>
               <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:6, fontSize:11, color:'var(--text-muted)' }}>
                 <span style={{ textTransform:'uppercase', letterSpacing:'0.5px' }}>{navigatorHours >= 48 ? `${Math.round(navigatorHours / 24)}d` : navigatorHours >= 24 ? '1d' : `${Math.round(navigatorHours)}h`} Overview</span>
                 <span style={{ color: METRIC_CONFIG[metricMode].color }}>{METRIC_CONFIG[metricMode].label}</span>
@@ -1864,7 +1882,7 @@ export const TimeTravelPage: React.FC = () => {
           */}
 
           {/* Operations */}
-          <div style={{ marginTop:16 }}>
+          <div data-pin-scope style={{ marginTop:16 }}>
             <OperationsTable
               rows={visibleOperationRows}
               counts={operationCounts}
