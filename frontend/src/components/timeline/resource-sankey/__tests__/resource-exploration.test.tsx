@@ -388,11 +388,14 @@ describe('pinned activity exploration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Time range' }));
     expect(screen.queryByRole('group', { name: 'Attribution range' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Time range' })).toHaveTextContent('1m');
-    fireEvent.click(screen.getByRole('button', { name: 'Time range' }));
+    expect(screen.getByRole('button', { name: 'Time range' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Instant' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Range duration' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Attribution range' })).getByRole('button', { name: '5m' }));
     expect(screen.queryByRole('group', { name: 'Attribution range' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Time range' })).toHaveTextContent('5m');
-    fireEvent.click(screen.getByRole('button', { name: 'Time range' }));
+    expect(screen.getByRole('button', { name: 'Time range' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Range duration' }));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('group', { name: 'Attribution range' })).not.toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -514,10 +517,7 @@ describe('pinned activity exploration', () => {
     const loader = vi.fn(async () => ({ data }));
     render(<ResourceExplorationModal data={data} atMs={base + 30000} initialMode="cpu" onLoadResource={loader} onClose={() => {}} />);
     await waitFor(() => expect(screen.queryByText('Loading cpu history and operation samples…')).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'Time range' }));
-    expect(screen.queryByRole('group', { name: 'Attribution range' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Time range' })).toHaveTextContent('1m');
-    fireEvent.click(screen.getByRole('button', { name: 'Time range' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Range duration' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Attribution range' })).getByRole('button', { name: '1h' }));
     await waitFor(() => expect(loader).toHaveBeenLastCalledWith(data, 'cpu', base + 30000, undefined,
       { kind: 'range', startMs: base + 30000 - 1800000, endMs: base + 30000 + 1800000 }));
