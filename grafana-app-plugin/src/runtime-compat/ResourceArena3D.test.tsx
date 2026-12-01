@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ClickHouseContext, type ClickHouseServices } from '@tracehouse/ui-shared';
 import { useMonitoringCapabilitiesStore } from '@frontend/stores/monitoringCapabilitiesStore';
@@ -46,13 +46,13 @@ it('collects arena events in the host bundle and forwards visibility changes', a
       <ResourceArena3D queries={[]} merges={[]} cpuUsage={0} memoryPct={0} hosts={['node-01']} />
     </ClickHouseContext.Provider>,
   );
+  expect(screen.getByText('hidden')).toBeTruthy();
+  expect(getEvents).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button'));
   expect(await screen.findByText('Query OOM')).toBeTruthy();
   expect(getEvents).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     hostname: ['node-01'], availableCapabilities: ['query_log'], origin: 'overview',
   }));
   fireEvent.click(screen.getByRole('button'));
   expect(screen.getByText('hidden')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button'));
-  await waitFor(() => expect(getEvents).toHaveBeenCalledTimes(2));
-  expect(await screen.findByText('Query OOM')).toBeTruthy();
 });
