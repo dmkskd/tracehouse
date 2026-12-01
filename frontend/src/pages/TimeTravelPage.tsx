@@ -57,6 +57,7 @@ import { formatBytes } from '../utils/formatters';
 import { useUserPreferenceStore } from '../stores/userPreferenceStore';
 import { useMonitoringCapabilitiesStore } from '../stores/monitoringCapabilitiesStore';
 import { DocsLink } from '../components/common/DocsLink';
+import { InfoPopover } from '../components/common/InfoPopover';
 import { BackLink } from '../components/common/BackLink';
 import { OperationsMenu } from '../components/timeline/OperationsMenu';
 import { TrackingStrip } from '../components/timeline/TrackingStrip';
@@ -1316,137 +1317,22 @@ export const TimeTravelPage: React.FC = () => {
     <div style={{ height:'100%', display:'flex', flexDirection:'column', overflow:'hidden', background:'var(--bg-primary)' }}>
       {/* Header bar */}
       <div className={`tt-header ${headerStyle}`} style={{ padding:'12px 16px 10px', borderBottom:'1px solid var(--border-primary)', background:'var(--bg-secondary)', flexShrink:0 }}>
-        <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:12 }}>
+        {/* First row: title, stats */}
+        <div className="tt-title-row">
           <div style={{ display:'flex', alignItems:'center', gap:12 }}>
             <BackLink from={cameFrom} />
             <h2 style={{ color:'var(--text-primary)', fontSize:18, fontWeight:600, margin:0 }}>Time Travel</h2>
             <DocsLink path="/features/time-travel" />
-            <span style={{ color:'var(--text-muted)', fontSize:12 }}>Hover to inspect · Click to pin · Drag to zoom</span>
+            <InfoPopover id="time-travel-help" label="How to use the chart" title="Hover to inspect · Click to pin · Drag to zoom" align="left">
+              <ul style={{ margin:0 }}>
+                <li><strong>Hover</strong> to inspect</li>
+                <li><strong>Click</strong> to pin</li>
+                <li><strong>Drag</strong> to zoom</li>
+              </ul>
+            </InfoPopover>
           </div>
-
-          {/* Right side: Time range picker */}
-          <div style={{ display:'flex', alignItems:'center', gap:8 }}>
-            {/* Overview span: presets and a custom range in one control */}
-            <div className="tracehouse-compact-select-control" style={{ display:'flex', alignItems:'center', gap:0, background:'var(--bg-tertiary)', borderRadius:6, border:'1px solid var(--border-primary)', position:'relative' }}>
-              <span className="tracehouse-compact-select-label">Overview</span>
-              <select className="tracehouse-compact-native-select" value={selectedTimeRange} title="Time span of the overview strip under the chart"
-                onChange={e => e.target.value === 'Custom' ? handleCustomToggle() : handleTimeRangeChange(e.target.value)} style={{ minWidth:90 }}>
-                {TIME_RANGES.map(r => <option key={r.label} value={r.label}>Last {r.label}</option>)}
-                <option value="Custom">{selectedTimeRange === 'Custom' && customStartTime && customEndTime ? formatCustomRange(customStartTime, customEndTime) : 'Custom…'}</option>
-              </select>
-              {selectedTimeRange === 'Custom' && !showCustomPopover && (
-                <button type="button" onClick={handleCustomToggle} aria-label="Edit custom range" title="Edit custom range"
-                  style={{ border:'none', background:'transparent', color:'var(--text-muted)', cursor:'pointer', padding:'0 8px', fontSize:12 }}>✎</button>
-              )}
-              {/* Custom range popover — drops below the tab bar */}
-              {showCustomPopover && (
-                <div ref={customPopoverRef} style={{
-                  position:'absolute', top:'calc(100% + 6px)', left:0, zIndex:100,
-                  background:'var(--bg-secondary)', border:'1px solid var(--border-primary)',
-                  borderRadius:8, padding:'10px 12px', boxShadow:'0 4px 16px rgba(0,0,0,0.25)',
-                  display:'flex', flexDirection:'column', gap:8, width:480,
-                }}>
-                  {/* From / To / Apply row */}
-                  <div style={{ display:'flex', alignItems:'center', gap:6 }}>
-                    <label style={{ fontSize:9, fontWeight:600, color:'var(--text-muted)' }}>From</label>
-                    <input type="datetime-local" value={customStartTime || ''} onChange={e => setCustomStartTime(e.target.value)}
-                      style={{ flex:1, padding:'4px 8px', fontSize:11, borderRadius:4, border:'1px solid var(--border-primary)', background:'var(--bg-card)', color:'var(--text-primary)', fontFamily:"'Share Tech Mono',monospace" }} />
-                    <label style={{ fontSize:9, fontWeight:600, color:'var(--text-muted)' }}>To</label>
-                    <input type="datetime-local" value={customEndTime || ''} onChange={e => setCustomEndTime(e.target.value)}
-                      style={{ flex:1, padding:'4px 8px', fontSize:11, borderRadius:4, border:'1px solid var(--border-primary)', background:'var(--bg-card)', color:'var(--text-primary)', fontFamily:"'Share Tech Mono',monospace" }} />
-                    <button onClick={handleCustomApply} disabled={!customStartTime || !customEndTime}
-                      style={{
-                        padding:'4px 12px', fontSize:10, fontWeight:600, borderRadius:5, border:'none',
-                        cursor: customStartTime && customEndTime ? 'pointer' : 'not-allowed',
-                        background: customStartTime && customEndTime ? 'rgba(88,166,255,0.9)' : 'transparent',
-                        color: customStartTime && customEndTime ? '#fff' : 'var(--text-muted)',
-                        transition:'all 0.15s ease', whiteSpace:'nowrap',
-                      }}>
-                      Apply
-                    </button>
-                  </div>
-                  {/* Slider zoom presets — controls track width, not selection */}
-                  <div style={{ display:'flex', gap:2, padding:2, borderRadius:6, background:'var(--bg-card)', alignSelf:'center' }}>
-                    {CUSTOM_RANGE_PRESETS.map(p => (
-                      <button key={p.label} onClick={() => setSliderZoomMs(p.ms)}
-                        style={{
-                          padding:'3px 10px', fontSize:10, fontWeight:600, border:'none', borderRadius:5, cursor:'pointer',
-                          fontFamily:"'Share Tech Mono',monospace",
-                          background: sliderZoomMs === p.ms ? 'var(--bg-primary)' : 'transparent',
-                          color: sliderZoomMs === p.ms ? 'var(--text-primary)' : 'var(--text-muted)',
-                          boxShadow: sliderZoomMs === p.ms ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
-                          transition:'all 0.15s ease',
-                        }}>
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                  {/* Scrubber slider — track spans sliderZoomMs ending at now, handles set From/To */}
-                  <RangeSlider
-                    rangeStartMs={Date.now() - sliderZoomMs} rangeEndMs={Date.now()}
-                    start={customStartTime || ''} end={customEndTime || ''}
-                    onStartChange={setCustomStartTime} onEndChange={setCustomEndTime}
-                    accentRgb="88, 166, 255"
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Window size selector */}
-            <div className="tracehouse-compact-select-control" style={{ display:'flex', alignItems:'center', gap:0, background:'var(--bg-tertiary)', borderRadius:6, border:'1px solid var(--border-primary)', overflow:'hidden' }}>
-              <span className="tracehouse-compact-select-label">Chart</span>
-              <select className="tracehouse-compact-native-select" value={windowSec} onChange={(e) => setWindowSec(Number(e.target.value))} title="Time span of the main chart"
-                style={{ minWidth:60 }}>
-                {WINDOW_SIZES.map(w => <option key={w.sec} value={w.sec}>{w.label}</option>)}
-              </select>
-            </div>
-
-            <OperationsMenu activityLimit={activityLimit} onActivityLimit={setActivityLimit}
-              includeRunning={includeRunning} onIncludeRunning={setIncludeRunning} isLive={isLive} metric={metricMode} />
-
-            {!isLive && (
-              <button onClick={() => enterLiveMode()} title="Jump to current time"
-                style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:6, background:'rgba(63,185,80,0.15)', color:'#3fb950', border:'1px solid rgba(63,185,80,0.4)', borderRadius:6, padding:'8px 12px', fontSize:11, cursor:'pointer', fontWeight:500 }}>
-                <span style={{ display:'inline-block', width:6, height:6, borderRadius:'50%', background:'#3fb950' }} />
-                Go Live
-              </button>
-            )}
-
-            {/* Refresh: now, and automatically while live */}
-            <div role="group" aria-label="Refresh" style={{ display:'flex', alignItems:'stretch', border:'1px solid var(--border-primary)', borderRadius:6, overflow:'hidden', background:'var(--bg-tertiary)' }}>
-              <button onClick={fetchData} disabled={isLoading} title="Refresh now" aria-label="Refresh now"
-                style={{ background:'transparent', color:'var(--text-primary)', border:'none', padding:'6px 12px', fontSize:14, cursor:'pointer', opacity: isLoading ? 0.5 : 1, fontFamily:'monospace' }}>
-                {isLoading ? '⋯' : '↻'}
-              </button>
-              <button onClick={() => setAutoRefresh(!autoRefresh)} aria-pressed={autoRefresh}
-                title={autoRefresh ? 'Auto-refresh on while live. Click to pause' : 'Auto-refresh off. Click to refresh automatically while live'}
-                style={{
-                  display:'flex', alignItems:'center', gap:6, border:'none', borderLeft:'1px solid var(--border-primary)',
-                  background: autoRefresh ? 'rgba(63,185,80,0.1)' : 'transparent', color: autoRefresh ? '#3fb950' : 'var(--text-muted)',
-                  padding:'6px 10px', fontSize:11, cursor:'pointer', fontWeight: autoRefresh ? 500 : 400,
-                }}>
-                {autoRefresh && <span style={{ display:'inline-block', width:6, height:6, borderRadius:'50%', background:'#3fb950', animation:`${pulseAnimation} 1.5s ease-in-out infinite` }} />}
-                Auto
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Second row: Host selector, stats */}
-        <div className={`tt-toolbar${clusterHosts.length <= 1 ? ' tt-toolbar-single' : ''}`}>
-          {clusterHosts.length > 1 && (
-            <TimeTravelControls
-              hosts={clusterHosts}
-              selectedHosts={selectedHosts}
-              onSelectedHostsChange={setSelectedHosts}
-              perServerView={perServerView}
-              onPerServerViewChange={setPerServerView}
-              splitAvailable={viewMode === '2d'}
-            />
-          )}
           {data && (
             <div className="tt-summary">
-              {clusterHosts.length > 1 && <span className="tt-summary-divider" aria-hidden="true" />}
               <MetricStrip
                 ariaLabel="Time Travel summary"
                 style={{ minWidth:0, minHeight:42, gap:'8px 12px' }}
@@ -1521,6 +1407,122 @@ export const TimeTravelPage: React.FC = () => {
               </MetricStrip>
             </div>
           )}
+        </div>
+
+        {/* Second row: all controls */}
+        <div className="tt-toolbar">
+          {clusterHosts.length > 1 && (
+            <TimeTravelControls
+              hosts={clusterHosts}
+              selectedHosts={selectedHosts}
+              onSelectedHostsChange={setSelectedHosts}
+              perServerView={perServerView}
+              onPerServerViewChange={setPerServerView}
+              splitAvailable={viewMode === '2d'}
+            />
+          )}
+          {/* Time range, chart window, operations, refresh */}
+          <div className="tt-range-controls">
+            {/* Overview span: presets and a custom range in one control */}
+            <div className="tracehouse-compact-select-control tt-range-item" style={{ position:'relative' }}>
+              <span className="tracehouse-compact-select-label">Overview</span>
+              <select className="tracehouse-compact-native-select" value={selectedTimeRange} title="Time span of the overview strip under the chart"
+                onChange={e => e.target.value === 'Custom' ? handleCustomToggle() : handleTimeRangeChange(e.target.value)} style={{ minWidth:90 }}>
+                {TIME_RANGES.map(r => <option key={r.label} value={r.label}>Last {r.label}</option>)}
+                <option value="Custom">{selectedTimeRange === 'Custom' && customStartTime && customEndTime ? formatCustomRange(customStartTime, customEndTime) : 'Custom…'}</option>
+              </select>
+              {selectedTimeRange === 'Custom' && !showCustomPopover && (
+                <button type="button" className="tt-range-edit" onClick={handleCustomToggle} aria-label="Edit custom range" title="Edit custom range">✎</button>
+              )}
+              {/* Custom range popover — drops below the tab bar */}
+              {showCustomPopover && (
+                <div ref={customPopoverRef} style={{
+                  position:'absolute', top:'calc(100% + 6px)', left:0, zIndex:100,
+                  background:'var(--bg-secondary)', border:'1px solid var(--border-primary)',
+                  borderRadius:8, padding:'10px 12px', boxShadow:'0 4px 16px rgba(0,0,0,0.25)',
+                  display:'flex', flexDirection:'column', gap:8, width:480,
+                }}>
+                  {/* From / To / Apply row */}
+                  <div style={{ display:'flex', alignItems:'center', gap:6 }}>
+                    <label style={{ fontSize:9, fontWeight:600, color:'var(--text-muted)' }}>From</label>
+                    <input type="datetime-local" value={customStartTime || ''} onChange={e => setCustomStartTime(e.target.value)}
+                      style={{ flex:1, padding:'4px 8px', fontSize:11, borderRadius:4, border:'1px solid var(--border-primary)', background:'var(--bg-card)', color:'var(--text-primary)', fontFamily:"'Share Tech Mono',monospace" }} />
+                    <label style={{ fontSize:9, fontWeight:600, color:'var(--text-muted)' }}>To</label>
+                    <input type="datetime-local" value={customEndTime || ''} onChange={e => setCustomEndTime(e.target.value)}
+                      style={{ flex:1, padding:'4px 8px', fontSize:11, borderRadius:4, border:'1px solid var(--border-primary)', background:'var(--bg-card)', color:'var(--text-primary)', fontFamily:"'Share Tech Mono',monospace" }} />
+                    <button onClick={handleCustomApply} disabled={!customStartTime || !customEndTime}
+                      style={{
+                        padding:'4px 12px', fontSize:10, fontWeight:600, borderRadius:5, border:'none',
+                        cursor: customStartTime && customEndTime ? 'pointer' : 'not-allowed',
+                        background: customStartTime && customEndTime ? 'rgba(88,166,255,0.9)' : 'transparent',
+                        color: customStartTime && customEndTime ? '#fff' : 'var(--text-muted)',
+                        transition:'all 0.15s ease', whiteSpace:'nowrap',
+                      }}>
+                      Apply
+                    </button>
+                  </div>
+                  {/* Slider zoom presets — controls track width, not selection */}
+                  <div style={{ display:'flex', gap:2, padding:2, borderRadius:6, background:'var(--bg-card)', alignSelf:'center' }}>
+                    {CUSTOM_RANGE_PRESETS.map(p => (
+                      <button key={p.label} onClick={() => setSliderZoomMs(p.ms)}
+                        style={{
+                          padding:'3px 10px', fontSize:10, fontWeight:600, border:'none', borderRadius:5, cursor:'pointer',
+                          fontFamily:"'Share Tech Mono',monospace",
+                          background: sliderZoomMs === p.ms ? 'var(--bg-primary)' : 'transparent',
+                          color: sliderZoomMs === p.ms ? 'var(--text-primary)' : 'var(--text-muted)',
+                          boxShadow: sliderZoomMs === p.ms ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                          transition:'all 0.15s ease',
+                        }}>
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  {/* Scrubber slider — track spans sliderZoomMs ending at now, handles set From/To */}
+                  <RangeSlider
+                    rangeStartMs={Date.now() - sliderZoomMs} rangeEndMs={Date.now()}
+                    start={customStartTime || ''} end={customEndTime || ''}
+                    onStartChange={setCustomStartTime} onEndChange={setCustomEndTime}
+                    accentRgb="88, 166, 255"
+                  />
+                </div>
+              )}
+            </div>
+            <span className="tt-range-divider" aria-hidden="true" />
+
+            {/* Window size selector */}
+            <div className="tracehouse-compact-select-control tt-range-item">
+              <span className="tracehouse-compact-select-label">Chart</span>
+              <select className="tracehouse-compact-native-select" value={windowSec} onChange={(e) => setWindowSec(Number(e.target.value))} title="Time span of the main chart"
+                style={{ minWidth:60 }}>
+                {WINDOW_SIZES.map(w => <option key={w.sec} value={w.sec}>{w.label}</option>)}
+              </select>
+            </div>
+            <span className="tt-range-divider" aria-hidden="true" />
+
+            <OperationsMenu activityLimit={activityLimit} onActivityLimit={setActivityLimit}
+              includeRunning={includeRunning} onIncludeRunning={setIncludeRunning} isLive={isLive} metric={metricMode} />
+
+            <span className="tt-range-divider" aria-hidden="true" />
+
+            {!isLive && (
+              <button type="button" className="tt-go-live" onClick={() => enterLiveMode()} title="Jump to current time">
+                <span className="tt-live-dot" />
+                Go Live
+              </button>
+            )}
+
+            {/* Refresh: now, and automatically while live */}
+            <div className="tt-refresh" role="group" aria-label="Refresh">
+              <button type="button" onClick={fetchData} disabled={isLoading} title="Refresh now" aria-label="Refresh now">
+                {isLoading ? '⋯' : '↻'}
+              </button>
+              <button type="button" className="tt-auto" onClick={() => setAutoRefresh(!autoRefresh)} aria-pressed={autoRefresh}
+                title={autoRefresh ? 'Auto-refresh on while live. Click to pause' : 'Auto-refresh off. Click to refresh automatically while live'}>
+                {autoRefresh && <span className="tt-live-dot" style={{ animation:`${pulseAnimation} 1.5s ease-in-out infinite` }} />}
+                Auto
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
