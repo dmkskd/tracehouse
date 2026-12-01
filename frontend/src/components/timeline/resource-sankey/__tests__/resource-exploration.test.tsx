@@ -430,18 +430,18 @@ describe('pinned activity exploration', () => {
     const loader = vi.fn(async (_source: MemoryTimeline, mode: string) => mode === 'memory'
       ? new Promise<{ data: MemoryTimeline }>(resolve => { finishMemory = resolve; }) : { data: original });
     render(<ResourceExplorationModal data={original} atMs={base + 30000} initialMode="cpu" onLoadResource={loader} onClose={() => {}} />);
-    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('group', { name: 'CPU comparison' })).not.toHaveTextContent('Loading…'));
     fireEvent.change(screen.getByRole('combobox', { name: 'Resource' }), { target: { value: 'memory' } });
-    expect(screen.getByRole('status')).toHaveTextContent('Loading memory history');
+    expect(screen.getByRole('group', { name: 'Memory comparison' })).toHaveTextContent('Loading…');
     await act(async () => { finishMemory({ data: fixture() }); });
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Memory comparison' })).not.toHaveTextContent('Loading…');
     expect(screen.getByRole('dialog')).toHaveTextContent('800 B');
     fireEvent.change(screen.getByRole('combobox', { name: 'Resource' }), { target: { value: 'cpu' } });
-    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('group', { name: 'CPU comparison' })).not.toHaveTextContent('Loading…'));
     fireEvent.change(screen.getByRole('combobox', { name: 'Resource' }), { target: { value: 'memory' } });
-    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Memory comparison' })).toHaveTextContent('Loading…');
     fireEvent.change(screen.getByRole('combobox', { name: 'Resource' }), { target: { value: 'cpu' } });
-    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('group', { name: 'CPU comparison' })).not.toHaveTextContent('Loading…'));
     await act(async () => { finishMemory({ data: fixture() }); });
     expect(screen.getByRole('combobox', { name: 'Resource' })).toHaveValue('cpu');
   });
@@ -516,12 +516,12 @@ describe('pinned activity exploration', () => {
     const data = fixture();
     const loader = vi.fn(async () => ({ data }));
     render(<ResourceExplorationModal data={data} atMs={base + 30000} initialMode="cpu" onLoadResource={loader} onClose={() => {}} />);
-    await waitFor(() => expect(screen.queryByText('Loading cpu history and operation samples…')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('group', { name: 'CPU comparison' })).not.toHaveTextContent('Loading…'));
     fireEvent.click(screen.getByRole('button', { name: 'Range duration' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Attribution range' })).getByRole('button', { name: '1h' }));
     await waitFor(() => expect(loader).toHaveBeenLastCalledWith(data, 'cpu', base + 30000, undefined,
       { kind: 'range', startMs: base + 30000 - 1800000, endMs: base + 30000 + 1800000 }));
-    await waitFor(() => expect(screen.queryByText('Loading cpu history and operation samples…')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('group', { name: 'CPU comparison' })).not.toHaveTextContent('Loading…'));
     expect(screen.getByRole('group', { name: 'CPU comparison' })).toHaveTextContent('Server / capacity');
     expect(screen.queryByText(/Shares of accumulated/)).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Resource attribution flow' })).toHaveTextContent('100%');

@@ -227,7 +227,6 @@ export function ResourceExplorationModal({ data, atMs, initialMode, hiddenCatego
       </div>
         </div>
       </div>
-      {loading && <div className="notice" role="status"><LoadingSpinner /> Loading {METRIC_CONFIG[mode].label.toLowerCase()} history and operation samples…</div>}
       {loadError && <div className="notice" role="alert">Could not load this resource: {loadError} <button className="resource-action" onClick={retry}>Retry</button></div>}
       {samplingWarning && <div className="notice">{samplingWarning}</div>}
       <div className="time-toolbar">
