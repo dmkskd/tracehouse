@@ -1,6 +1,8 @@
 import {
   DISTRIBUTED_FAILURE_STATUS_LABELS,
+  describeFailureStatus,
   remoteExecutionNoun,
+  type DistributedFailureDetail,
   type DistributedFailureStatus,
   topologyEventHeadline,
   type DistributedExecutionFlowEventKind,
@@ -25,19 +27,29 @@ export const INSERT_COLOR = '#db6d28';
 export const ERROR_COLOR = '#f85149';
 export const CANCELLED_COLOR = '#8b949e';
 
-/** Glyph beside a failed, downstream-failed or cancelled execution; empty when it completed. */
+/** Glyph beside a failed or cancelled execution. A propagated one is marked by colour alone. */
 export const FAILURE_STATUS_MARKERS: Record<DistributedFailureStatus, string> = {
   failed: '✗',
-  downstream_failure: '↑',
+  propagated: '',
   cancelled: '⊘',
   completed: '',
 };
 
 /** Text colour for a failure status. The error path is red; cancelled is muted. */
 export function failureStatusColor(status: DistributedFailureStatus): string {
-  if (status === 'failed' || status === 'downstream_failure') return ERROR_COLOR;
+  if (status === 'failed' || status === 'propagated') return ERROR_COLOR;
   if (status === 'cancelled') return CANCELLED_COLOR;
   return 'var(--text-muted)';
+}
+
+/** Hover rows for a failure: what the status means, and the error text. None when it completed. */
+export function failureFacts(detail: DistributedFailureDetail | undefined): { label: string; value: string }[] {
+  const status = detail && describeFailureStatus(detail);
+  if (!detail || !status) return [];
+  return [
+    { label: 'status', value: status },
+    ...(detail.message ? [{ label: 'error', value: detail.message }] : []),
+  ];
 }
 
 /** Status label for a node caption, or undefined when the execution completed. */

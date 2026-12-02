@@ -8,12 +8,12 @@
  * views can show where the error started instead of painting every row red.
  */
 
-export type DistributedFailureStatus = 'failed' | 'downstream_failure' | 'cancelled' | 'completed';
+export type DistributedFailureStatus = 'failed' | 'propagated' | 'cancelled' | 'completed';
 
 /** Display names, kept in one place so a status can be renamed without touching the views. */
 export const DISTRIBUTED_FAILURE_STATUS_LABELS: Record<DistributedFailureStatus, string> = {
   failed: 'Failed',
-  downstream_failure: 'Downstream failure',
+  propagated: 'Propagated',
   cancelled: 'Cancelled',
   completed: 'Completed',
 };
@@ -34,21 +34,20 @@ export interface DistributedFailureInput {
   exception?: string;
 }
 
-export interface DistributedFailureOrigin {
-  /** Set when the execution that failed has a query_log row in the input. */
-  queryId?: string;
-  /** Host where the error started: the execution's host, or the last hop of a received error. */
-  hostname: string;
+export interface DistributedFailureDetail {
+  status: DistributedFailureStatus;
   code?: number;
-  /** The error text without the code prefix, the forwarding hops and the stack trace. */
-  message: string;
+  /** For a propagated error, the host it came from (the nearest hop), as ClickHouse named it. */
+  receivedFrom?: string;
+  /** The error text without code prefix, hops, error name or stack trace. */
+  message?: string;
 }
 
 export interface DistributedFailureReport {
   /** Status of one execution; executions not in the input are completed. */
   statusOf: (queryId: string, hostname: string) => DistributedFailureStatus;
-  /** Where the error started. Undefined when nothing failed. */
-  origin?: DistributedFailureOrigin;
+  /** Status, code, source host and message of one execution. */
+  detailOf: (queryId: string, hostname: string) => DistributedFailureDetail;
   /** Number of executions per status. */
   counts: Record<DistributedFailureStatus, number>;
 }
@@ -95,77 +94,50 @@ export function distributedErrorMessage(exception: string): string {
     .trim();
 }
 
-function statusOfInput(input: DistributedFailureInput): DistributedFailureStatus {
+function detailOfInput(input: DistributedFailureInput): DistributedFailureDetail {
   const code = exceptionCodeOf(input);
-  if (!code && !input.exception) return 'completed';
-  if (code != null && CANCELLATION_EXCEPTION_CODES.has(code)) return 'cancelled';
-  if (receivedFromHosts(input.exception).length > 0) return 'downstream_failure';
-  return 'failed';
+  if (!code && !input.exception) return { status: 'completed' };
+  const message = input.exception ? distributedErrorMessage(input.exception) : undefined;
+  if (code != null && CANCELLATION_EXCEPTION_CODES.has(code)) return { status: 'cancelled', code, message };
+  const hops = receivedFromHosts(input.exception);
+  if (hops.length > 0) return { status: 'propagated', code, receivedFrom: hops[0], message };
+  return { status: 'failed', code, message };
 }
 
 /**
  * Classifies every execution of one distributed query. A failed execution
- * raised the error itself; a downstream failure received it from a child; a
+ * raised the error itself; a propagated one received it from a child; a
  * cancelled one was stopped by its caller.
  */
 export function classifyDistributedFailures(executions: DistributedFailureInput[]): DistributedFailureReport {
-  const statusByKey = new Map<string, DistributedFailureStatus>();
+  const detailByKey = new Map<string, DistributedFailureDetail>();
   const counts: Record<DistributedFailureStatus, number> = {
-    failed: 0, downstream_failure: 0, cancelled: 0, completed: 0,
+    failed: 0, propagated: 0, cancelled: 0, completed: 0,
   };
   for (const execution of executions) {
-    const status = statusOfInput(execution);
-    statusByKey.set(executionKey(execution.queryId, execution.hostname), status);
-    counts[status] += 1;
+    const detail = detailOfInput(execution);
+    detailByKey.set(executionKey(execution.queryId, execution.hostname), detail);
+    counts[detail.status] += 1;
   }
-
-  const failed = executions.find(execution => statusOfInput(execution) === 'failed');
-  let origin: DistributedFailureOrigin | undefined;
-  if (failed) {
-    origin = {
-      queryId: failed.queryId,
-      hostname: failed.hostname,
-      code: exceptionCodeOf(failed),
-      message: distributedErrorMessage(failed.exception ?? ''),
-    };
-  } else {
-    // The execution that raised the error has no row here (query_log not
-    // flushed, or a host outside the input). The received error still names
-    // its host and carries its text.
-    const downstream = executions.find(execution => statusOfInput(execution) === 'downstream_failure');
-    const hops = receivedFromHosts(downstream?.exception);
-    if (downstream && hops.length > 0) {
-      origin = {
-        hostname: hops[hops.length - 1],
-        code: exceptionCodeOf(downstream),
-        message: distributedErrorMessage(downstream.exception ?? ''),
-      };
-    }
-  }
+  const detailOf = (queryId: string, hostname: string): DistributedFailureDetail =>
+    detailByKey.get(executionKey(queryId, hostname)) ?? { status: 'completed' };
 
   return {
-    statusOf: (queryId, hostname) => statusByKey.get(executionKey(queryId, hostname)) ?? 'completed',
-    origin,
+    statusOf: (queryId, hostname) => detailOf(queryId, hostname).status,
+    detailOf,
     counts,
   };
 }
 
 /**
- * Headline for a failed distributed query, e.g.
- * "Failed: Shard 1 replica on ch-s1r2 · code 241 · 2 downstream failures · 3 cancelled".
- * The error text is left out: it is long, and the origin carries it.
- * `participant` names the origin in the caller's terms (role and host).
+ * What a status means for one execution, for a hover row, e.g.
+ * "Propagated · error from ch-s1r2 (code 241)". Undefined when it completed.
  */
-export function describeDistributedFailure(report: DistributedFailureReport, participant: string): string | undefined {
-  const { origin, counts } = report;
-  if (!origin) return undefined;
-  const parts = [`${DISTRIBUTED_FAILURE_STATUS_LABELS.failed}: ${participant}`];
-  if (origin.code != null) parts.push(`code ${origin.code}`);
-  if (counts.downstream_failure > 0) {
-    parts.push(`${counts.downstream_failure} ${DISTRIBUTED_FAILURE_STATUS_LABELS.downstream_failure.toLowerCase()}${counts.downstream_failure === 1 ? '' : 's'}`);
-  }
-  if (counts.cancelled > 0) {
-    parts.push(`${counts.cancelled} ${DISTRIBUTED_FAILURE_STATUS_LABELS.cancelled.toLowerCase()}`);
-  }
-  return parts.join(' · ');
+export function describeFailureStatus(detail: DistributedFailureDetail): string | undefined {
+  const code = detail.code != null ? ` (code ${detail.code})` : '';
+  const label = DISTRIBUTED_FAILURE_STATUS_LABELS[detail.status];
+  if (detail.status === 'failed') return `${label} · raised the error${code}`;
+  if (detail.status === 'propagated') return `${label} · error from ${detail.receivedFrom}${code}`;
+  if (detail.status === 'cancelled') return `${label} · stopped by its caller${code}`;
+  return undefined;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyDistributedFailures, describeDistributedFailure } from '../distributed-failure.js';
+import { classifyDistributedFailures, describeFailureStatus } from '../distributed-failure.js';
 
 // Shapes taken from a parallel-replicas SELECT on a 2x2 cluster (26.9) where
 // the shard 1 reader on ch-s1r2 was stopped by the memory limit.
@@ -10,7 +10,6 @@ const INITIATOR_EXCEPTION = `Code: 241. DB::Exception: Received from ch-s1r1:900
 const ABORTED = 'Code: 236. DB::NetException: Client has dropped the connection, cancel the query. (ABORTED) (version 26.9.7.9 (official build))';
 
 const executions = [
-  // The coordinator row carries only the message, so its code comes from the text.
   { queryId: 'root', hostname: 'ch-s1r2.svc.local', exception: INITIATOR_EXCEPTION },
   { queryId: 's1-leader', hostname: 'ch-s1r1', exceptionCode: 241, exception: SHARD_LEADER_EXCEPTION },
   { queryId: 's1-reader-a', hostname: 'ch-s1r1', exceptionCode: 236, exception: ABORTED },
@@ -24,35 +23,24 @@ describe('classifyDistributedFailures', () => {
     const report = classifyDistributedFailures(executions);
 
     expect(report.statusOf('s1-reader-b', 'ch-s1r2')).toBe('failed');
-    expect(report.statusOf('s1-leader', 'ch-s1r1')).toBe('downstream_failure');
+    expect(report.statusOf('s1-leader', 'ch-s1r1')).toBe('propagated');
     // Same host, matched by short name.
-    expect(report.statusOf('root', 'ch-s1r2')).toBe('downstream_failure');
+    expect(report.statusOf('root', 'ch-s1r2')).toBe('propagated');
     expect(report.statusOf('s1-reader-a', 'ch-s1r1')).toBe('cancelled');
     expect(report.statusOf('s2-leader', 'ch-s2r1')).toBe('cancelled');
     expect(report.statusOf('s2-scalar', 'ch-s2r2')).toBe('completed');
-    expect(report.counts).toEqual({ failed: 1, downstream_failure: 2, cancelled: 2, completed: 1 });
-    expect(report.origin).toEqual({
-      queryId: 's1-reader-b',
-      hostname: 'ch-s1r2',
-      code: 241,
-      message: OOM,
-    });
-    expect(describeDistributedFailure(report, 'Shard 1 replica on ch-s1r2')).toBe(
-      'Failed: Shard 1 replica on ch-s1r2 · code 241 · 2 downstream failures · 2 cancelled',
-    );
+    expect(report.counts).toEqual({ failed: 1, propagated: 2, cancelled: 2, completed: 1 });
   });
 
-  it('takes the origin from the last hop when the failing execution has no row', () => {
-    const report = classifyDistributedFailures(executions.filter(execution => execution.queryId !== 's1-reader-b'));
+  it('describes each status with its code and, when propagated, the nearest hop', () => {
+    const report = classifyDistributedFailures(executions);
 
-    expect(report.counts.failed).toBe(0);
-    expect(report.origin).toEqual({ hostname: 'ch-s1r2', code: 241, message: OOM });
-  });
-
-  it('reports no origin when every execution completed', () => {
-    const report = classifyDistributedFailures([{ queryId: 'root', hostname: 'a', exceptionCode: 0, exception: '' }]);
-
-    expect(report.origin).toBeUndefined();
-    expect(describeDistributedFailure(report, 'x')).toBeUndefined();
+    expect(report.detailOf('s1-reader-b', 'ch-s1r2')).toEqual({ status: 'failed', code: 241, message: OOM });
+    expect(describeFailureStatus(report.detailOf('s1-reader-b', 'ch-s1r2'))).toBe('Failed · raised the error (code 241)');
+    // The coordinator row carries only the message, so its code comes from the text.
+    expect(describeFailureStatus(report.detailOf('root', 'ch-s1r2'))).toBe('Propagated · error from ch-s1r1 (code 241)');
+    expect(describeFailureStatus(report.detailOf('s1-leader', 'ch-s1r1'))).toBe('Propagated · error from ch-s1r2 (code 241)');
+    expect(describeFailureStatus(report.detailOf('s2-leader', 'ch-s2r1'))).toBe('Cancelled · stopped by its caller (code 236)');
+    expect(describeFailureStatus(report.detailOf('s2-scalar', 'ch-s2r2'))).toBeUndefined();
   });
 });

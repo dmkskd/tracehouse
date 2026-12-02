@@ -14,7 +14,7 @@ import {
   threadTimeContext,
   topologyRoleTitle,
   TIME_BREAKDOWN_EVENTS,
-  type DistributedFailureStatus,
+  type DistributedFailureDetail,
   type DistributedTopology,
 } from '@tracehouse/core';
 import {
@@ -47,6 +47,7 @@ import {
 import {
   COORD_COLOR,
   HOVER_TRANSITION,
+  failureFacts,
   failureStatusCaption,
   failureStatusColor,
   participantColor,
@@ -62,8 +63,8 @@ interface DistributedFlowDiagramProps {
   onNavigate: (queryId: string) => void;
   /** Short display name for a hostname, shared with the timeline view. */
   hostLabel: (hostname: string) => string;
-  /** Failure status of each execution; every execution completed when absent. */
-  failureStatusOf?: (queryId: string, hostname: string) => DistributedFailureStatus;
+  /** Failure detail of each execution; every execution completed when absent. */
+  failureDetailOf?: (queryId: string, hostname: string) => DistributedFailureDetail;
 }
 
 const MUTED_EDGE_COLOR = 'var(--text-muted)';
@@ -199,7 +200,7 @@ export const DistributedFlowDiagram: React.FC<DistributedFlowDiagramProps> = ({
   activeQueryId,
   onNavigate,
   hostLabel,
-  failureStatusOf,
+  failureDetailOf,
 }) => {
   const instanceId = useId().replace(/:/g, '');
   const [zoom, setZoom] = useState(1);
@@ -231,6 +232,10 @@ export const DistributedFlowDiagram: React.FC<DistributedFlowDiagramProps> = ({
     return () => observer.disconnect();
   }, []);
 
+  const failureStatusOf = useMemo(
+    () => failureDetailOf && ((queryId: string, hostname: string) => failureDetailOf(queryId, hostname).status),
+    [failureDetailOf],
+  );
   const diagram = useMemo(
     () => buildDistributedFlowDiagram(topology, { hostLabel, failureStatusOf, availableWidth: panelWidth }),
     [topology, hostLabel, failureStatusOf, panelWidth],
@@ -256,7 +261,7 @@ export const DistributedFlowDiagram: React.FC<DistributedFlowDiagramProps> = ({
         edge.id,
         edge.kind === 'folded_local_read'
           ? MUTED_EDGE_COLOR
-          // The edges into failed and downstream-failed nodes trace the
+          // The edges into failed and propagated nodes trace the
           // error's path from where it started back to the initiator.
           : target && target.failureStatus !== 'completed' && target.failureStatus !== 'cancelled'
             ? failureStatusColor(target.failureStatus)
@@ -305,6 +310,7 @@ export const DistributedFlowDiagram: React.FC<DistributedFlowDiagramProps> = ({
           anchor={hovered!.rect}
           node={hoveredNode}
           profileEvents={profileEventsByNodeId.get(hoveredNode.id)}
+          failure={hoveredNode.isFolded ? undefined : failureDetailOf?.(hoveredNode.queryId, hoveredNode.hostname)}
         />
       )}
       <div style={{ position: 'relative' }}>
@@ -670,7 +676,8 @@ const NodePopover: React.FC<{
   anchor: DOMRect;
   node: DistributedFlowNode;
   profileEvents?: Record<string, number | string | undefined>;
-}> = ({ anchor, node, profileEvents }) => {
+  failure?: DistributedFailureDetail;
+}> = ({ anchor, node, profileEvents, failure }) => {
   const breakdown = useMemo(
     () => computeTimeBreakdown(profileEvents, { wallClockMs: node.metrics.durationMs }),
     [profileEvents, node.metrics.durationMs],
@@ -682,6 +689,7 @@ const NodePopover: React.FC<{
   // from nodeMetricFacts, shared with the timeline's panel so the two views
   // name the same numbers the same way.
   const facts = [
+    ...failureFacts(failure),
     { label: 'query_id', value: node.queryId },
     { label: 'host', value: node.hostname },
     ...(node.shapeLabel ? [{ label: 'query', value: node.shapeLabel }] : []),
