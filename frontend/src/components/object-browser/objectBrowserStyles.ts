@@ -27,6 +27,16 @@ export const page = css`
   .panel { padding: 10px 0 0; border-top: 1px solid var(--border-primary); min-width: 0; }
   .graph { overflow: auto; padding: 10px 4px; max-height: 60vh; }
   .graph-frame { position: relative; }
+  /* Minimap and zoom controls float over the diagram's bottom-right corner, like ZoomControls' sticky anchor. */
+  .graph-navigation { position: sticky; bottom: 0; height: 0; z-index: 10; }
+  .graph-navigation-stack { position: absolute; right: 16px; bottom: 16px; max-width: calc(100% - 32px); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .graph-navigation-stack > [role=group] { position: static; }
+  .graph-overview { box-sizing: border-box; width: 180px; max-width: 100%; padding: 10px; border: 1px solid var(--border-primary); border-radius: 8px; background: var(--bg-secondary); box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .graph-overview svg { display: block; width: 100%; height: 140px; cursor: grab; touch-action: none; overflow: hidden; border-radius: 3px; }
+  .graph-map-lane { fill: var(--bg-tertiary); stroke: color-mix(in srgb, var(--text-muted) 40%, transparent); stroke-width: .6; vector-effect: non-scaling-stroke; }
+  .graph-map-card { fill: var(--text-muted); opacity: .35; }
+  .graph-map-viewport { fill: var(--accent-purple, #9672c9); fill-opacity: .07; stroke: var(--accent-purple, #9672c9); stroke-width: 1; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .graph-overview svg:hover .graph-map-viewport, .graph-overview svg:focus-visible .graph-map-viewport { fill-opacity: .12; stroke-width: 1.5; }
   .wire-layer { position: absolute; inset: 0; pointer-events: none; }
   .lanes { position: relative; display: grid; row-gap: 24px; align-items: start; }
   [data-databases] .lane-items { position: relative; border: 0; background: transparent; overflow: visible; }

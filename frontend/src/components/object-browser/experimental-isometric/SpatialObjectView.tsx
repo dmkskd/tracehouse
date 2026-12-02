@@ -14,6 +14,7 @@ import { ZoomControls } from '../../common/ZoomControls';
 import { CameraControlsMenu } from './CameraControlsMenu';
 import { SceneOverview } from './SceneOverview';
 import type { ObjectGraph } from '@tracehouse/core/services/object-browser';
+import { useUserPreferenceStore } from '../../../stores/userPreferenceStore';
 
 interface Props extends ObjectViewActions {
   model: ObjectViewModel;
@@ -43,7 +44,7 @@ export default function SpatialObjectView({ model, hoverGraph, onHover, highligh
   }, [allGroups, groupLimit, model.selected]);
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [pages, setPages] = useState<ReadonlyMap<string, number>>(new Map());
-  const [showMinimap, setShowMinimap] = useState(true);
+  const showMinimap = useUserPreferenceStore(s => s.objectMinimap);
   const [hovered, setHovered] = useState<string | null>(null);
   // Keys are scoped to this capture's graph by the model. A selected search result
   // is revealed even when its group was collapsed or the group has reached its cap.
@@ -166,7 +167,7 @@ export default function SpatialObjectView({ model, hoverGraph, onHover, highligh
     <ZoomControls name="isometric view" zoom={scale} canZoomOut={scale > MIN_ZOOM} canZoomIn={scale < MAX_ZOOM}
       onZoomOut={zoomOut} onZoomIn={zoomIn} onReset={reset} resetTitle="Reset camera">
       {(model.selected || model.selectedDatabase) && <button onClick={onClear}>Clear selection</button>}
-      {actions}<CameraControlsMenu onReset={reset} showMinimap={showMinimap} onMinimapChange={setShowMinimap} />
+      {actions}<CameraControlsMenu onReset={reset} />
     </ZoomControls>
     </div>
     </div>

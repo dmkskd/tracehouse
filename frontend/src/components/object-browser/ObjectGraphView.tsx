@@ -5,7 +5,8 @@ import { ZoomControls } from '../../components/common/ZoomControls';
 import { EDGE_STYLES, toneStyle, REVOKE_EDGE_STYLE } from './objectStyle';
 import { DIAGRAM_STYLES } from './diagramStyles';
 import { accessConnector, previewWaypoints, type ConnectorLane } from './accessConnector';
-import type { ObjectDiagramStyle } from '../../stores/userPreferenceStore';
+import { useUserPreferenceStore, type ObjectDiagramStyle } from '../../stores/userPreferenceStore';
+import { GraphMinimap } from './GraphMinimap';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BAND_TITLES, databaseOf, catalogPageSize, isGap, isWaypoint, RELATIONSHIPS, type GraphNode, type GraphEdge, type RelationshipFamily, type LayoutColumn, type ObjectCard, type ObjectGraph, isRevokeEdge, edgeCaption } from '@tracehouse/core/services/object-browser';
 
@@ -52,6 +53,8 @@ export function ObjectGraphView({ graph, lineageGraph = graph, hoverLineageGraph
   const style = DIAGRAM_STYLES[diagramStyle];
   const noPathFrom = noPath?.from;
   const root = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const showMinimap = useUserPreferenceStore(s => s.objectMinimap);
   const arrowId = `object-flow-${useId().replace(/:/g, '')}`;
   const [zoom, setZoom] = useState(1);
   const databaseElements = useRef(new Map<string, HTMLButtonElement>());
@@ -218,7 +221,7 @@ export function ObjectGraphView({ graph, lineageGraph = graph, hoverLineageGraph
     {graph.nodes.length > nodes.length && <p className="muted" style={{ margin: '0 0 4px' }}>{nodes.length} of {graph.nodes.length} objects shown</p>}
     {/* Zoom and the page's actions float over the graph's bottom-right corner and stay put while the graph scrolls. */}
     <div className="graph-frame" data-style={diagramStyle}>
-    <div className="graph"><div style={{ width: (lanesWidth + 36) * zoom, height: geometry.height ? geometry.height * zoom : undefined }}><div className="lanes" data-database-layout={!!databases?.items.length || undefined} ref={root} style={{ width: lanesWidth, gridTemplateColumns: `repeat(${shown.length}, ${COLUMN_WIDTH}px)`, columnGap: COLUMN_GAP, transform: `scale(${zoom})`, transformOrigin: 'top left' }}>
+    <div className="graph" ref={scroller}><div style={{ width: (lanesWidth + 36) * zoom, height: geometry.height ? geometry.height * zoom : undefined }}><div className="lanes" data-database-layout={!!databases?.items.length || undefined} ref={root} style={{ width: lanesWidth, gridTemplateColumns: `repeat(${shown.length}, ${COLUMN_WIDTH}px)`, columnGap: COLUMN_GAP, transform: `scale(${zoom})`, transformOrigin: 'top left' }}>
       <svg className="wire-layer" width={geometry.width + 36} height={geometry.height} aria-hidden="true">
         <defs><marker id={arrowId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#26948c" /></marker>
           <mask id={`${arrowId}-cards`} maskUnits="userSpaceOnUse" x={0} y={0} width={geometry.width + 36} height={geometry.height}>
@@ -275,8 +278,12 @@ export function ObjectGraphView({ graph, lineageGraph = graph, hoverLineageGraph
         </div>;
       })}
     </div></div>{caption && <div className="graph-caption">{caption}</div>}</div>
-    <ZoomControls sticky name="object graph" zoom={zoom} canZoomOut={zoom > .5} canZoomIn={zoom < 2}
-      onZoomOut={() => setZoom(value => Math.max(.5, value - .25))} onZoomIn={() => setZoom(value => Math.min(2, value + .25))} onReset={() => setZoom(1)}>{actions}</ZoomControls>
+    <div className="graph-navigation"><div className="graph-navigation-stack">
+      {showMinimap && <GraphMinimap scroller={scroller} content={root} width={geometry.width} height={geometry.height} zoom={zoom}
+        lanes={shown.map((_, i) => ({ x: i * (COLUMN_WIDTH + COLUMN_GAP), y: 0, width: COLUMN_WIDTH, height: geometry.height }))} cards={geometry.occluders} />}
+      <ZoomControls name="object graph" zoom={zoom} canZoomOut={zoom > .5} canZoomIn={zoom < 2}
+        onZoomOut={() => setZoom(value => Math.max(.5, value - .25))} onZoomIn={() => setZoom(value => Math.min(2, value + .25))} onReset={() => setZoom(1)}>{actions}</ZoomControls>
+    </div></div>
     </div>
     {tooltip}
   </>;

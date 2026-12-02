@@ -25,7 +25,6 @@ export const spatialStyles = css`
     background: var(--bg-tertiary); border: 1px solid var(--border-primary); border-radius: 5px; }
   .spatial-camera-actions > button:hover { background: var(--bg-hover, var(--bg-primary)); border-color: var(--text-muted); }
   .spatial-camera-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 12px; border-bottom: 1px solid var(--border-primary); }
-  .spatial-minimap-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }
   .spatial-controls-panel dl { margin: 12px 0; }
   .spatial-controls-panel dl > div { display: grid; grid-template-columns: 55px 1fr; gap: 12px; margin-top: 8px; }
   .spatial-controls-panel dt { color: var(--text-secondary); }

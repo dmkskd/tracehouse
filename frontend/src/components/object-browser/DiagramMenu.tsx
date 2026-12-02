@@ -22,6 +22,8 @@ export function DiagramMenu({ children, graphOptions = true }: { children?: Reac
   const toggleLine = useUserPreferenceStore(s => s.toggleObjectDiagramLine);
   const databaseColumn = useUserPreferenceStore(s => s.objectDatabaseColumn);
   const toggleDatabaseColumn = useUserPreferenceStore(s => s.toggleObjectDatabaseColumn);
+  const minimap = useUserPreferenceStore(s => s.objectMinimap);
+  const toggleMinimap = useUserPreferenceStore(s => s.toggleObjectMinimap);
   useEffect(() => {
     if (!open) return;
     const close = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
@@ -41,6 +43,10 @@ export function DiagramMenu({ children, graphOptions = true }: { children?: Reac
       {graphOptions && <div className="menu-section" role="group" aria-labelledby={`${id}-columns`}><span id={`${id}-columns`} className="menu-heading">Columns</span>
         <label title="Show databases aligned with their tables · Default: off"><input type="checkbox" checked={databaseColumn} onChange={toggleDatabaseColumn} />Show Database</label>
       </div>}
+      {/* Both renderers draw the minimap, so the toggle shows for either view. */}
+      <div className="menu-section" role="group" aria-labelledby={`${id}-navigation`}><span id={`${id}-navigation`} className="menu-heading">Navigation</span>
+        <label title="Overview of a diagram larger than the screen · Default: off"><input type="checkbox" checked={minimap} onChange={toggleMinimap} />Show minimap</label>
+      </div>
       <div className="menu-section" role="group" aria-labelledby={`${id}-lines`}><span id={`${id}-lines`} className="menu-heading">Lines</span>
         {OPTIONS.filter(([name]) => graphOptions || name !== 'route').map(([name, label, hint]) => <label key={name} title={`${hint} · Default: ${OBJECT_DIAGRAM_LINE_DEFAULTS[name] ? 'on' : 'off'}`}>
           <input type="checkbox" checked={lines[name]} onChange={() => toggleLine(name)} />{label}

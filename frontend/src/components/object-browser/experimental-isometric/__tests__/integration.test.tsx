@@ -25,17 +25,18 @@ describe('spatial catalog integration', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Essential lines' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Isometric' }));
     const spatial = await screen.findByRole('region', { name: 'Isometric object catalog' });
+    // The minimap toggle sits in the Diagram menu in both views.
+    const minimapName = 'Catalog minimap. Click or drag to pan; arrow keys to move.';
+    expect(within(spatial).queryByRole('button', { name: minimapName })).toBeNull();
+    fireEvent.click(within(spatial).getByRole('button', { name: 'Diagram' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show minimap' }));
+    expect(within(spatial).getByRole('button', { name: minimapName })).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(within(spatial).queryByRole('button', { name: 'Reset camera', exact: true })).toBeNull();
     fireEvent.click(within(spatial).getByRole('button', { name: 'Controls', exact: true }));
     const controls = screen.getByRole('dialog', { name: 'Camera controls' });
     expect(within(controls).getByText('Shift-drag or middle-drag')).toBeTruthy();
-    const minimapName = 'Catalog minimap. Click or drag to pan; arrow keys to move.';
-    const minimapToggle = within(controls).getByRole('checkbox', { name: 'Show minimap' });
-    expect(within(spatial).getByRole('button', { name: minimapName })).toBeTruthy();
-    fireEvent.click(minimapToggle);
-    expect(within(spatial).queryByRole('button', { name: minimapName })).toBeNull();
-    fireEvent.click(minimapToggle);
-    expect(within(spatial).getByRole('button', { name: minimapName })).toBeTruthy();
+    expect(within(controls).queryByRole('checkbox', { name: 'Show minimap' })).toBeNull();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Camera controls' })).toBeNull();
     expect(document.activeElement).toBe(within(spatial).getByRole('button', { name: 'Controls', exact: true }));

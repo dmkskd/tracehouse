@@ -60,6 +60,8 @@ interface UserPreferenceState {
   setObjectDiagramStyle: (style: ObjectDiagramStyle) => void;
   objectDatabaseColumn: boolean;
   toggleObjectDatabaseColumn: () => void;
+  objectMinimap: boolean;
+  toggleObjectMinimap: () => void;
   objectDiagramLines: ObjectDiagramLines;
   toggleObjectDiagramLine: (name: keyof ObjectDiagramLines) => void;
 }
@@ -97,6 +99,8 @@ export const useUserPreferenceStore = create<UserPreferenceState>()(
       setObjectDiagramStyle: (style) => set({ objectDiagramStyle: style }),
       objectDatabaseColumn: false,
       toggleObjectDatabaseColumn: () => set(state => ({ objectDatabaseColumn: !state.objectDatabaseColumn })),
+      objectMinimap: false,
+      toggleObjectMinimap: () => set(state => ({ objectMinimap: !state.objectMinimap })),
       objectDiagramLines: OBJECT_DIAGRAM_LINE_DEFAULTS,
       toggleObjectDiagramLine: (name) => set(state => ({ objectDiagramLines: { ...state.objectDiagramLines, [name]: !state.objectDiagramLines[name] } })),
     }),
