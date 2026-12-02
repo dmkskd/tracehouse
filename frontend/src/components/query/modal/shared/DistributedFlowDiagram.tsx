@@ -47,7 +47,7 @@ import {
 import {
   COORD_COLOR,
   HOVER_TRANSITION,
-  failureFacts,
+  failurePopoverStatus,
   failureStatusCaption,
   failureStatusColor,
   participantColor,
@@ -689,21 +689,26 @@ const NodePopover: React.FC<{
   // from nodeMetricFacts, shared with the timeline's panel so the two views
   // name the same numbers the same way.
   const facts = [
-    ...failureFacts(failure),
     { label: 'query_id', value: node.queryId },
     { label: 'host', value: node.hostname },
-    ...(node.shapeLabel ? [{ label: 'query', value: node.shapeLabel }] : []),
+    ...(node.shapeLabel ? [{ label: 'tables', value: node.shapeLabel }] : []),
+  ];
+  const metrics = [
     ...nodeMetricFacts(node.metrics),
     ...(node.metrics.rowShare != null
-      ? [{ label: 'share', value: `${pct(node.metrics.rowShare)} of query rows read` }]
+      ? [{ label: 'share of rows read', value: pct(node.metrics.rowShare) }]
       : []),
   ];
 
   return (
     <TimeBreakdownPopover
       anchor={anchor}
-      title={node.isFolded ? 'Folded local read' : nodeRoleLabel(node)}
+      // Named the way the cube is: role, then coordinate.
+      title={node.isFolded ? 'Folded local read' : `${nodeRoleLabel(node)} · ${nodeIdentity(node).label}`}
+      status={failurePopoverStatus(failure)}
       facts={facts}
+      factsHeading="query"
+      metrics={metrics}
       // No thread count here: flow nodes are built from the topology service,
       // whose evidence does not include thread_ids. The thread-time ratio still
       // says whether a wide Parked segment is parallelism or a real block.

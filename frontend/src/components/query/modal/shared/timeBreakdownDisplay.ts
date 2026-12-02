@@ -7,6 +7,7 @@
  */
 
 import type { TimeBreakdown, TimeBreakdownKey, ThreadTimeContext } from '@tracehouse/core';
+import { formatDurationMs } from '../../../../utils/formatters';
 
 /** Work reads warm, waits read cool, the unknown reads grey. */
 export const SEGMENT_COLORS: Record<TimeBreakdownKey, string> = {
@@ -54,16 +55,16 @@ export const SEGMENT_HINTS: Record<TimeBreakdownKey, string> = {
 export function threadTimeNote(context: ThreadTimeContext | undefined): string | undefined {
   if (!context) return undefined;
   const parts: string[] = [];
-  if (context.threads) parts.push(`${context.threads} threads`);
-  const threadMs = Math.round(context.threadTimeUs / 1000);
-  parts.push(context.wallClockMs != null
-    ? `${threadMs}ms thread time / ${Math.round(context.wallClockMs)}ms wall`
-    : `${threadMs}ms thread time`);
   // Below ~1.5x the ratio says nothing a reader needs; above it, it is the
-  // whole explanation for a wide residual.
+  // whole explanation for a wide residual, so it leads.
   if (context.parallelism != null && context.parallelism >= 1.5) {
     parts.push(`${context.parallelism.toFixed(1)}x parallel`);
   }
+  if (context.threads) parts.push(`${context.threads} threads`);
+  const threadTime = formatDurationMs(context.threadTimeUs / 1000);
+  parts.push(context.wallClockMs != null
+    ? `${threadTime} thread / ${formatDurationMs(context.wallClockMs)} wall`
+    : `${threadTime} thread`);
   return parts.join(' · ');
 }
 
@@ -128,4 +129,3 @@ export function fmtWait(us: number): string {
   if (seconds >= 1) return `${seconds.toFixed(1)}s`;
   return `${Math.round(us / 1000)}ms`;
 }
-

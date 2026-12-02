@@ -34,7 +34,7 @@ import {
   COORD_COLOR,
   ERROR_COLOR,
   FAILURE_STATUS_MARKERS,
-  failureFacts,
+  failurePopoverStatus,
   failureStatusColor,
   HOVER_TRANSITION,
   INSERT_COLOR,
@@ -583,6 +583,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
         onClick={() => onNavigate(coordinator.query_id)}
         isCoordinator
         roleLabel={coordinatorRoleLabel(topology)}
+        coordinate={participantCoordinate(topology.coordinator?.shardNum, topology.coordinator?.replicaNum)}
         labelWidth={LABEL_W}
         metricWidth={METRIC_W}
       />
@@ -914,6 +915,8 @@ const TopologyBar: React.FC<{
   /** Raw ProfileEvents for this node, used to paint the bar's composition. */
   profileEvents?: Record<string, number | string | undefined>;
   failure: DistributedFailureDetail;
+  /** The coordinator's cluster coordinate; other rows carry theirs as the label. */
+  coordinate?: string;
   isActive: boolean;
   isCoordinator?: boolean;
   roleLabel: string;
@@ -923,7 +926,7 @@ const TopologyBar: React.FC<{
   metricWidth: number;
 }> = ({
   queryId, label, hostname, leftPct, widthPct, color, durationMs, memoryUsage, readRows, threads, profileEvents,
-  failure, isActive, isCoordinator, roleLabel, indentLevel = 0, onClick, labelWidth, metricWidth, hostColor,
+  failure, coordinate, isActive, isCoordinator, roleLabel, indentLevel = 0, onClick, labelWidth, metricWidth, hostColor,
 }) => {
   const fmtMs = formatDurationMs;
 
@@ -944,11 +947,14 @@ const TopologyBar: React.FC<{
   // the same numbers in the same order; only the row formatting differs, since
   // a bar chart of many rows reads better with 65.0M than with 64,980,417.
   const facts = [
-    ...failureFacts(failure),
     { label: 'query_id', value: queryId },
     { label: 'host', value: hostname || label },
-    ...nodeMetricFacts({ durationMs, memoryUsage, readRows }, { formatRows: fmtCompact }),
   ];
+  const metrics = nodeMetricFacts({ durationMs, memoryUsage, readRows }, { formatRows: fmtCompact });
+  // Named the way the row is: role, then coordinate.
+  const popoverTitle = isCoordinator
+    ? (coordinate ? `${topologyRoleTitle('coordinator')} · ${coordinate}` : topologyRoleTitle('coordinator'))
+    : `${roleLabel} · ${label}`;
 
   return (
     <div
@@ -966,8 +972,11 @@ const TopologyBar: React.FC<{
       {anchorRect && (
         <TimeBreakdownPopover
           anchor={anchorRect}
-          title={isCoordinator ? topologyRoleTitle('coordinator') : roleLabel}
+          title={popoverTitle}
+          status={failurePopoverStatus(failure)}
           facts={facts}
+          factsHeading="query"
+          metrics={metrics}
           denominatorNote={threadTimeNote(threadTimeContext(breakdown, { wallClockMs: durationMs, threads }))}
           segments={breakdown.segments.map(segment => ({
             label: segment.label,

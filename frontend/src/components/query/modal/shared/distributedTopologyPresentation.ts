@@ -1,6 +1,6 @@
 import {
   DISTRIBUTED_FAILURE_STATUS_LABELS,
-  describeFailureStatus,
+  formatExceptionCode,
   remoteExecutionNoun,
   type DistributedFailureDetail,
   type DistributedFailureStatus,
@@ -10,6 +10,7 @@ import {
   type SubQueryInfo,
   type TopologyNodeRole,
 } from '@tracehouse/core';
+import type { PopoverStatus } from './TimeBreakdownPopover';
 
 /**
  * Hover motion shared by the two topology views, so a cube rising under the
@@ -42,14 +43,19 @@ export function failureStatusColor(status: DistributedFailureStatus): string {
   return 'var(--text-muted)';
 }
 
-/** Hover rows for a failure: what the status means, and the error text. None when it completed. */
-export function failureFacts(detail: DistributedFailureDetail | undefined): { label: string; value: string }[] {
-  const status = detail && describeFailureStatus(detail);
-  if (!detail || !status) return [];
-  return [
-    { label: 'status', value: status },
-    ...(detail.message ? [{ label: 'error', value: detail.message }] : []),
-  ];
+/** Hover section for an execution that did not complete; undefined when it completed. */
+export function failurePopoverStatus(detail: DistributedFailureDetail | undefined): PopoverStatus | undefined {
+  if (!detail || detail.status === 'completed') return undefined;
+  const code = formatExceptionCode(detail);
+  return {
+    heading: DISTRIBUTED_FAILURE_STATUS_LABELS[detail.status],
+    color: failureStatusColor(detail.status),
+    rows: [
+      ...(code ? [{ label: 'exception_code', value: code }] : []),
+      ...(detail.receivedFrom ? [{ label: 'received from', value: detail.receivedFrom }] : []),
+    ],
+    exception: detail.message,
+  };
 }
 
 /** Status label for a node caption, or undefined when the execution completed. */

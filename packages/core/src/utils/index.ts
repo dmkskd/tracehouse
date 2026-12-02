@@ -106,7 +106,7 @@ export type { AttributionSelection, AttributionBasis, AttributionOptions, Attrib
 
 export { TRACEHOUSE_STORAGE_PREFIX, storageKey, createTracehouseStorage, tracehouseLocalStorage, tracehouseSessionStorage } from './browser-storage.js';
 export {
-  CANCELLATION_EXCEPTION_CODES, DISTRIBUTED_FAILURE_STATUS_LABELS, classifyDistributedFailures, describeFailureStatus,
+  CANCELLATION_EXCEPTION_CODES, DISTRIBUTED_FAILURE_STATUS_LABELS, classifyDistributedFailures, describeFailureStatus, exceptionErrorName, formatExceptionCode,
   distributedErrorMessage, receivedFromHosts,
 } from './distributed-failure.js';
 export type { DistributedFailureDetail, DistributedFailureInput, DistributedFailureReport, DistributedFailureStatus } from './distributed-failure.js';

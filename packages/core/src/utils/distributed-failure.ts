@@ -37,6 +37,8 @@ export interface DistributedFailureInput {
 export interface DistributedFailureDetail {
   status: DistributedFailureStatus;
   code?: number;
+  /** ClickHouse error name from the exception text, e.g. MEMORY_LIMIT_EXCEEDED, when present. */
+  errorName?: string;
   /** For a propagated error, the host it came from (the nearest hop), as ClickHouse named it. */
   receivedFrom?: string;
   /** The error text without code prefix, hops, error name or stack trace. */
@@ -75,6 +77,13 @@ export function receivedFromHosts(exception: string | undefined): string[] {
   return [...exception.matchAll(RECEIVED_FROM)].map(match => match[1]);
 }
 
+/** ClickHouse error name in an exception's first line, e.g. "(TOO_SLOW)" gives TOO_SLOW. */
+export function exceptionErrorName(exception: string | undefined): string | undefined {
+  const firstLine = exception?.split(/\n|Stack trace/)[0] ?? '';
+  const names = [...firstLine.matchAll(/\(([A-Z][A-Z0-9_]+)\)/g)];
+  return names.length > 0 ? names[names.length - 1][1] : undefined;
+}
+
 /** The error text alone: no code prefix, forwarding hops, error name, version or stack trace. */
 export function distributedErrorMessage(exception: string): string {
   let text = exception.split(/\n|Stack trace/)[0];
@@ -98,10 +107,11 @@ function detailOfInput(input: DistributedFailureInput): DistributedFailureDetail
   const code = exceptionCodeOf(input);
   if (!code && !input.exception) return { status: 'completed' };
   const message = input.exception ? distributedErrorMessage(input.exception) : undefined;
-  if (code != null && CANCELLATION_EXCEPTION_CODES.has(code)) return { status: 'cancelled', code, message };
+  const errorName = exceptionErrorName(input.exception);
+  if (code != null && CANCELLATION_EXCEPTION_CODES.has(code)) return { status: 'cancelled', code, errorName, message };
   const hops = receivedFromHosts(input.exception);
-  if (hops.length > 0) return { status: 'propagated', code, receivedFrom: hops[0], message };
-  return { status: 'failed', code, message };
+  if (hops.length > 0) return { status: 'propagated', code, errorName, receivedFrom: hops[0], message };
+  return { status: 'failed', code, errorName, message };
 }
 
 /**
@@ -129,15 +139,22 @@ export function classifyDistributedFailures(executions: DistributedFailureInput[
   };
 }
 
+/** exception_code with its error name when known, e.g. "241 MEMORY_LIMIT_EXCEEDED". */
+export function formatExceptionCode(detail: DistributedFailureDetail): string | undefined {
+  if (detail.code == null) return undefined;
+  return detail.errorName ? `${detail.code} ${detail.errorName}` : String(detail.code);
+}
+
 /**
- * What a status means for one execution, for a hover row, e.g.
- * "Propagated · error from ch-s1r2 (code 241)". Undefined when it completed.
+ * One line for a status, e.g. "Propagated · 241 MEMORY_LIMIT_EXCEEDED · received from ch-s1r1".
+ * Undefined when it completed.
  */
 export function describeFailureStatus(detail: DistributedFailureDetail): string | undefined {
-  const code = detail.code != null ? ` (code ${detail.code})` : '';
-  const label = DISTRIBUTED_FAILURE_STATUS_LABELS[detail.status];
-  if (detail.status === 'failed') return `${label} · raised the error${code}`;
-  if (detail.status === 'propagated') return `${label} · error from ${detail.receivedFrom}${code}`;
-  if (detail.status === 'cancelled') return `${label} · stopped by its caller${code}`;
-  return undefined;
+  if (detail.status === 'completed') return undefined;
+  const code = formatExceptionCode(detail);
+  return [
+    DISTRIBUTED_FAILURE_STATUS_LABELS[detail.status],
+    ...(code ? [code] : []),
+    ...(detail.receivedFrom ? [`received from ${detail.receivedFrom}`] : []),
+  ].join(' · ');
 }

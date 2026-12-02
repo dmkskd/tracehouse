@@ -32,15 +32,18 @@ describe('classifyDistributedFailures', () => {
     expect(report.counts).toEqual({ failed: 1, propagated: 2, cancelled: 2, completed: 1 });
   });
 
-  it('describes each status with its code and, when propagated, the nearest hop', () => {
+  it('describes each status in ClickHouse terms: code, error name and the nearest hop', () => {
     const report = classifyDistributedFailures(executions);
 
-    expect(report.detailOf('s1-reader-b', 'ch-s1r2')).toEqual({ status: 'failed', code: 241, message: OOM });
-    expect(describeFailureStatus(report.detailOf('s1-reader-b', 'ch-s1r2'))).toBe('Failed · raised the error (code 241)');
-    // The coordinator row carries only the message, so its code comes from the text.
-    expect(describeFailureStatus(report.detailOf('root', 'ch-s1r2'))).toBe('Propagated · error from ch-s1r1 (code 241)');
-    expect(describeFailureStatus(report.detailOf('s1-leader', 'ch-s1r1'))).toBe('Propagated · error from ch-s1r2 (code 241)');
-    expect(describeFailureStatus(report.detailOf('s2-leader', 'ch-s2r1'))).toBe('Cancelled · stopped by its caller (code 236)');
+    expect(report.detailOf('s1-reader-b', 'ch-s1r2')).toEqual({
+      status: 'failed', code: 241, errorName: 'MEMORY_LIMIT_EXCEEDED', message: OOM,
+    });
+    expect(describeFailureStatus(report.detailOf('s1-reader-b', 'ch-s1r2'))).toBe('Failed · 241 MEMORY_LIMIT_EXCEEDED');
+    // The coordinator row carries only the message, so its code comes from the
+    // text; the forwarded text has no error name before the stack trace.
+    expect(describeFailureStatus(report.detailOf('root', 'ch-s1r2'))).toBe('Propagated · 241 · received from ch-s1r1');
+    expect(describeFailureStatus(report.detailOf('s1-leader', 'ch-s1r1'))).toBe('Propagated · 241 · received from ch-s1r2');
+    expect(describeFailureStatus(report.detailOf('s2-leader', 'ch-s2r1'))).toBe('Cancelled · 236 ABORTED');
     expect(describeFailureStatus(report.detailOf('s2-scalar', 'ch-s2r2'))).toBeUndefined();
   });
 });

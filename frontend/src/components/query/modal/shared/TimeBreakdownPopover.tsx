@@ -36,6 +36,17 @@ export interface PopoverLayer {
   note?: string;
 }
 
+/** A distributed execution that did not complete: what happened, and the error text. */
+export interface PopoverStatus {
+  /** The status name, e.g. "Propagated". */
+  heading: string;
+  color: string;
+  /** query_log-style rows, e.g. exception_code and received from. */
+  rows: { label: string; value: string }[];
+  /** query_log.exception, wrapped to three lines; the full text is on the query's Overview. */
+  exception?: string;
+}
+
 const THEME = {
   dark: {
     bg: '#161b22', veil: 'rgba(22, 27, 34, 0.82)', border: '#30363d', text: '#e6edf3',
@@ -51,12 +62,18 @@ export const TimeBreakdownPopover: React.FC<{
   /** Viewport rect of the element being hovered, captured on mouse enter. */
   anchor: DOMRect | null;
   title: string;
+  /** Shown first, under its own heading, when the execution did not complete. */
+  status?: PopoverStatus;
   /** Identity/metric rows shown above the composition, e.g. host and query_id. */
   facts?: { label: string; value: string }[];
+  /** Heading over the facts; without it they follow the title directly. */
+  factsHeading?: string;
+  /** Numbers shown as a two-column grid, value over label, under "resources". */
+  metrics?: { label: string; value: string }[];
   segments: PopoverSegment[];
   /**
    * One line naming the denominator behind the segment shares, e.g.
-   * "23 threads · 335ms thread time / 49ms wall · 6.8x parallel".
+   * "6.8x parallel · 23 threads · 335ms thread / 49ms wall".
    *
    * Sits directly above the composition because it is what the percentages are
    * *of*: without it a wide Parked segment on a short query reads as a
@@ -98,7 +115,7 @@ export const TimeBreakdownPopover: React.FC<{
    */
   variant?: 'panel' | 'overlay';
 }> = ({
-  anchor, title, facts = [], segments, denominatorNote, layers, layersHeading, caveats,
+  anchor, title, status, facts = [], factsHeading, metrics = [], segments, denominatorNote, layers, layersHeading, caveats,
   onPointerEnter, onPointerLeave, interactive = true, variant = 'panel',
   maxWidth = variant === 'overlay' ? 360 : 680,
 }) => {
@@ -117,6 +134,10 @@ export const TimeBreakdownPopover: React.FC<{
     ? { bottom: Math.max(8, window.innerHeight - anchor.top + 8) }
     : { top: anchor.bottom + 8 };
   const left = Math.min(anchor.left, Math.max(8, window.innerWidth - (maxWidth + 20)));
+  const sectionHeading: React.CSSProperties = {
+    color: c.muted, fontSize: 9, textTransform: 'uppercase', letterSpacing: '0.7px', marginBottom: 4,
+  };
+  const divider: React.CSSProperties = { borderTop: `1px solid ${c.border}`, paddingTop: 8 };
 
   return createPortal(
     <div
@@ -149,36 +170,105 @@ export const TimeBreakdownPopover: React.FC<{
         {title}
       </div>
 
+      {status && (
+        <section style={{ marginBottom: 2 }}>
+          <div style={{ ...sectionHeading, color: status.color }}>{status.heading}</div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'minmax(78px, max-content) 1fr',
+              columnGap: 7,
+              marginBottom: 8,
+            }}
+          >
+            {status.rows.map(row => (
+              <React.Fragment key={row.label}>
+                <span style={{ color: c.faint, whiteSpace: 'nowrap' }}>{row.label}</span>
+                <span style={{ color: c.text, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {row.value}
+                </span>
+              </React.Fragment>
+            ))}
+            {status.exception && (
+              <>
+                <span style={{ color: c.faint, whiteSpace: 'nowrap' }}>exception</span>
+                <span
+                  style={{
+                    color: c.text,
+                    minWidth: 0,
+                    whiteSpace: 'normal',
+                    overflowWrap: 'anywhere',
+                    overflow: 'hidden',
+                    display: '-webkit-box',
+                    WebkitLineClamp: 3,
+                    WebkitBoxOrient: 'vertical',
+                  }}
+                >
+                  {status.exception}
+                </span>
+              </>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* One grid for every fact rather than a grid per row, so the label
           column measures itself against the longest label and all the values
           still line up. A fixed column was narrower than labels like "bytes
           returned", which then ran into their own value; the 78px stays as a
           floor so a panel of short labels does not look cramped. */}
       {facts.length > 0 && (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'minmax(78px, max-content) 1fr',
-            columnGap: 7,
-            marginBottom: segments.length > 0 ? 8 : 0,
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {facts.map(fact => (
-            <React.Fragment key={fact.label}>
-              <span style={{ color: c.faint }}>{fact.label}</span>
-              <span style={{ color: c.text, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {fact.value}
-              </span>
-            </React.Fragment>
-          ))}
-        </div>
+        <section>
+          {factsHeading && (
+            <div style={{ ...sectionHeading, ...(status ? divider : {}) }}>{factsHeading}</div>
+          )}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'minmax(78px, max-content) 1fr',
+              columnGap: 7,
+              marginBottom: segments.length > 0 || metrics.length > 0 ? 8 : 0,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {facts.map(fact => (
+              <React.Fragment key={fact.label}>
+                <span style={{ color: c.faint }}>{fact.label}</span>
+                <span style={{ color: c.text, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {fact.value}
+                </span>
+              </React.Fragment>
+            ))}
+          </div>
+        </section>
       )}
 
-      {segments.length > 0 && facts.length > 0 && (
-        <div style={{ borderTop: `1px solid ${c.border}`, paddingTop: 8, marginBottom: 4, color: c.muted, fontSize: 9, textTransform: 'uppercase', letterSpacing: '0.7px' }}>
-          time spent
-        </div>
+      {/* Value over label, two to a row: four numbers take two lines, and the
+          number is what the eye lands on. */}
+      {metrics.length > 0 && (
+        <section>
+          <div style={{ ...sectionHeading, ...divider }}>resources</div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              columnGap: 12,
+              rowGap: 6,
+              marginBottom: segments.length > 0 ? 8 : 0,
+            }}
+          >
+            {metrics.map(metric => (
+              <div key={metric.label} style={{ minWidth: 0, whiteSpace: 'nowrap' }}>
+                <div style={{ color: c.text, overflow: 'hidden', textOverflow: 'ellipsis' }}>{metric.value}</div>
+                <div style={{ color: c.faint, fontSize: 9 }}>{metric.label}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {segments.length > 0 && (facts.length > 0 || metrics.length > 0 || status) && (
+        <div style={{ ...sectionHeading, ...divider }}>time spent</div>
       )}
 
       {segments.length > 0 && denominatorNote && (
