@@ -128,16 +128,16 @@ describe('buildDistributedFlowDiagram', () => {
     expect(diagram.height).toBeGreaterThan(box.y + box.height);
   });
 
-  it('applies the injected host label and the failed-query flags', () => {
+  it('applies the injected host label and failure status', () => {
     const diagram = buildDistributedFlowDiagram(fanOutTopology(), {
       hostLabel: hostname => hostname.slice(0, 4),
-      failedQueryIds: ['child-b'],
+      failureStatusOf: queryId => (queryId === 'child-b' ? 'failed' : 'completed'),
     });
 
     expect(diagram.nodes.every(node => node.hostLabel === 'chi-')).toBe(true);
     const failed = diagram.nodes.find(node => node.queryId === 'child-b');
-    expect(failed?.hasError).toBe(true);
-    expect(diagram.nodes.find(node => node.queryId === 'child-a')?.hasError).toBe(false);
+    expect(failed?.failureStatus).toBe('failed');
+    expect(diagram.nodes.find(node => node.queryId === 'child-a')?.failureStatus).toBe('completed');
   });
 
   it('nests replica readers under their shard coordinator', () => {

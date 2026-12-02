@@ -16,6 +16,7 @@
  */
 
 import type {
+  DistributedFailureStatus,
   DistributedTopology,
   DistributedTopologyNode,
   TopologyNodeRole,
@@ -107,7 +108,7 @@ export interface DistributedFlowNode {
   isCoordinator: boolean;
   /** A participant that never produced its own query_log row (folded into the coordinator). */
   isFolded: boolean;
-  hasError: boolean;
+  failureStatus: DistributedFailureStatus;
   metrics: DistributedFlowNodeMetrics;
 }
 
@@ -161,8 +162,8 @@ export interface DistributedFlowDiagram {
 export interface DistributedFlowDiagramOptions {
   /** Maps a hostname to its short display label. Defaults to the first dotted segment. */
   hostLabel?: (hostname: string) => string;
-  /** Query ids that failed, so the renderer can flag them. */
-  failedQueryIds?: Iterable<string>;
+  /** Failure status of an execution, so the renderer can show where an error started. */
+  failureStatusOf?: (queryId: string, hostname: string) => DistributedFailureStatus;
   /**
    * Width of the panel the diagram will be drawn into, in the same units as the
    * geometry. Surplus space widens the gaps between ranks and then the cluster
@@ -254,7 +255,7 @@ export function buildDistributedFlowDiagram(
   options: DistributedFlowDiagramOptions = {},
 ): DistributedFlowDiagram {
   const hostLabel = options.hostLabel ?? defaultHostLabel;
-  const failedQueryIds = new Set(options.failedQueryIds ?? []);
+  const failureStatusOf = options.failureStatusOf ?? (() => 'completed' as const);
 
   const rowShareByParticipant = new Map<string, number>();
   const partsByParticipant = new Map<string, number>();
@@ -282,7 +283,7 @@ export function buildDistributedFlowDiagram(
       y: 0,
       isCoordinator: source.role === 'coordinator',
       isFolded: false,
-      hasError: failedQueryIds.has(source.queryId),
+      failureStatus: failureStatusOf(source.queryId, source.hostname),
       metrics: {
         durationMs: source.queryDurationMs,
         readRows: source.readRows,
@@ -326,7 +327,7 @@ export function buildDistributedFlowDiagram(
       y: 0,
       isCoordinator: false,
       isFolded: true,
-      hasError: false,
+      failureStatus: 'completed',
       metrics: {
         durationMs: 0,
         readRows: topology.localRead.readRows ?? 0,

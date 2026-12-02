@@ -1,5 +1,7 @@
 import {
+  DISTRIBUTED_FAILURE_STATUS_LABELS,
   remoteExecutionNoun,
+  type DistributedFailureStatus,
   topologyEventHeadline,
   type DistributedExecutionFlowEventKind,
   type DistributedTopologyNode,
@@ -21,6 +23,27 @@ export const REPLICA_READER_COLOR = '#d29922';
 export const OBJECT_WORKER_COLOR = '#3fb950';
 export const INSERT_COLOR = '#db6d28';
 export const ERROR_COLOR = '#f85149';
+export const CANCELLED_COLOR = '#8b949e';
+
+/** Glyph beside a failed, downstream-failed or cancelled execution; empty when it completed. */
+export const FAILURE_STATUS_MARKERS: Record<DistributedFailureStatus, string> = {
+  failed: '✗',
+  downstream_failure: '↑',
+  cancelled: '⊘',
+  completed: '',
+};
+
+/** Text colour for a failure status. The error path is red; cancelled is muted. */
+export function failureStatusColor(status: DistributedFailureStatus): string {
+  if (status === 'failed' || status === 'downstream_failure') return ERROR_COLOR;
+  if (status === 'cancelled') return CANCELLED_COLOR;
+  return 'var(--text-muted)';
+}
+
+/** Status label for a node caption, or undefined when the execution completed. */
+export function failureStatusCaption(status: DistributedFailureStatus): string | undefined {
+  return status === 'completed' ? undefined : DISTRIBUTED_FAILURE_STATUS_LABELS[status].toLowerCase();
+}
 
 /** Role palette shared by the timeline and flow renderings, so both agree on a color. */
 export function topologyRoleColor(

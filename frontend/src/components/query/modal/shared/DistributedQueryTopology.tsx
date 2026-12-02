@@ -7,11 +7,15 @@ import { parseOptionalTimestampMicros } from '@tracehouse/core';
 
 import React, { useMemo, useState } from 'react';
 import {
+  classifyDistributedFailures,
+  describeDistributedFailure,
+  DISTRIBUTED_FAILURE_STATUS_LABELS,
   distributedNodeRoleLabel,
   inferDistributedTopology,
   participantCoordinate,
   localReadTitle,
   topologyRoleTitle,
+  type DistributedFailureStatus,
   type DistributedQueryExecutionInput,
   type DistributedTopology,
   type DistributedTopologyNode,
@@ -25,8 +29,11 @@ import { computeTimeBreakdown, threadTimeContext, TIME_BREAKDOWN_EVENTS } from '
 import { SEGMENT_COLORS, SEGMENT_HINTS, pct, threadTimeNote } from './timeBreakdownDisplay';
 import { DistributedFlowDiagram } from './DistributedFlowDiagram';
 import {
+  CANCELLED_COLOR,
   COORD_COLOR,
   ERROR_COLOR,
+  FAILURE_STATUS_MARKERS,
+  failureStatusColor,
   HOVER_TRANSITION,
   INSERT_COLOR,
   NESTED_COORDINATOR_COLOR,
@@ -49,6 +56,7 @@ export interface TopologyCoordinator {
   /** length(thread_ids), when query_log gave it. Names the breakdown's denominator. */
   thread_count?: number;
   exception?: string;
+  exception_code?: number;
 }
 
 interface DistributedQueryTopologyProps {
@@ -143,8 +151,9 @@ function coordinatorRoleLabel(topology: DistributedTopology): string {
     : topologyRoleTitle('coordinator');
 }
 
-function roleColor(node: DistributedTopologyNode | undefined, hasError: boolean): string {
-  if (hasError) return ERROR_COLOR;
+function roleColor(node: DistributedTopologyNode | undefined, status: DistributedFailureStatus): string {
+  if (status === 'failed') return ERROR_COLOR;
+  if (status === 'cancelled') return CANCELLED_COLOR;
   if (!node) return NODE_COLOR;
   return topologyRoleColor(node.role, false);
 }
@@ -273,9 +282,22 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
     updateSharedState({ qd_topo: next });
   };
 
-  const failedQueryIds = useMemo(
-    () => subQueries.filter(sq => sq.exception_code).map(sq => sq.query_id),
-    [subQueries],
+  const failureReport = useMemo(
+    () => classifyDistributedFailures([
+      {
+        queryId: coordinator.query_id,
+        hostname: coordinator.hostname,
+        exceptionCode: coordinator.exception_code,
+        exception: coordinator.exception,
+      },
+      ...subQueries.map(sq => ({
+        queryId: sq.query_id,
+        hostname: sq.hostname,
+        exceptionCode: sq.exception_code,
+        exception: sq.exception,
+      })),
+    ]),
+    [coordinator, subQueries],
   );
 
   const timeline = useMemo(() => {
@@ -309,7 +331,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
           shardNum: node.shardNum,
           replicaNum: node.replicaNum,
           linkedQueryId: insertLink?.flushQueryId ?? flushLink?.queryId,
-          color: roleColor(node, false),
+          color: roleColor(node, failureReport.statusOf(node.queryId, node.hostname)),
           hostColor: hostColorByIdentity.get(hostIdentity(node.hostname)) ?? NODE_COLOR,
           durationMs: node.queryDurationMs,
           memoryUsage: matchingSubQuery?.memory_usage ?? 0,
@@ -318,7 +340,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
           // evidence that does not include thread_ids.
           threads: matchingSubQuery?.thread_count,
           profileEvents: node.profileEvents,
-          hasError: false,
+          failureStatus: failureReport.statusOf(node.queryId, node.hostname),
           offsetUs: Math.max(0, nodeStartUs > 0 ? nodeStartUs - coordStartUs : 0),
           durationUs,
           sortIndex: i,
@@ -344,7 +366,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
           shardNum: node?.shardNum,
           replicaNum: node?.replicaNum,
           linkedQueryId: insertLink?.flushQueryId ?? flushLink?.queryId,
-          color: roleColor(node, !!sq.exception_code),
+          color: roleColor(node, failureReport.statusOf(sq.query_id, sq.hostname)),
           hostColor: hostColorByIdentity.get(hostIdentity(sq.hostname)) ?? NODE_COLOR,
           durationMs: sq.query_duration_ms,
           memoryUsage: sq.memory_usage,
@@ -354,7 +376,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
           // counters SUB_QUERIES carries so the composition survives when
           // topology inference finds nothing.
           profileEvents: node?.profileEvents ?? sq.profileEvents,
-          hasError: !!sq.exception_code,
+          failureStatus: failureReport.statusOf(sq.query_id, sq.hostname),
           offsetUs: Math.max(0, nodeStartUs - coordStartUs),
           durationUs: nodeDurationUs,
           sortIndex: i,
@@ -381,7 +403,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
     });
 
     return { coordDurationUs, totalDurationUs, nodeQueries };
-  }, [asyncLinkByFlushQueryId, asyncLinkByInsertQueryId, coordinator, coordinatorReaderIds, hostColorByIdentity, inferredTopology, nodeByQueryId, subQueries, topology.kind, topology.nodes]);
+  }, [asyncLinkByFlushQueryId, asyncLinkByInsertQueryId, coordinator, coordinatorReaderIds, failureReport, hostColorByIdentity, inferredTopology, nodeByQueryId, subQueries, topology.kind, topology.nodes]);
 
   if (isLoading) {
     return (
@@ -440,6 +462,17 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
     ? topology.processorProfileCompatibility
     : undefined;
 
+  const failureOrigin = failureReport.origin;
+  const failureOriginNode = failureOrigin?.queryId
+    ? topology.nodes.find(node => node.queryId === failureOrigin.queryId && hostIdentity(node.hostname) === hostIdentity(failureOrigin.hostname))
+    : undefined;
+  const failureSummary = failureOrigin && describeDistributedFailure(
+    failureReport,
+    failureOriginNode
+      ? `${failureOriginNode.role === 'coordinator' ? topologyRoleTitle('coordinator') : roleLabel(failureOriginNode)} on ${shortHost(failureOrigin.hostname)}`
+      : shortHost(failureOrigin.hostname),
+  );
+
   return (
     <div>
       {/* Header */}
@@ -484,6 +517,41 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
         </div>
       </div>
 
+      {failureSummary && (
+        <div
+          data-testid="distributed-failure-summary"
+          style={{
+            marginBottom: 8,
+            padding: '6px 8px',
+            border: `1px solid ${ERROR_COLOR}`,
+            borderRadius: 4,
+            fontSize: 11,
+            fontFamily: 'var(--font-mono, monospace)',
+            lineHeight: 1.4,
+          }}
+        >
+          <div style={{ color: ERROR_COLOR, fontWeight: 600 }}>
+            {FAILURE_STATUS_MARKERS.failed} {failureSummary}
+          </div>
+          {failureOrigin?.message && (
+            <div
+              title={failureOrigin.message}
+              style={{
+                color: 'var(--text-secondary)',
+                fontSize: 10,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+              }}
+            >
+              {failureOrigin.message}
+            </div>
+          )}
+        </div>
+      )}
+
       {processorCompatibility && processorCompatibility.mode !== 'full' && (
         <div
           data-testid="processor-profile-compatibility"
@@ -507,7 +575,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
           activeQueryId={activeQueryId}
           onNavigate={onNavigate}
           hostLabel={shortHost}
-          failedQueryIds={failedQueryIds}
+          failureStatusOf={failureReport.statusOf}
         />
       ) : (
       <>
@@ -554,7 +622,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
         readRows={coordinator.read_rows}
         threads={coordinator.thread_count}
         profileEvents={coordinatorProfileEvents}
-        hasError={!!coordinator.exception}
+        failureStatus={failureReport.statusOf(coordinator.query_id, coordinator.hostname)}
         isActive={activeQueryId === coordinator.query_id}
         onClick={() => onNavigate(coordinator.query_id)}
         isCoordinator
@@ -598,7 +666,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
             readRows={row.readRows}
             threads={row.threads}
             profileEvents={row.profileEvents}
-            hasError={row.hasError}
+            failureStatus={row.failureStatus}
             isActive={activeQueryId === row.queryId}
             onClick={() => onNavigate(row.queryId)}
             labelWidth={LABEL_W}
@@ -649,12 +717,14 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
             Distributed table INSERT
           </div>
         ) : null}
-        {subQueries.some(sq => sq.exception_code) && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <div style={{ width: 8, height: 8, borderRadius: 2, background: ERROR_COLOR }} />
-            Error
-          </div>
-        )}
+        {(['failed', 'downstream_failure', 'cancelled'] as const)
+          .filter(status => failureReport.counts[status] > 0)
+          .map(status => (
+            <div key={status} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ color: failureStatusColor(status), fontFamily: 'var(--font-mono, monospace)' }}>{FAILURE_STATUS_MARKERS[status]}</span>
+              {DISTRIBUTED_FAILURE_STATUS_LABELS[status]}
+            </div>
+          ))}
       </div>
       </>
       )}
@@ -886,7 +956,7 @@ const TopologyBar: React.FC<{
   threads?: number;
   /** Raw ProfileEvents for this node, used to paint the bar's composition. */
   profileEvents?: Record<string, number | string | undefined>;
-  hasError: boolean;
+  failureStatus: DistributedFailureStatus;
   isActive: boolean;
   isCoordinator?: boolean;
   roleLabel: string;
@@ -896,7 +966,7 @@ const TopologyBar: React.FC<{
   metricWidth: number;
 }> = ({
   queryId, label, hostname, leftPct, widthPct, color, durationMs, memoryUsage, readRows, threads, profileEvents,
-  hasError, isActive, isCoordinator, roleLabel, indentLevel = 0, onClick, labelWidth, metricWidth, hostColor,
+  failureStatus, isActive, isCoordinator, roleLabel, indentLevel = 0, onClick, labelWidth, metricWidth, hostColor,
 }) => {
   const fmtMs = formatDurationMs;
 
@@ -1028,11 +1098,18 @@ const TopologyBar: React.FC<{
             height: '100%',
             background: color,
             borderRadius: 2,
-            opacity: isActive ? 1 : 0.38,
+            // The error path stays at full strength so it reads against the
+            // dimmed rows around it.
+            opacity: isActive || failureStatus === 'failed' || failureStatus === 'downstream_failure' ? 1 : 0.38,
             border: 'none',
-            boxShadow: isActive
-              ? `0 0 0 2px ${isCoordinator ? 'rgba(88, 166, 255, 0.18)' : 'rgba(88, 166, 255, 0.22)'}, 0 0 12px rgba(88, 166, 255, 0.18)`
-              : 'none',
+            // A downstream failure keeps its role colour and gets a red
+            // outline: the error passed through it but started elsewhere.
+            boxShadow: [
+              failureStatus === 'downstream_failure' ? `inset 0 0 0 2px ${ERROR_COLOR}` : '',
+              isActive
+                ? `0 0 0 2px ${isCoordinator ? 'rgba(88, 166, 255, 0.18)' : 'rgba(88, 166, 255, 0.22)'}, 0 0 12px rgba(88, 166, 255, 0.18)`
+                : '',
+            ].filter(Boolean).join(', ') || 'none',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'flex-start',
@@ -1062,10 +1139,12 @@ const TopologyBar: React.FC<{
       <div style={{
         width: metricWidth, flexShrink: 0, textAlign: 'right',
         fontSize: 10, fontFamily: 'var(--font-mono, monospace)',
-        color: hasError ? ERROR_COLOR : 'var(--text-muted)',
+        color: failureStatusColor(failureStatus),
         paddingLeft: 6,
-      }}>
-        {hasError ? '✗ ' : ''}{fmtMs(durationMs)}
+      }}
+        title={failureStatus === 'completed' ? undefined : DISTRIBUTED_FAILURE_STATUS_LABELS[failureStatus]}
+      >
+        {FAILURE_STATUS_MARKERS[failureStatus] ? `${FAILURE_STATUS_MARKERS[failureStatus]} ` : ''}{fmtMs(durationMs)}
       </div>
     </div>
   );

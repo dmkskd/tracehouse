@@ -26,7 +26,7 @@ function node(overrides: Partial<DistributedFlowNode> = {}): DistributedFlowNode
     y: 0,
     isCoordinator: false,
     isFolded: false,
-    hasError: false,
+    failureStatus: 'completed',
     ...overrides,
     metrics: {
       durationMs: 458,

@@ -46,6 +46,7 @@ export function useQueryTopology(activeQuery: QuerySeries | null, queryDetail: Q
         read_rows: queryDetail.read_rows,
         thread_count: queryDetail.thread_ids?.length,
         exception: queryDetail.exception,
+        exception_code: queryDetail.exception_code,
       });
       Promise.all([
         services.queryAnalyzer.getSubQueries(activeQuery.query_id, activeQuery.start_time),
@@ -87,6 +88,7 @@ export function useQueryTopology(activeQuery: QuerySeries | null, queryDetail: Q
               read_rows: coordDetail.read_rows,
               thread_count: coordDetail.thread_ids?.length,
               exception: coordDetail.exception,
+              exception_code: coordDetail.exception_code,
             });
           }
           setSubQueries(siblings);

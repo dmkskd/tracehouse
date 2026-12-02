@@ -14,6 +14,7 @@ import {
   threadTimeContext,
   topologyRoleTitle,
   TIME_BREAKDOWN_EVENTS,
+  type DistributedFailureStatus,
   type DistributedTopology,
 } from '@tracehouse/core';
 import {
@@ -45,8 +46,9 @@ import {
 } from './distributedFlowCubeGeometry';
 import {
   COORD_COLOR,
-  ERROR_COLOR,
   HOVER_TRANSITION,
+  failureStatusCaption,
+  failureStatusColor,
   participantColor,
   shadeColor,
   shardColor,
@@ -60,7 +62,8 @@ interface DistributedFlowDiagramProps {
   onNavigate: (queryId: string) => void;
   /** Short display name for a hostname, shared with the timeline view. */
   hostLabel: (hostname: string) => string;
-  failedQueryIds?: string[];
+  /** Failure status of each execution; every execution completed when absent. */
+  failureStatusOf?: (queryId: string, hostname: string) => DistributedFailureStatus;
 }
 
 const MUTED_EDGE_COLOR = 'var(--text-muted)';
@@ -196,7 +199,7 @@ export const DistributedFlowDiagram: React.FC<DistributedFlowDiagramProps> = ({
   activeQueryId,
   onNavigate,
   hostLabel,
-  failedQueryIds,
+  failureStatusOf,
 }) => {
   const instanceId = useId().replace(/:/g, '');
   const [zoom, setZoom] = useState(1);
@@ -229,8 +232,8 @@ export const DistributedFlowDiagram: React.FC<DistributedFlowDiagramProps> = ({
   }, []);
 
   const diagram = useMemo(
-    () => buildDistributedFlowDiagram(topology, { hostLabel, failedQueryIds, availableWidth: panelWidth }),
-    [topology, hostLabel, failedQueryIds, panelWidth],
+    () => buildDistributedFlowDiagram(topology, { hostLabel, failureStatusOf, availableWidth: panelWidth }),
+    [topology, hostLabel, failureStatusOf, panelWidth],
   );
 
   const nodeById = useMemo(
@@ -253,7 +256,11 @@ export const DistributedFlowDiagram: React.FC<DistributedFlowDiagramProps> = ({
         edge.id,
         edge.kind === 'folded_local_read'
           ? MUTED_EDGE_COLOR
-          : participantColor(target?.role, target?.shardNum, target?.replicaNum, target?.hasError),
+          // The edges into failed and downstream-failed nodes trace the
+          // error's path from where it started back to the initiator.
+          : target && target.failureStatus !== 'completed' && target.failureStatus !== 'cancelled'
+            ? failureStatusColor(target.failureStatus)
+            : participantColor(target?.role, target?.shardNum, target?.replicaNum),
       );
     }
     return colors;
@@ -432,7 +439,8 @@ export const DistributedFlowDiagram: React.FC<DistributedFlowDiagramProps> = ({
         </g>
 
         {diagram.nodes.map(node => {
-          const color = participantColor(node.role, node.shardNum, node.replicaNum, node.hasError);
+          const color = participantColor(node.role, node.shardNum, node.replicaNum, node.failureStatus === 'failed');
+          const statusCaption = failureStatusCaption(node.failureStatus);
           const isActive = node.queryId === activeQueryId && !node.isFolded;
           const details = nodeDetails(node);
           const identity = nodeIdentity(node);
@@ -507,7 +515,7 @@ export const DistributedFlowDiagram: React.FC<DistributedFlowDiagramProps> = ({
                   strokeDasharray="4 4"
                 />
               )}
-              <Cube x={node.x} y={node.y} color={color} dimmed={node.isFolded} gauges={gauges} />
+              <Cube x={node.x} y={node.y} color={color} dimmed={node.isFolded || node.failureStatus === 'cancelled'} gauges={gauges} />
               {/* Which stripe is which, on demand. Painting three captions on
                   every cube would cost more ink than the bars themselves, so
                   the key in the legend carries the resting case. */}
@@ -550,7 +558,7 @@ export const DistributedFlowDiagram: React.FC<DistributedFlowDiagramProps> = ({
                 fill="var(--text-primary)"
               >
                 {leadsWithRole ? nodeRoleLabel(node) : identity.label}
-                {node.hasError && <tspan fill={ERROR_COLOR} fontWeight={400}> · failed</tspan>}
+                {statusCaption && <tspan fill={failureStatusColor(node.failureStatus)} fontWeight={400}> · {statusCaption}</tspan>}
               </text>
               <text
                 x={node.x + LABEL_OFFSET_X}

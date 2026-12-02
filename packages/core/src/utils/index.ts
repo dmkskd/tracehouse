@@ -105,3 +105,8 @@ export { attributeTimeline, measureTimelineSeries } from './timeline-attribution
 export type { AttributionSelection, AttributionBasis, AttributionOptions, AttributedOperation, AttributedSource, TimelineAttribution } from './timeline-attribution.js';
 
 export { TRACEHOUSE_STORAGE_PREFIX, storageKey, createTracehouseStorage, tracehouseLocalStorage, tracehouseSessionStorage } from './browser-storage.js';
+export {
+  CANCELLATION_EXCEPTION_CODES, DISTRIBUTED_FAILURE_STATUS_LABELS, classifyDistributedFailures, describeDistributedFailure,
+  distributedErrorMessage, receivedFromHosts,
+} from './distributed-failure.js';
+export type { DistributedFailureInput, DistributedFailureOrigin, DistributedFailureReport, DistributedFailureStatus } from './distributed-failure.js';
