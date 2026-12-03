@@ -6,6 +6,17 @@ export function databaseOf(node: ObjectGraph['nodes'][number]): string | undefin
   return node.kind === 'table' || node.kind === 'row-policy' ? nameParts(node)[0] : undefined;
 }
 
+/** Focus key for a database. Databases are not collected objects: the key stands for the
+ * database's tables. Object keys are JSON arrays, so the prefix cannot collide with one. */
+export function databaseFocusKey(database: string): string {
+  return `database:${database}`;
+}
+
+/** The database a databaseFocusKey names, or undefined for any other key. */
+export function databaseOfFocusKey(key: string | null | undefined): string | undefined {
+  return key?.startsWith('database:') ? key.slice('database:'.length) : undefined;
+}
+
 /** Restricts catalog data to selected databases. Access configuration stays visible;
  * external storage stays only when a remaining table points to it. Focus uses the full graph. */
 export function inDatabases(graph: ObjectGraph, databases: readonly string[] | null): ObjectGraph {

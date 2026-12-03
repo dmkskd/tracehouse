@@ -20,7 +20,7 @@ export interface CatalogGraphViewProps extends ObjectViewActions {
 /** Adapter for the existing column renderer. Connector suppression, pagination and
  * routing stay here; the semantic model passed to another renderer is untouched. */
 export function CatalogGraphView({ model, hoverGraph, onHover, lines, diagramStyle, pages, onMore,
-  showDatabaseColumn, diagramMenu, onSelect, onFocus, onDatabase, onClear }: CatalogGraphViewProps) {
+  showDatabaseColumn, diagramMenu, onSelect, onFocus, onDatabase, onDatabaseFocus, onClear }: CatalogGraphViewProps) {
   const layout = useMemo(() => {
     const drawn = lines.essential ? essentialEdges(model.graph) : { graph: model.graph, stubs: [] as string[] };
     const columns = withSourceNotices(layoutCatalog(model.graph, model.selected, undefined, pages, model.muted, showDatabaseColumn), [...model.coverage]);
@@ -35,6 +35,6 @@ export function CatalogGraphView({ model, hoverGraph, onHover, lines, diagramSty
     cards={model.cards} columns={layout.columns} routes={layout.routes} stubs={stubs} muted={model.muted} covered={model.covered}
     selected={model.selected} onSelect={onSelect} onFocus={onFocus} onMore={onMore} highlight={lines.highlight}
     routePreviews={lines.route} previewEdges={hoverEdges} onHover={onHover} diagramStyle={diagramStyle}
-    databases={showDatabaseColumn ? { items: [...model.databases], selected: model.selectedDatabase, onSelect: onDatabase } : undefined}
+    databases={showDatabaseColumn ? { items: [...model.databases], selected: model.selectedDatabase, onSelect: onDatabase, onFocus: onDatabaseFocus } : undefined}
     actions={<>{(model.selected || model.selectedDatabase) && <button onClick={onClear}>Clear selection</button>}{diagramMenu ?? <DiagramMenu />}</>} />;
 }

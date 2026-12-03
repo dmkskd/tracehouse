@@ -1,5 +1,6 @@
 import { exactTableScope, normalizeScope, nameScopeRank } from '../access/scope.js';
 import { canonical } from '../model/canonical.js';
+import { databaseOfFocusKey } from './filters.js';
 import { KINDS } from '../model/kinds.js';
 import { RELATIONSHIPS } from '../model/relationships.js';
 import { OWN_ACCESS, type Attributes, type Capture, type GraphNode, type ObjectGraph, type ObjectKind, type Source } from '../model/types.js';
@@ -130,14 +131,17 @@ export function dataOutside(graph: ObjectGraph, table: string): Set<string> {
 }
 
 /** Catalog projection expands broad name scopes for one focus object, over the tables
- * FOCUS_TABLES gives for its kind, at most `maxMatches` per scope, with the full count
+ * FOCUS_TABLES gives for its kind (for a databaseFocusKey, the database's tables), at most `maxMatches` per scope, with the full count
  * in `scopeMatches`. Without a focus object only exact scopes link. Only privileges that
  * include one of `operations` link (coversAny). Edges remain host-specific metadata
  * candidates, including revokes as evidence. */
 export function projectCatalogGraph(capture: Capture, focus?: string, maxMatches = 100, operations: readonly string[] = ['SELECT'], databases: readonly string[] | null = null): ObjectGraph {
   const relationships = [...capture.relationships];
   const focusKind = capture.observations.find(o => o.key === focus)?.kind;
-  const scoped = focus && focusKind ? FOCUS_TABLES[focusKind](capture, focus) : null;
+  // A database focus key scopes broad privileges to that database's tables.
+  const focusDatabase = databaseOfFocusKey(focus);
+  const scoped = focus && focusKind ? FOCUS_TABLES[focusKind](capture, focus)
+    : focusDatabase !== undefined ? new Set(capture.observations.filter(o => o.kind === 'table' && String(o.attributes.database) === focusDatabase).map(o => o.key)) : null;
   const tables = capture.observations.filter(o => o.kind === 'table' && !o.attributes.unresolvedReference
     && (databases === null || databases.includes(String(o.attributes.database)))
     && (!scoped || scoped.has(o.key)));
@@ -148,7 +152,7 @@ export function projectCatalogGraph(capture: Capture, focus?: string, maxMatches
     if (r.access_object || !coversAny(scopes.get(grant.to), operations)) continue;
     const scope = normalizeScope(r);
     // Without focus, broad and prefix scopes remain unexpanded.
-    if (!focusKind && !exactTableScope(scope.target)) continue;
+    if (!focusKind && focusDatabase === undefined && !exactTableScope(scope.target)) continue;
     const all = matched.get(grant.to) ?? new Set<string>(), shown = linked.get(grant.to) ?? new Set<string>();
     matched.set(grant.to, all);linked.set(grant.to, shown);
     for (const table of tables) {

@@ -1,4 +1,5 @@
 import type { GraphNode, ObjectGraph } from '../model/types.js';
+import { databaseOf, databaseOfFocusKey } from './filters.js';
 
 /** Ancestors and descendants of `origin`, each followed in one direction only, so
  * shared objects do not turn traversal sideways into other principals' grants. */
@@ -23,10 +24,19 @@ export function lineage(graph: ObjectGraph, origin: string): Set<string> {
 const restrict = (graph: ObjectGraph, keys: ReadonlySet<string>): ObjectGraph => ({ ...graph,
   nodes: graph.nodes.filter(node => keys.has(node.key)), edges: graph.edges.filter(edge => keys.has(edge.from) && keys.has(edge.to)) });
 
-/** The focus graph of one object: its lineage, plus row policies that name a reached
- * principal and those policies' targets. Policies that only share a reached table stay out. */
+/** Objects a focus origin stands for: the object itself, or for a database focus key
+ * (databaseFocusKey) the database's tables in `graph`. Empty when `graph` holds none. */
+export function focusOrigins(graph: ObjectGraph, origin: string): string[] {
+  const database = databaseOfFocusKey(origin);
+  if (database === undefined) return graph.nodes.some(node => node.key === origin) ? [origin] : [];
+  return graph.nodes.filter(node => node.kind === 'table' && databaseOf(node) === database).map(node => node.key);
+}
+
+/** The focus graph of one object, or of every table in a database: the lineage of each
+ * origin, plus row policies that name a reached principal and those policies' targets.
+ * Policies that only share a reached table stay out. */
 export function focusGraphFrom(graph: ObjectGraph, origin: string): ObjectGraph {
-  const keys = lineage(graph, origin);
+  const keys = new Set(focusOrigins(graph, origin).flatMap(key => [...lineage(graph, key)]));
   for (const edge of graph.edges) if (edge.kind === 'policy-recipient' && keys.has(edge.to)) keys.add(edge.from);
   for (const edge of graph.edges) if (edge.kind === 'policy-target' && keys.has(edge.from)) keys.add(edge.to);
   return restrict(graph, keys);

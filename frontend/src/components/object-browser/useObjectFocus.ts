@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { stepTo, type FocusTrail } from './focusTrail';
 import { useUserPreferenceStore } from '../../stores/userPreferenceStore';
-import { absentFrom, accessEvaluator, describeAccess, describeReach, cancelledAcross, withPathColumns, coveredOperations, dataOutside, describeDetail, describeObjects, focusGraphFrom, layoutFocus, privilegesOutside, objectLinkFor, objectLinkUrl, withPrincipalContext, withRoutes, essentialEdges, type Capture, type Investigation, type ObjectCard, type ObjectGraph, type ProvenanceAnswer } from '@tracehouse/core/services/object-browser';
+import { absentFrom, accessEvaluator, describeAccess, describeReach, cancelledAcross, withPathColumns, coveredOperations, dataOutside, describeDetail, describeObjects, focusGraphFrom, focusOrigins, databaseOfFocusKey, layoutFocus, privilegesOutside, objectLinkFor, objectLinkUrl, withPrincipalContext, withRoutes, essentialEdges, type Capture, type Investigation, type ObjectCard, type ObjectGraph, type ProvenanceAnswer } from '@tracehouse/core/services/object-browser';
 
 
 /** Focus modal state. `trail` runs from where focus opened to the current `origin`;
@@ -130,10 +130,10 @@ export function useObjectFocus(project: (focus: string | null, from?: Capture) =
     readError: activeSide?.error ?? null,
     /** What a by-name read did not find, such as `table system.query_logs`. */
     notFound: missing,
-    open: open && !!source?.nodes.some(n => n.key === origin),
+    open: open && !!source && !!origin && focusOrigins(source, origin).length > 0,
     trail, origin, chainUser, returnUrl, lineageGraph: graph, graph: drawn.graph, context: activeContext, stubs: drawn.stubs, cards, columns: layout.columns, routes: layout.routes, detail,
     /** Name of any object in the current projection, for the trail. */
-    nameOf: (key: string) => source?.nodes.find(n => n.key === key)?.name ?? key,
+    nameOf: (key: string) => source?.nodes.find(n => n.key === key)?.name ?? databaseOfFocusKey(key) ?? key,
     openAt: (key: string, principal: string | null = null, table: string | null = null) => {
       setTrail([key]);setContext(principal ? { principal, root: key } : null);setTarget(table ? { user: key, table } : null);setOpen(true);
     },

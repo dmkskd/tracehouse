@@ -294,7 +294,9 @@ the table and does not branch on engine names or relationship kinds.
 | `GUIDES` | `presentation/guides.ts` | Guided questions on the page: what to pick, footer counts, and whether to focus or collect provenance |
 
 Graph traversal is in core too: `lineage` and `focusGraphFrom` build the focus
-graph, `searchGraph` the search view (`projections/focus.ts`). `routeEdges` (`presentation/layout.ts`) adds waypoints
+graph, `searchGraph` the search view (`projections/focus.ts`). A database focus key
+(`databaseFocusKey`) stands for every table of a database: `projectCatalogGraph`
+expands broad privileges over those tables and `focusGraphFrom` joins their lineages. `routeEdges` (`presentation/layout.ts`) adds waypoints
 so lines that skip columns run between cards. The frontend
 renders the columns `layoutCatalog` or `layoutFocus` return, and holds only
 symbols and colors per type (`objectStyle.ts`).

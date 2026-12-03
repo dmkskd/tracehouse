@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useUrlState } from '../../hooks/useUrlState';
-import { isColumnNotice, projectGraph, projectCatalogGraph, toggleOperation, objectKey, tableKeyOf, searchGraph, withoutDefaultUser, inDatabases, parseObjectLink, resolveObjectLink, describeMissingLink, OBJECT_LINK_PARAMS, type Capture } from '@tracehouse/core/services/object-browser';
+import { isColumnNotice, projectGraph, projectCatalogGraph, databaseFocusKey, databaseOfFocusKey, toggleOperation, objectKey, tableKeyOf, searchGraph, withoutDefaultUser, inDatabases, parseObjectLink, resolveObjectLink, describeMissingLink, OBJECT_LINK_PARAMS, type Capture } from '@tracehouse/core/services/object-browser';
 import { useReturnToOrigin } from '../../hooks/useReturnToOrigin';
 import { useNavigate } from '../../hooks/useAppLocation';
 import { ObjectTypeIcon } from './ObjectCard';
@@ -75,9 +75,10 @@ export function ObjectBrowserPage() {
   // The selected object scopes broad grants: for a table, the grants that may cover it; for a
   // user, role or privilege, the tables its database-wide and global grants may cover.
   const graph = useMemo(() => {
-    const projected = projectFor(selectedKey, undefined, selectedDatabases);
+    // A selected database scopes broad grants to its tables, so their lines reach the database card.
+    const projected = projectFor(selectedKey ?? (selectedDatabase ? databaseFocusKey(selectedDatabase) : null), undefined, selectedDatabases);
     return projected ? inDatabases(projected, selectedDatabases) : null;
-  }, [projectFor, selectedKey, selectedDatabases]);
+  }, [projectFor, selectedKey, selectedDatabase, selectedDatabases]);
   const hoverGraph = useMemo(() => catalogHover && lines.highlight
     ? projectFor(catalogHover, undefined, selectedDatabases) : null,
   [catalogHover, lines.highlight, selectedDatabases, projectFor]);
@@ -97,7 +98,8 @@ export function ObjectBrowserPage() {
   // Focus applies the catalog's access types too: matching privileges first, the rest dimmed.
   const focus = useObjectFocus(projectFor, catalogOperations, capture, read);
   const [focusDatabase, setFocusDatabase] = useState<string | null>(null);
-  useEffect(() => { setFocusDatabase(null); }, [focus.origin, showDatabaseColumn]);
+  // A database origin starts highlighted.
+  useEffect(() => { setFocusDatabase(databaseOfFocusKey(focus.origin) ?? null); }, [focus.origin, showDatabaseColumn]);
   const focusDatabases = useMemo(() => databaseGroups(focus.graph), [focus.graph]);
   const focusOrigin = focus.graph?.nodes.find(n => n.key === focus.origin);
   // Tables focus can answer for without a read: those in the catalog.
@@ -154,7 +156,7 @@ export function ObjectBrowserPage() {
         <p style={{ margin: '0 0 6px' }}>Experimental. Shows configured metadata: grants, roles and table links. It never decides whether a user is allowed to run a query.</p>
         <ul style={{ margin: 0 }}>
           <li><strong>Click</strong> a card: highlights what it is connected to</li>
-          <li><strong>↗ or double-click</strong>: opens focus on it</li>
+          <li><strong>↗ or double-click</strong>: opens focus on it; on a database, focus on all its tables</li>
           <li><strong>Double-click in focus</strong>: opens its details</li>
           <li><strong>Selected object</strong>: adds the tables its broad privileges may cover, or for a table the privileges that may cover it</li>
           <li>20 cards per column; Show more adds 20, search finds the rest</li>
@@ -193,7 +195,8 @@ export function ObjectBrowserPage() {
           lines={lines} diagramStyle={diagramStyle} pages={pages} showDatabaseColumn={showDatabaseColumn}
           onMore={column => setPaged(() => { const next = [...pages]; next[column] = (next[column] ?? 0) + 1; return { key: pagesFor, pages: next }; })}
           onSelect={key => choose(key === selectedKey ? null : key)} onFocus={key => { choose(key);focus.openAt(key); }}
-          onDatabase={name => { choose(null);setSelectedDatabase(name === selectedDatabase ? null : name); }} onClear={() => choose(null)} />}
+          onDatabase={name => { choose(null);setSelectedDatabase(name === selectedDatabase ? null : name); }}
+          onDatabaseFocus={name => { choose(null);setSelectedDatabase(name);focus.openAt(databaseFocusKey(name)); }} onClear={() => choose(null)} />}
         {selectedDatabases !== null && !graph.nodes.some(n => n.kind === 'table') && <p className="muted">No tables or views in the selected databases. Change Show › Databases to see more.</p>}
         {!graph.nodes.length && selectedDatabases === null && <p>No object records observed. Inspect source coverage above.</p>}
       </div>
@@ -226,7 +229,7 @@ export function ObjectBrowserPage() {
         </div>}
         <div className="focus-body">
         {focus.graph && <ObjectGraphView databases={showDatabaseColumn ? { items: focusDatabases, selected: focusDatabase,
-          onSelect: name => setFocusDatabase(name === focusDatabase ? null : name) } : undefined} graph={focus.graph} lineageGraph={focus.lineageGraph ?? undefined} cards={focus.cards} columns={focus.columns} selected={focus.origin} origin={focus.origin} onSelect={focus.reroot} onOpen={focus.openDetail} showAll
+          onSelect: name => setFocusDatabase(name === focusDatabase ? null : name), onFocus: name => focus.reroot(databaseFocusKey(name)) } : undefined} graph={focus.graph} lineageGraph={focus.lineageGraph ?? undefined} cards={focus.cards} columns={focus.columns} selected={focus.origin} origin={focus.origin} onSelect={focus.reroot} onOpen={focus.openDetail} showAll
           muted={focus.muted} covered={focus.covered} noPath={focus.noPath} cancelledEdges={focus.cancelledEdges}
           routes={focus.routes} stubs={focus.stubs} highlight={lines.highlight} diagramStyle={diagramStyle}
           actions={<DiagramMenu />} />}

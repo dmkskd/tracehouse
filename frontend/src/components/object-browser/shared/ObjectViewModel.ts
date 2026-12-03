@@ -23,5 +23,7 @@ export interface ObjectViewActions {
   onSelect: (key: string) => void;
   onFocus: (key: string) => void;
   onDatabase: (name: string) => void;
+  /** Opens focus on every table of a database. */
+  onDatabaseFocus?: (name: string) => void;
   onClear: () => void;
 }

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { projectCatalogGraph, projectGraph } from '../projections/graph.js';
-import { withoutDefaultUser, databaseOf, inDatabases } from '../projections/filters.js';
+import { withoutDefaultUser, databaseOf, inDatabases, databaseFocusKey } from '../projections/filters.js';
 import { groupOperations, privilegeGroup, toggleOperation, privilegeTree, tableLevelOperations } from '../model/privileges.js';
 import { objectKey } from '../model/types.js';
 import type { Attributes, Capture, ObjectKind, Relationship, Source } from '../model/types.js';
 import { describeObjects } from '../presentation/cards.js';
 import { catalogPageSize, withPathColumns, isGap, isWaypoint, layoutCatalog, layoutFocus, routeEdges, withRoutes, withSourceNotices } from '../presentation/layout.js';
-import { essentialEdges, focusGraphFrom, searchGraph } from '../projections/focus.js';
+import { essentialEdges, focusGraphFrom, focusOrigins, searchGraph } from '../projections/focus.js';
 import { GUIDES, investigationFor } from '../presentation/guides.js';
 import { describeDetail } from '../presentation/details.js';
 
@@ -191,6 +191,22 @@ describe('focus graph', () => {
     // From the last table: only its upstream chain; the role's user is not reached sideways.
     expect(keys(table('events_hourly'))).toEqual([table('events'), table('events_to_minute_mv'), table('events_minute'),
       table('minute_to_hourly_mv'), table('events_hourly'), key('row-policy', DB, 'events', 'tenant')].sort());
+  });
+  it('focuses a database: broad privileges link to its tables and the focus holds every table lineage', () => {
+    const base = demo();
+    const other = key('table', 'other', 't');
+    const capture: Capture = { ...base, observations: [...base.observations,
+      { key: other, kind: 'table', name: 'other.t', host: 'ch-1', source: 'tables', attributes: { database: 'other', name: 't', engine: 'MergeTree' } }] };
+    const candidates = (graph: ReturnType<typeof projectCatalogGraph>) => graph.edges.filter(e => e.kind === 'candidate-scope').map(e => e.to).sort();
+    // Without a focus the database-wide privilege stays unexpanded; the database key expands it over that database only.
+    expect(candidates(projectCatalogGraph(capture))).toEqual([]);
+    const graph = projectCatalogGraph(capture, databaseFocusKey(DB));
+    const tables = ['events', 'events_minute', 'events_hourly', 'events_to_minute_mv', 'minute_to_hourly_mv'].map(table).sort();
+    expect(candidates(graph)).toEqual(tables);
+    expect(focusOrigins(graph, databaseFocusKey(DB)).sort()).toEqual(tables);
+    expect(focusOrigins(graph, databaseFocusKey('missing'))).toEqual([]);
+    expect(focusGraphFrom(graph, databaseFocusKey(DB)).nodes.map(n => n.key).sort()).toEqual([...tables, key('user', 'th_ob_bob'),
+      key('role', 'th_ob_analyst'), SCOPE, key('row-policy', DB, 'events', 'tenant')].sort());
   });
   it('searches names and keeps the selected object with its neighbors', () => {
     const graph = projectGraph(demo());

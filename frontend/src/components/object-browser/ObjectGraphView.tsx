@@ -32,7 +32,7 @@ export function ObjectGraphView({ graph, lineageGraph = graph, hoverLineageGraph
   previewEdges?: readonly GraphEdge[];
   routePreviews?: boolean;
   onHover?: (key: string | null) => void;
-  databases?: { items: { name: string; count: number }[]; selected: string | null; onSelect: (name: string) => void };
+  databases?: { items: { name: string; count: number }[]; selected: string | null; onSelect: (name: string) => void; onFocus?: (name: string) => void };
   graph: ObjectGraph; cards: ReadonlyMap<string, ObjectCard>; columns: LayoutColumn[]; selected: string | null;
   onSelect: (key: string) => void; onFocus?: (key: string) => void; onOpen?: (key: string) => void;
   actions?: ReactNode;
@@ -270,7 +270,8 @@ export function ObjectGraphView({ graph, lineageGraph = graph, hoverLineageGraph
             {c.total !== undefined && c.total > 0 && <span className="lane-count">{c.hidden ? `${c.total - c.hidden} of ${c.total}` : c.total}</span>}</div>
           {c.notices?.map(notice => <p key={notice} className="lane-notice">{notice}</p>)}
           <div className="lane-items">{c.databaseColumn && databases && visibleDatabases.map(db => <button type="button" key={db.name} className={`database-card${activeDatabases.has(db.name) ? '' : ' dim'}`} ref={element => { if (element) databaseElements.current.set(db.name, element);else databaseElements.current.delete(db.name); }}
-            aria-pressed={databases.selected === db.name} title={`Highlight objects in ${db.name}`} onClick={() => databases.onSelect(db.name)}>
+            aria-pressed={databases.selected === db.name} title={databases.onFocus ? `Highlight objects in ${db.name} · double-click to focus` : `Highlight objects in ${db.name}`}
+            onClick={() => databases.onSelect(db.name)} onDoubleClick={() => databases.onFocus?.(db.name)}>
             <strong>{db.name}</strong><small>{visibleDatabaseCounts.get(db.name) !== db.count ? `${visibleDatabaseCounts.get(db.name)} of ${db.count}` : db.count} {db.count === 1 ? 'table / view' : 'tables / views'}</small>
           </button>)}{c.items.map(item => typeof item !== 'string' ? tile(item)
             : isGap(item) ? <div key={item} className="slot" aria-hidden="true" />
