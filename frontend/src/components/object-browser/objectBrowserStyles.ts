@@ -26,6 +26,8 @@ export const page = css`
   /* Sections are separated by a thin rule, as in Resource usage; no boxed panels. */
   .panel { padding: 10px 0 0; border-top: 1px solid var(--border-primary); min-width: 0; }
   .graph { overflow: auto; padding: 10px 4px; max-height: 60vh; }
+  .graph[data-dragging] { cursor: grabbing; user-select: none; }
+  .graph[data-dragging] * { cursor: grabbing !important; }
   .graph-frame { position: relative; }
   /* Minimap and zoom controls float over the diagram's bottom-right corner, like ZoomControls' sticky anchor. */
   .graph-navigation { position: sticky; bottom: 0; height: 0; z-index: 10; }

@@ -7,6 +7,7 @@ import { DIAGRAM_STYLES } from './diagramStyles';
 import { accessConnector, previewWaypoints, type ConnectorLane } from './accessConnector';
 import { useUserPreferenceStore, type ObjectDiagramStyle } from '../../stores/userPreferenceStore';
 import { GraphMinimap } from './GraphMinimap';
+import { useDragScroll } from '../../hooks/useDragScroll';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BAND_TITLES, databaseOf, catalogPageSize, isGap, isWaypoint, RELATIONSHIPS, type GraphNode, type GraphEdge, type RelationshipFamily, type LayoutColumn, type ObjectCard, type ObjectGraph, isRevokeEdge, edgeCaption } from '@tracehouse/core/services/object-browser';
 
@@ -54,6 +55,7 @@ export function ObjectGraphView({ graph, lineageGraph = graph, hoverLineageGraph
   const noPathFrom = noPath?.from;
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  useDragScroll(scroller);
   const showMinimap = useUserPreferenceStore(s => s.objectMinimap);
   const arrowId = `object-flow-${useId().replace(/:/g, '')}`;
   const [zoom, setZoom] = useState(1);
