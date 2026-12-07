@@ -273,6 +273,8 @@ export function buildQueryHistoryListSQL(options: QueryHistoryOptions): string {
       read_bytes,
       result_rows,
       result_bytes,
+      written_rows,
+      written_bytes,
       memory_usage,
       query,
       exception,

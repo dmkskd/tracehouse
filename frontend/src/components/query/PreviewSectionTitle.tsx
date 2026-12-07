@@ -26,6 +26,7 @@ export const PreviewSection: React.FC<{
             display: 'inline-flex', alignItems: 'center', gap: 7, padding: 0, margin: 0,
             border: 'none', background: 'none', cursor: 'pointer',
             font: 'inherit', color: 'inherit', letterSpacing: 'inherit', textTransform: 'inherit',
+            flexShrink: 0, whiteSpace: 'nowrap',
           }}
         >
           <span
@@ -43,7 +44,9 @@ export const PreviewSection: React.FC<{
           </span>
           {title}
         </button>
-        {aside}
+        {aside != null && aside !== false && (
+          <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{aside}</span>
+        )}
       </div>
       {!collapsed && children}
     </>

@@ -2,7 +2,6 @@ import React from 'react';
 import type { QueryLatencyTrends, SubQueryInfo } from '@tracehouse/core';
 import { LatencyTrendSection } from './LatencyTrend';
 import { PreviewSection } from './PreviewSectionTitle';
-import { useUserPreferenceStore } from '../../stores/userPreferenceStore';
 import type { QueryHistoryItem } from '../../stores/queryStore';
 import { formatBytes, formatNumber } from '../../stores/queryStore';
 import { formatDurationMs } from '../../utils/formatters';
@@ -147,17 +146,6 @@ export const QueryFingerprintGlyph: React.FC<{
   );
 };
 
-const MetricCell: React.FC<{ value: string; label: string }> = ({ value, label }) => (
-  <div style={{ minWidth: 0, padding: '9px 8px', borderRight: '1px solid var(--border-primary)' }}>
-    <div style={{ color: 'var(--text-primary)', fontFamily: mono, fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-      {value}
-    </div>
-    <div style={{ marginTop: 2, color: 'var(--text-muted)', fontSize: 9, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-      {label}
-    </div>
-  </div>
-);
-
 export interface QueryPreviewLatency {
   isRunning: boolean;
   trends: QueryLatencyTrends | null;
@@ -168,19 +156,15 @@ export interface QueryPreviewLatency {
 const QuerySummaryCard: React.FC<{
   query: QueryHistoryItem;
   coordinatorIds?: Set<string>;
-  latency?: QueryPreviewLatency;
-}> = ({ query, coordinatorIds, latency }) => {
+}> = ({ query, coordinatorIds }) => {
   const kColor = kindColor(query.query_kind);
-  const summaryCollapsed = useUserPreferenceStore(state => state.queryPreviewCollapsedSections.includes('summary'));
-  const tables = query.tables ?? [];
-  const databases = query.databases ?? [];
   return (
     <section style={cardStyle}>
       <div style={cardBodyStyle}>
         <PreviewSection
           id="summary"
           title="Query Summary"
-          aside={<span style={chipStyle(kColor)}>{normalizeKind(query.query_kind)}</span>}
+          aside={<span style={{ color: kColor }}>{normalizeKind(query.query_kind)}</span>}
           titleStyle={cardTitleStyle}
         >
         <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
@@ -197,43 +181,42 @@ const QuerySummaryCard: React.FC<{
             </div>
           </div>
         </div>
-        {(tables.length > 0 || databases.length > 0) && (
-          <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border-primary)' }}>
-            <PreviewSection
-              id="resources"
-              title="Resources"
-              aside={<span>{tables.length || databases.length}</span>}
-              titleStyle={{ ...cardTitleStyle, marginBottom: 7 }}
-            >
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {tables.slice(0, 6).map((table) => (
-                <span key={table} title={table} style={chipStyle(colors.green)}>{table}</span>
-              ))}
-              {tables.length === 0 && databases.slice(0, 4).map((database) => (
-                <span key={database} title={database} style={chipStyle(colors.blue)}>{database}.*</span>
-              ))}
-              {tables.length > 6 && <span style={chipStyle(colors.muted)}>+{tables.length - 6}</span>}
-            </div>
-            </PreviewSection>
-          </div>
-        )}
         </PreviewSection>
       </div>
-      {!summaryCollapsed && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', borderTop: '1px solid var(--border-primary)' }}>
-          <MetricCell value={formatDurationMs(query.query_duration_ms)} label="Duration" />
-          <MetricCell value={formatNumber(query.read_rows)} label="Rows" />
-          <MetricCell value={formatBytes(query.read_bytes)} label="Bytes" />
-        </div>
-      )}
-      {latency && !summaryCollapsed && (
-        <div style={{ ...cardBodyStyle, borderTop: '1px solid var(--border-primary)' }}>
-          <LatencyTrendSection query={query} {...latency} />
-        </div>
-      )}
     </section>
   );
 };
+
+const ResourcesCard: React.FC<{ query: QueryHistoryItem }> = ({ query }) => {
+  const tables = query.tables ?? [];
+  const databases = query.databases ?? [];
+  if (tables.length === 0 && databases.length === 0) return null;
+  return (
+    <section style={cardStyle}>
+      <div style={cardBodyStyle}>
+        <PreviewSection id="resources" title="Resources" aside={<span>{tables.length || databases.length}</span>} titleStyle={cardTitleStyle}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {tables.slice(0, 6).map((table) => (
+            <span key={table} title={table} style={chipStyle(colors.green)}>{table}</span>
+          ))}
+          {tables.length === 0 && databases.slice(0, 4).map((database) => (
+            <span key={database} title={database} style={chipStyle(colors.blue)}>{database}.*</span>
+          ))}
+          {tables.length > 6 && <span style={chipStyle(colors.muted)}>+{tables.length - 6}</span>}
+        </div>
+        </PreviewSection>
+      </div>
+    </section>
+  );
+};
+
+const LatencyCard: React.FC<{ query: QueryHistoryItem; latency: QueryPreviewLatency }> = ({ query, latency }) => (
+  <section style={cardStyle}>
+    <div style={cardBodyStyle}>
+      <LatencyTrendSection query={query} {...latency} />
+    </div>
+  </section>
+);
 
 const ShapeLegendCard: React.FC<{ query: QueryHistoryItem; coordinatorIds?: Set<string> }> = ({ query, coordinatorIds }) => {
   const metrics = buildResourcePressureMetrics(query);
@@ -296,13 +279,15 @@ const DimensionMeter: React.FC<{ label: string; value: number; displayValue: str
   </div>
 );
 const ScanEfficiencyCard: React.FC<{ query: QueryHistoryItem }> = ({ query }) => {
+  if (normalizeKind(query.query_kind) === 'INSERT') return null;
   const metrics = buildScanEfficiencyMetrics(query);
   const tone = pruningColor(metrics.pruningLevel);
+  const hasPruning = metrics.pruningLevel !== 'none';
 
   return (
     <section style={cardStyle}>
       <div style={cardBodyStyle}>
-        <PreviewSection id="scan" title="Scan Efficiency" aside={<span style={{ color: tone }}>{metrics.pruningDisplay}</span>} titleStyle={cardTitleStyle}>
+        <PreviewSection id="scan" title="Scan Efficiency" aside={hasPruning && <span style={{ color: tone }}>{metrics.pruningDisplay}</span>} titleStyle={cardTitleStyle}>
         <div style={{ display: 'grid', gap: 8 }}>
           <FunnelBar label="read" value={`${formatNumber(query.read_rows)} rows / ${formatBytes(query.read_bytes)}`} width={metrics.readWidth} color={colors.green} />
           <FunnelBar label="result" value={`${formatNumber(query.result_rows)} / ${formatBytes(query.result_bytes)}`} width={metrics.resultWidth} color={colors.violet} />
@@ -334,7 +319,7 @@ const ScanEfficiencyCard: React.FC<{ query: QueryHistoryItem }> = ({ query }) =>
 };
 
 const FunnelBar: React.FC<{ label: string; value: string; width: number; color: string }> = ({ label, value, width, color }) => (
-  <div style={{ display: 'grid', gridTemplateColumns: '48px 1fr', alignItems: 'center', gap: 8 }}>
+  <div style={{ display: 'grid', gridTemplateColumns: '54px 1fr', alignItems: 'center', gap: 8 }}>
     <span style={{ color: 'var(--text-muted)', fontSize: 11, fontWeight: 700 }}>{label}</span>
     <div style={{ position: 'relative', height: 25, borderRadius: 5, background: 'var(--bg-tertiary)', overflow: 'hidden' }}>
       <div style={{ position: 'absolute', inset: `0 auto 0 0`, width: `${width}%`, minWidth: 8, borderRadius: 5, background: color, opacity: 0.78 }} />
@@ -462,13 +447,31 @@ const TopologyRow: React.FC<{ label: string; active: boolean; width: number; col
 const InsertPipelineCard: React.FC<{ query: QueryHistoryItem }> = ({ query }) => {
   if (normalizeKind(query.query_kind) !== 'INSERT') return null;
   const internal = isInternalTraceHouse(query);
+  const writtenRows = query.written_rows;
+  const maxRows = Math.max(1, query.read_rows, writtenRows ?? 0);
   return (
     <section style={cardStyle}>
       <div style={cardBodyStyle}>
         <PreviewSection id="insert" title="Insert Pipeline" aside={<span style={{ color: internal ? colors.amber : colors.green }}>{internal ? 'internal' : 'write'}</span>} titleStyle={cardTitleStyle}>
         <div style={{ display: 'grid', gap: 8 }}>
-          <TopologyRow label="source" active width={38} color={colors.blue} value={query.read_rows > 0 ? formatNumber(query.read_rows) : 'n/a'} />
-          <TopologyRow label="write" active width={52} color={colors.green} value={formatBytes(query.memory_usage)} />
+          {query.read_rows > 0 && (
+            <FunnelBar
+              label="read"
+              value={`${formatNumber(query.read_rows)} rows / ${formatBytes(query.read_bytes)}`}
+              width={(query.read_rows / maxRows) * 100}
+              color={colors.blue}
+            />
+          )}
+          {writtenRows != null ? (
+            <FunnelBar
+              label="written"
+              value={`${formatNumber(writtenRows)} rows / ${formatBytes(query.written_bytes ?? 0)}`}
+              width={(writtenRows / maxRows) * 100}
+              color={colors.green}
+            />
+          ) : (
+            <div style={{ color: 'var(--text-muted)', fontSize: 11, fontFamily: mono }}>Written rows not reported</div>
+          )}
         </div>
         </PreviewSection>
       </div>
@@ -556,7 +559,9 @@ export const QueryHoverPreview: React.FC<{
         </div>
       </div>
       <div style={{ display: 'grid', gap: 9, padding: 10 }}>
-        <QuerySummaryCard query={query} coordinatorIds={coordinatorIds} latency={latency} />
+        <QuerySummaryCard query={query} coordinatorIds={coordinatorIds} />
+        <ResourcesCard query={query} />
+        {latency && <LatencyCard query={query} latency={latency} />}
         <ShapeLegendCard query={query} coordinatorIds={coordinatorIds} />
         <ScanEfficiencyCard query={query} />
         <ColumnsCard query={query} />

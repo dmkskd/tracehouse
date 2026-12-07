@@ -28,6 +28,10 @@ export interface QueryHistoryItem {
   read_bytes: number;
   result_rows: number;
   result_bytes: number;
+  /** system.query_log.written_rows */
+  written_rows?: number;
+  /** system.query_log.written_bytes */
+  written_bytes?: number;
   memory_usage: number;
   query: string;
   exception: string | null;

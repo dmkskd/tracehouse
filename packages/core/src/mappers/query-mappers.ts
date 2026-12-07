@@ -56,6 +56,8 @@ export function mapQueryHistoryItem(row: RawRow): QueryHistoryItem {
     read_bytes: toInt(row.read_bytes),
     result_rows: resultRows,
     result_bytes: toInt(row.result_bytes),
+    written_rows: row.written_rows != null ? toInt(row.written_rows) : undefined,
+    written_bytes: row.written_bytes != null ? toInt(row.written_bytes) : undefined,
     memory_usage: toInt(row.memory_usage),
     query: toStr(row.query),
     exception,
