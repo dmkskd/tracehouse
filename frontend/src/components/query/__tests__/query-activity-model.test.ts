@@ -261,3 +261,42 @@ describe('query activity records', () => {
       });
   });
 });
+
+describe('sorting by the added columns', () => {
+  const row = (queryId: string, overrides: Partial<QueryHistoryItem>) => ({
+    ...completed(queryId),
+    activityKey: queryId,
+    activitySource: 'history' as const,
+    ...overrides,
+  });
+  const ids = (rows: { query_id: string }[]) => rows.map(r => r.query_id);
+
+  it('orders status as running, error, success when descending', () => {
+    const rows = [
+      row('ok', {}),
+      row('err', { exception: 'Code: 60', type: 'error' }),
+      { ...row('live', { type: 'running' }), activitySource: 'running' as const },
+    ];
+    expect(ids(sortQueryActivityRecords(rows, { field: 'status', direction: 'desc' }))).toEqual(['live', 'err', 'ok']);
+  });
+
+  it('orders by calls of the normalized query, rows without a trend last', () => {
+    const rows = [
+      row('few', { normalized_query_hash: '1' }),
+      row('none', {}),
+      row('many', { normalized_query_hash: '2' }),
+    ];
+    const calls = (hash: string | undefined) => ({ '1': 3, '2': 40 } as Record<string, number>)[hash ?? ''];
+    expect(ids(sortQueryActivityRecords(rows, { field: 'calls', direction: 'desc' }, calls))).toEqual(['many', 'few', 'none']);
+  });
+
+  it('orders text columns case-insensitively', () => {
+    const rows = [row('b', { user: 'bob' }), row('a', { user: 'Alice' }), row('c', { user: 'carol' })];
+    expect(ids(sortQueryActivityRecords(rows, { field: 'user', direction: 'asc' }))).toEqual(['a', 'b', 'c']);
+  });
+
+  it('orders by CPU time', () => {
+    const rows = [row('low', { cpu_time_us: 10 }), row('high', { cpu_time_us: 900 })];
+    expect(ids(sortQueryActivityRecords(rows, { field: 'cpu_time_us', direction: 'desc' }))).toEqual(['high', 'low']);
+  });
+});

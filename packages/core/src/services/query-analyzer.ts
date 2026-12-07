@@ -379,6 +379,14 @@ const HISTORY_ORDER_COLUMNS: Record<string, string> = {
   read_bytes: 'read_bytes',
   result_rows: 'result_rows',
   memory_usage: 'memory_usage',
+  cpu_time_us: CPU_TIME_US,
+  // Errors after successes ascending, first descending.
+  status: 'exception_code != 0',
+  query_kind: 'query_kind',
+  user: 'user',
+  hostname: 'hostName()',
+  // 'calls' comes from the separate latency-trends query, so it sorts the
+  // loaded page only and the server keeps its default order.
 };
 
 function historyOrderBy(field?: string, direction?: 'asc' | 'desc'): string {

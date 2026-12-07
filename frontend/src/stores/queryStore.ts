@@ -54,7 +54,13 @@ export type SortField =
   | 'read_bytes' 
   | 'result_rows' 
   | 'memory_usage'
-  | 'efficiency_score';
+  | 'efficiency_score'
+  | 'cpu_time_us'
+  | 'calls'
+  | 'status'
+  | 'query_kind'
+  | 'user'
+  | 'hostname';
 
 export type SortDirection = 'asc' | 'desc';
 
@@ -356,9 +362,20 @@ export function formatNumber(num: number): string {
 /**
  * Sort query history items
  */
+/** Running first, then errors, then successes when sorting by status descending. */
+function statusRank(item: QueryHistoryItem): number {
+  if (item.type === 'running') return 2;
+  return item.exception || item.type === 'error' || item.type === 'ExceptionWhileProcessing' ? 1 : 0;
+}
+
+/**
+ * @param callsByHash executions per normalized_query_hash, from the latency
+ *   trends; only used when sorting by 'calls'.
+ */
 export function sortQueryHistory(
   items: QueryHistoryItem[],
-  sort: QueryHistorySort
+  sort: QueryHistorySort,
+  callsByHash?: (hash: string | undefined) => number | undefined,
 ): QueryHistoryItem[] {
   return [...items].sort((a, b) => {
     let aVal: number | string;
@@ -392,6 +409,30 @@ export function sortQueryHistory(
       case 'efficiency_score':
         aVal = a.efficiency_score ?? -1;
         bVal = b.efficiency_score ?? -1;
+        break;
+      case 'cpu_time_us':
+        aVal = a.cpu_time_us ?? -1;
+        bVal = b.cpu_time_us ?? -1;
+        break;
+      case 'calls':
+        aVal = callsByHash?.(a.normalized_query_hash) ?? -1;
+        bVal = callsByHash?.(b.normalized_query_hash) ?? -1;
+        break;
+      case 'status':
+        aVal = statusRank(a);
+        bVal = statusRank(b);
+        break;
+      case 'query_kind':
+        aVal = a.query_kind.toLowerCase();
+        bVal = b.query_kind.toLowerCase();
+        break;
+      case 'user':
+        aVal = a.user.toLowerCase();
+        bVal = b.user.toLowerCase();
+        break;
+      case 'hostname':
+        aVal = (a.hostname ?? '').toLowerCase();
+        bVal = (b.hostname ?? '').toLowerCase();
         break;
       default:
         return 0;

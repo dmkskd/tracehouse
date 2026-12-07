@@ -226,9 +226,10 @@ export function querySelectionToSeries(
 export function sortQueryActivityRecords(
   records: QueryActivityRecord[],
   sort: QueryHistorySort,
+  callsByHash?: (hash: string | undefined) => number | undefined,
 ): QueryActivityRecord[] {
   if (sort.field !== 'query_start_time') {
-    return sortQueryHistory(records, sort) as QueryActivityRecord[];
+    return sortQueryHistory(records, sort, callsByHash) as QueryActivityRecord[];
   }
   const live = records.filter(record => record.activitySource !== 'history');
   const history = records.filter(record => record.activitySource === 'history');

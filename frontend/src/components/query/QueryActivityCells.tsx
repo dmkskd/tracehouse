@@ -170,8 +170,14 @@ const truncatedText: React.CSSProperties = {
 };
 
 const SORT_FIELDS: Partial<Record<QueryActivityColumnId, { field: SortField; align?: 'left' | 'right' }>> = {
+  type: { field: 'query_kind' },
+  status: { field: 'status' },
   started: { field: 'query_start_time' },
+  user: { field: 'user' },
+  server: { field: 'hostname' },
   duration: { field: 'query_duration_ms', align: 'right' },
+  cpu: { field: 'cpu_time_us', align: 'right' },
+  calls: { field: 'calls', align: 'right' },
   rows_read: { field: 'read_rows', align: 'right' },
   bytes_read: { field: 'read_bytes', align: 'right' },
   result: { field: 'result_rows', align: 'right' },

@@ -211,6 +211,31 @@ describe('QueryAnalyzer integration', { tags: ['query-analysis'] }, () => {
       expect(latest.some(row => row.query.includes('sleep(0.3)'))).toBe(false);
       expect(slowest[0]?.query).toContain('sleep(0.3)');
     });
+
+    it('orders by CPU, status, kind, user and server before the limit', async () => {
+      const marker = 'order_by_columns_probe';
+      await ctx.adapter.executeQuery(q(`SELECT sum(sqrt(number)), '${marker}' FROM numbers(3000000)`));
+      await ctx.adapter.executeQuery(q(`SELECT 1, '${marker}'`));
+      await ctx.adapter.executeQuery(q(`SELECT throwIf(1), '${marker}'`)).catch(() => undefined);
+      await ctx.client.command({ query: 'SYSTEM FLUSH LOGS' });
+
+      const from = new Date(Date.now() - 3600_000);
+      const window = {
+        start_date: from.toISOString().split('T')[0]!,
+        start_time: from.toISOString(),
+        end_time: new Date(Date.now() + 60_000).toISOString(),
+        limit: 1,
+        query_text: marker,
+      };
+      const topCpu = await analyzer.getQueryHistory({ ...window, order_by: 'cpu_time_us', order_dir: 'desc' });
+      expect(topCpu[0]?.query).toContain('numbers(3000000)');
+      const topStatus = await analyzer.getQueryHistory({ ...window, order_by: 'status', order_dir: 'desc' });
+      expect(topStatus[0]?.exception).toBeTruthy();
+      for (const order_by of ['query_kind', 'user', 'hostname']) {
+        const rows = await analyzer.getQueryHistory({ ...window, order_by, order_dir: 'asc' });
+        expect(rows).toHaveLength(1);
+      }
+    });
   });
 
   describe('getQueryLatencyTrends', () => {

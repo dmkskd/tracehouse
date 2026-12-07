@@ -99,9 +99,27 @@ export const QueryActivityTable: React.FC<QueryActivityTableProps> = ({
     onSortChange({ field, direction: dir });
   }, [sort, onSortChange]);
 
+  // Trends are read for the page's rows whatever their order, so the
+  // Calls sort can use them.
+  const historyRows = useMemo(
+    () => activity.filter(query => query.activitySource === 'history'),
+    [activity],
+  );
+  const runningHashes = activity
+    .filter(query => query.activitySource !== 'history' && query.normalized_query_hash)
+    .map(query => query.normalized_query_hash!);
+  const latency = useQueryLatencyTrends({
+    queryAnalyzer,
+    history: historyRows,
+    runningHashes,
+    timeRange: filter.timeRange,
+    startTime: filter.startTime,
+    endTime: filter.endTime,
+  });
+  const latencyTrends = latency.trends;
   const sortedActivity = useMemo(
-    () => sortQueryActivityRecords(activity, sort),
-    [activity, sort],
+    () => sortQueryActivityRecords(activity, sort, hash => (hash ? latencyTrends?.trends[hash]?.calls : undefined)),
+    [activity, sort, latencyTrends],
   );
   const resolvedHistoryRange = useMemo(
     () => resolveTrackerTimeRange(filter.timeRange, filter.startTime, filter.endTime),
@@ -137,21 +155,6 @@ export const QueryActivityTable: React.FC<QueryActivityTableProps> = ({
     startTime: resolvedHistoryRange.startTime,
   });
   const previewChildQueries = hoverTopology.getChildQueriesForQuery(previewQuery);
-  const historyRows = useMemo(
-    () => sortedActivity.filter(query => query.activitySource === 'history'),
-    [sortedActivity],
-  );
-  const runningHashes = sortedActivity
-    .filter(query => query.activitySource !== 'history' && query.normalized_query_hash)
-    .map(query => query.normalized_query_hash!);
-  const latency = useQueryLatencyTrends({
-    queryAnalyzer,
-    history: historyRows,
-    runningHashes,
-    timeRange: filter.timeRange,
-    startTime: filter.startTime,
-    endTime: filter.endTime,
-  });
 
   return (
     <div>
