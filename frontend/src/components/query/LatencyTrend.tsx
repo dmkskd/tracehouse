@@ -145,7 +145,7 @@ export const LatencyTrendSection: React.FC<{
     <div>
       <PreviewSection
         id="latency"
-        title={<span title="Same query with different literal values (normalized_query_hash)">Latency · normalized query</span>}
+        title={<span title="Same query with different literal values (normalized_query_hash)">Latency</span>}
         aside={trend && <span>{trend.calls.toLocaleString()} {trend.calls === 1 ? 'call' : 'calls'}</span>}
         titleStyle={{
           display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 7,

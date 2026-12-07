@@ -1,7 +1,10 @@
 import React from 'react';
+import { css } from '@emotion/css';
 import type { QueryLatencyTrends, SubQueryInfo } from '@tracehouse/core';
 import { LatencyTrendSection } from './LatencyTrend';
-import { PreviewSection } from './PreviewSectionTitle';
+import { PreviewDragHandleContext, PreviewSection } from './PreviewSectionTitle';
+import { useUserPreferenceStore } from '../../stores/userPreferenceStore';
+import { dropPosition, moveColumn, resolveColumnOrder, type TableColumn } from '../../utils/tableColumns';
 import type { QueryHistoryItem } from '../../stores/queryStore';
 import { formatBytes, formatNumber } from '../../stores/queryStore';
 import { formatDurationMs } from '../../utils/formatters';
@@ -10,6 +13,23 @@ import {
   buildScanEfficiencyMetrics,
   type ResourcePressureLevel,
 } from '../../utils/queryHoverMetrics';
+
+export type QueryPreviewSectionId =
+  'summary' | 'resources' | 'latency' | 'pressure' | 'scan' | 'columns' | 'parallel' | 'insert';
+
+/** Preview cards in default order; the user reorders them by dragging. */
+export const QUERY_PREVIEW_SECTIONS: readonly TableColumn<QueryPreviewSectionId>[] = [
+  { id: 'summary', label: 'Query summary', width: 0 },
+  { id: 'resources', label: 'Resources', width: 0 },
+  { id: 'latency', label: 'Latency', width: 0 },
+  { id: 'pressure', label: 'Resource pressure', width: 0 },
+  { id: 'scan', label: 'Scan efficiency', width: 0 },
+  { id: 'columns', label: 'Columns', width: 0 },
+  { id: 'parallel', label: 'Parallel execution', width: 0 },
+  { id: 'insert', label: 'Insert pipeline', width: 0 },
+];
+
+const cardSlot = css`&:empty { display: none; }`;
 
 const mono = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
 
@@ -488,6 +508,51 @@ export const QueryHoverPreview: React.FC<{
   latency?: QueryPreviewLatency;
 }> = ({ query, coordinatorIds, childQueries, isLoadingChildQueries, childQueryError, latency }) => {
   const previewRef = React.useRef<HTMLElement | null>(null);
+  const savedSectionOrder = useUserPreferenceStore(state => state.queryPreviewSectionOrder);
+  const setSectionOrder = useUserPreferenceStore(state => state.setQueryPreviewSectionOrder);
+  const sectionOrder = React.useMemo(() => resolveColumnOrder(QUERY_PREVIEW_SECTIONS, savedSectionOrder), [savedSectionOrder]);
+  const [dragging, setDragging] = React.useState<QueryPreviewSectionId | null>(null);
+  // Index in sectionOrder the dragged card would be inserted at.
+  const [dropIndex, setDropIndex] = React.useState<number | null>(null);
+  const cardRefs = React.useRef(new Map<string, HTMLDivElement>());
+  const endDrag = () => { setDragging(null); setDropIndex(null); };
+
+  const dragHandle = React.useCallback((id: string): React.ReactNode => {
+    const sectionId = sectionOrder.find(other => other === id);
+    if (!sectionId) return null;
+    const index = sectionOrder.indexOf(sectionId);
+    return (
+      <span
+        role="button"
+        tabIndex={0}
+        draggable
+        aria-label={`Move ${QUERY_PREVIEW_SECTIONS.find(section => section.id === sectionId)?.label}, use arrow up or down`}
+        title="Drag to reorder, or focus and press ↑ / ↓"
+        onClick={event => event.stopPropagation()}
+        onDragStart={event => {
+          event.stopPropagation();
+          setDragging(sectionId);
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', sectionId);
+          const card = cardRefs.current.get(sectionId);
+          if (card) event.dataTransfer.setDragImage(card, 16, 16);
+        }}
+        onDragEnd={endDrag}
+        onKeyDown={event => {
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          event.stopPropagation();
+          setSectionOrder(moveColumn(sectionOrder, sectionId, index + (event.key === 'ArrowUp' ? -1 : 1)));
+        }}
+        style={{
+          marginRight: -2, padding: '0 2px', cursor: 'grab', color: 'var(--text-muted)',
+          fontSize: 12, lineHeight: 1, letterSpacing: -2, userSelect: 'none', flexShrink: 0,
+        }}
+      >
+        ⋮⋮⋮
+      </span>
+    );
+  }, [sectionOrder, setSectionOrder]);
 
   React.useEffect(() => {
     const element = previewRef.current;
@@ -544,6 +609,22 @@ export const QueryHoverPreview: React.FC<{
     };
   }, [query?.query_id]);
 
+  // Cards that do not apply to this query render nothing; their wrapper is then
+  // empty and hidden by `cardSlot`.
+  const renderCard = (q: QueryHistoryItem, id: QueryPreviewSectionId): React.ReactNode => {
+    switch (id) {
+      case 'summary': return <QuerySummaryCard query={q} coordinatorIds={coordinatorIds} />;
+      case 'resources': return <ResourcesCard query={q} />;
+      case 'latency': return latency ? <LatencyCard query={q} latency={latency} /> : null;
+      case 'pressure': return <ShapeLegendCard query={q} coordinatorIds={coordinatorIds} />;
+      case 'scan': return <ScanEfficiencyCard query={q} />;
+      case 'columns': return <ColumnsCard query={q} />;
+      case 'parallel': return <DistributedCard query={q} coordinatorIds={coordinatorIds} childQueries={childQueries} isLoading={isLoadingChildQueries} error={childQueryError} />;
+      case 'insert': return <InsertPipelineCard query={q} />;
+    }
+  };
+  const isShown = (id: string): boolean => (cardRefs.current.get(id)?.childElementCount ?? 0) > 0;
+
   if (!query) {
     return (
       <aside style={{ ...cardStyle, padding: 14, color: 'var(--text-muted)', fontSize: 12 }}>
@@ -581,14 +662,47 @@ export const QueryHoverPreview: React.FC<{
         </div>
       </div>
       <div style={{ display: 'grid', gap: 9, padding: 10 }}>
-        <QuerySummaryCard query={query} coordinatorIds={coordinatorIds} />
-        <ResourcesCard query={query} />
-        {latency && <LatencyCard query={query} latency={latency} />}
-        <ShapeLegendCard query={query} coordinatorIds={coordinatorIds} />
-        <ScanEfficiencyCard query={query} />
-        <ColumnsCard query={query} />
-        <DistributedCard query={query} coordinatorIds={coordinatorIds} childQueries={childQueries} isLoading={isLoadingChildQueries} error={childQueryError} />
-        <InsertPipelineCard query={query} />
+        <PreviewDragHandleContext.Provider value={dragHandle}>
+        {sectionOrder.map((id, index) => {
+          const active = dragging !== null && dragging !== id;
+          const isLastShown = !sectionOrder.slice(index + 1).some(isShown);
+          const lineBefore = active && dropIndex === index;
+          const lineAfter = active && dropIndex === sectionOrder.length && isLastShown;
+          return (
+            <div
+              key={id}
+              className={cardSlot}
+              ref={element => { if (element) cardRefs.current.set(id, element); else cardRefs.current.delete(id); }}
+              onDragOver={event => {
+                if (!dragging) return;
+                event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
+                if (event.clientY < rect.top + rect.height / 2) {
+                  setDropIndex(index);
+                } else {
+                  const next = sectionOrder.findIndex((other, i) => i > index && isShown(other));
+                  setDropIndex(next === -1 ? sectionOrder.length : next);
+                }
+              }}
+              onDrop={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (dragging && dropIndex !== null) {
+                  setSectionOrder(moveColumn(sectionOrder, dragging, dropPosition(sectionOrder, dragging, dropIndex)));
+                }
+                endDrag();
+              }}
+              style={{
+                opacity: dragging === id ? 0.4 : 1,
+                borderRadius: 7,
+                boxShadow: lineBefore ? '0 -3px 0 var(--border-accent)' : lineAfter ? '0 3px 0 var(--border-accent)' : undefined,
+              }}
+            >
+              {renderCard(query, id)}
+            </div>
+          );
+        })}
+        </PreviewDragHandleContext.Provider>
       </div>
     </aside>
   );

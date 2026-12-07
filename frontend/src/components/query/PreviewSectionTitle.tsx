@@ -1,6 +1,9 @@
 import React from 'react';
 import { useUserPreferenceStore } from '../../stores/userPreferenceStore';
 
+/** Renders the drag handle for a movable preview card, or null for any other section id. */
+export const PreviewDragHandleContext = React.createContext<((id: string) => React.ReactNode) | null>(null);
+
 /**
  * Title of a Query Preview section with a collapse/expand button. The state is
  * per section id and kept across sessions. Renders `children` only while open.
@@ -15,9 +18,12 @@ export const PreviewSection: React.FC<{
 }> = ({ id, title, aside, titleStyle, children }) => {
   const collapsed = useUserPreferenceStore(state => state.queryPreviewCollapsedSections.includes(id));
   const toggle = useUserPreferenceStore(state => state.toggleQueryPreviewSection);
+  const dragHandle = React.useContext(PreviewDragHandleContext)?.(id);
   return (
     <>
       <div style={{ ...titleStyle, ...(collapsed ? { marginBottom: 0 } : {}) }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+        {dragHandle}
         <button
           type="button"
           aria-expanded={!collapsed}
@@ -44,6 +50,7 @@ export const PreviewSection: React.FC<{
           </span>
           {title}
         </button>
+        </span>
         {aside != null && aside !== false && (
           <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{aside}</span>
         )}

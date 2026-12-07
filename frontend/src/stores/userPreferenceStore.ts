@@ -78,6 +78,9 @@ interface UserPreferenceState {
   /** Query Preview sections collapsed by the user, by section id. */
   queryPreviewCollapsedSections: string[];
   toggleQueryPreviewSection: (id: string) => void;
+  /** Query Preview card order set by dragging the cards; empty = default order. */
+  queryPreviewSectionOrder: string[];
+  setQueryPreviewSectionOrder: (order: string[]) => void;
 }
 
 export const useUserPreferenceStore = create<UserPreferenceState>()(
@@ -131,6 +134,8 @@ export const useUserPreferenceStore = create<UserPreferenceState>()(
           ? state.queryPreviewCollapsedSections.filter(other => other !== id)
           : [...state.queryPreviewCollapsedSections, id],
       })),
+      queryPreviewSectionOrder: [],
+      setQueryPreviewSectionOrder: (order) => set({ queryPreviewSectionOrder: order }),
     }),
     {
       name: 'tracehouse-view-preference',
