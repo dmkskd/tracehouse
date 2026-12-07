@@ -29,7 +29,7 @@ export const QUERY_PREVIEW_SECTIONS: readonly TableColumn<QueryPreviewSectionId>
   { id: 'insert', label: 'Insert pipeline', width: 0 },
 ];
 
-const cardSlot = css`&:empty { display: none; }`;
+const cardSlot = css`min-width: 0; &:empty { display: none; }`;
 
 const mono = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
 
@@ -661,7 +661,7 @@ export const QueryHoverPreview: React.FC<{
           {query.query_id.slice(0, 8)}
         </div>
       </div>
-      <div style={{ display: 'grid', gap: 9, padding: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 9, padding: 10 }}>
         <PreviewDragHandleContext.Provider value={dragHandle}>
         {sectionOrder.map((id, index) => {
           const active = dragging !== null && dragging !== id;
