@@ -14,6 +14,8 @@ import type {
   BackgroundPoolMetrics,
   MutationDependencyInfo,
   MergeTracker,
+  MergeHistoryOptions,
+  MergeHistorySort,
   MergeTextLog,
 } from '@tracehouse/core';
 import { useGlobalLastUpdatedStore } from './refreshSettingsStore';
@@ -28,40 +30,21 @@ export type {
   BackgroundPoolMetrics,
   MutationDependencyInfo,
   MergeTextLog,
+  MergeHistorySort,
 };
+export type { MergeHistorySortField } from '@tracehouse/core';
 
-// Filter options for merge history
-export interface MergeHistoryFilter {
+export interface MergeHistoryFilter extends Omit<MergeHistoryOptions,
+  'database' | 'table' | 'category' | 'status' | 'errorCode' | 'sort' | 'hasPartLogPeakMemory'> {
   database?: string[];
   table?: string[];
-  minDurationMs?: number;
-  minSizeBytes?: number;
-  excludeSystemDatabases?: boolean;
-  /** Merge categories pushed to server-side SQL where classification permits. */
   category?: string[];
-  /** Lifecycle status. Terminal outcomes are pushed to history SQL. */
   status?: string[];
-  /** ClickHouse error codes for failed part operations. */
   errorCode?: number[];
-  /** ClickHouse interval string (e.g. '1 DAY') or 'CUSTOM:start,end'. Default '1 DAY'. */
-  timeRange?: string | null;
   limit: number;
 }
 
-// Sort options for merge history
-export type MergeHistorySortField = 
-  | 'event_time' 
-  | 'duration_ms' 
-  | 'rows' 
-  | 'size_in_bytes'
-  | 'throughput';
-
-export type SortDirection = 'asc' | 'desc';
-
-export interface MergeHistorySort {
-  field: MergeHistorySortField;
-  direction: SortDirection;
-}
+export type SortDirection = MergeHistorySort['direction'];
 
 // Merge statistics summary
 export interface MergeStatistics {
@@ -280,22 +263,19 @@ export const mergeApi = {
    */
   async fetchMergeHistory(
     service: MergeTracker,
-    filter: MergeHistoryFilter
+    filter: MergeHistoryFilter,
+    sort?: MergeHistorySort,
+    hasPartLogPeakMemory?: boolean,
   ): Promise<MergeHistoryRecord[]> {
     const timeRange = filter.timeRange?.startsWith('CUSTOM:')
       ? canonicalizeCustomTimeRange(filter.timeRange) ?? filter.timeRange
       : filter.timeRange;
     return service.getMergeHistory({
-      database: filter.database,
-      table: filter.table,
-      minDurationMs: filter.minDurationMs,
-      minSizeBytes: filter.minSizeBytes,
-      excludeSystemDatabases: filter.excludeSystemDatabases,
-      category: filter.category,
-      status: filter.status,
-      errorCode: filter.errorCode,
+      ...filter,
       timeRange,
       limit: filter.limit || 100,
+      sort,
+      hasPartLogPeakMemory,
     });
   },
 

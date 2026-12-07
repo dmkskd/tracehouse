@@ -44,6 +44,8 @@ export interface QueryHistoryFilter {
   maxMemoryBytes?: number;
   minCpuUs?: number;
   maxCpuUs?: number;
+  minCalls?: number;
+  maxCalls?: number;
   hostname?: string[];
   limit?: number;
   excludeAppQueries?: boolean;
@@ -337,6 +339,8 @@ export const queryApi = {
       max_memory_bytes: filter.maxMemoryBytes,
       min_cpu_us: filter.minCpuUs,
       max_cpu_us: filter.maxCpuUs,
+      min_calls: filter.minCalls,
+      max_calls: filter.maxCalls,
       exclude_app_queries: filter.excludeAppQueries,
       query_kind: filter.queryKind,
       status: filter.status,
@@ -428,8 +432,8 @@ export function sortQueryHistory(
         bVal = b.cpu_time_us ?? -1;
         break;
       case 'calls':
-        aVal = callsByHash?.(a.normalized_query_hash) ?? -1;
-        bVal = callsByHash?.(b.normalized_query_hash) ?? -1;
+        aVal = a.calls ?? callsByHash?.(a.normalized_query_hash) ?? -1;
+        bVal = b.calls ?? callsByHash?.(b.normalized_query_hash) ?? -1;
         break;
       case 'status':
         aVal = statusRank(a);

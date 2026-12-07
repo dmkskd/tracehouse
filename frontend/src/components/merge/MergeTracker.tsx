@@ -20,7 +20,7 @@ import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useRefreshConfig, clampToAllowed } from '@tracehouse/ui-shared';
 import { useRefreshSettingsStore } from '../../stores/refreshSettingsStore';
 import { useGlobalLastUpdatedStore } from '../../stores/refreshSettingsStore';
-import { MergeActivityTable } from './MergeActivityTable';
+import { MergeActivityColumnsMenu, MergeActivityTable } from './MergeActivityTable';
 import { MergeFilterBar } from './MergeFilterBar';
 import { buildErrorCodeSuggestions } from '../common/errorCodeFilterModel';
 import type { MergeQuickFilter, MergeTab } from './MergeFilterBar';
@@ -29,7 +29,6 @@ import {
   buildMergeActivityRecords,
   filterMergeActivity,
   isMergeStuck,
-  limitMergeActivityRecords,
   mergeActivityHosts,
   mergeActivityStatuses,
   reconcileMergeActivity,
@@ -64,8 +63,9 @@ import {
   MERGE_ACTIVITY_PREVIEW_STORAGE_KEY,
   savePreviewPreference,
 } from '../../utils/previewPreference';
+import { useMonitoringCapabilitiesStore } from '../../stores/monitoringCapabilitiesStore';
 import { useCapabilityCheck } from '../shared/RequiresCapability';
-import { classifyActiveMerge, getMergeCategoryInfo, classifyMutationCommand, MUTATION_SUBTYPES, computeMergeEta, pickThroughputEstimate, ALL_MERGE_CATEGORIES, isCategoryClientSideOnly } from '@tracehouse/core';
+import { classifyActiveMerge, getMergeCategoryInfo, classifyMutationCommand, MUTATION_SUBTYPES, computeMergeEta, pickThroughputEstimate, ALL_MERGE_CATEGORIES, isCategoryClientSideOnly, MERGE_HISTORY_SORT_FIELDS } from '@tracehouse/core';
 import type { MergeCategory } from '@tracehouse/core';
 import { useUserPreferenceStore } from '../../stores/userPreferenceStore';
 import { MergeHealthSunburst } from './MergeHealthSunburst';
@@ -87,8 +87,17 @@ export const MERGE_TRACKER_SHARE_SCHEMA = defineShareSchema({
   table: { type: 'string[]' },
   category: { type: 'string[]' },
   timeRange: { type: 'string', default: '1 HOUR' },
+  tableContains: { type: 'string' },
   minDurMs: { type: 'number' },
+  maxDurMs: { type: 'number' },
   minSizeB: { type: 'number' },
+  maxSizeB: { type: 'number' },
+  minRows: { type: 'number' },
+  maxRows: { type: 'number' },
+  minMemoryB: { type: 'number' },
+  maxMemoryB: { type: 'number' },
+  minThroughputBps: { type: 'number' },
+  maxThroughputBps: { type: 'number' },
   limit: { type: 'number', default: 100, persistDefault: true },
   excludeSys: { type: 'boolean', default: true },
   sortField: { type: 'string', default: 'event_time' },
@@ -1644,7 +1653,6 @@ export const MergeTrackerView: React.FC = () => {
       : 'merges';
 
   const [availableTables, setAvailableTables] = useState<string[]>([]);
-  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [showActivityPreview, setShowActivityPreview] = useState(
     () => loadPreviewPreference(MERGE_ACTIVITY_PREVIEW_STORAGE_KEY),
   );
@@ -1795,11 +1803,17 @@ export const MergeTrackerView: React.FC = () => {
     selectMerge(null);
   }, [liveSelectedMerge, mergeHistory, selectMerge, selectedMerge]);
 
-  // Client-side filters are URL-driven for shareable links
+  // Keep filter state and shareable URLs in sync.
   const selectedMergeType = urlState.mergeType;
   const selectedMergeReason = historyFilter.category;
-  const selectedHost = urlState.host;
-  const setSelectedHost = useCallback((v: string[] | undefined) => updateUrl({ host: v }), [updateUrl]);
+  const hostKey = urlState.host?.join('\0');
+  const selectedHost = useMemo(() => hostKey?.split('\0'), [hostKey]);
+  const selectedPartName = urlState.part;
+  const activityFilter = useMemo(() => ({
+    ...historyFilter,
+    hostname: selectedHost,
+    partName: selectedPartName,
+  }), [historyFilter, selectedHost, selectedPartName]);
   const selectedStatus = historyFilter.status;
   const setSelectedStatus = useCallback(
     (v: string[] | undefined) => {
@@ -1831,6 +1845,7 @@ export const MergeTrackerView: React.FC = () => {
     ) ?? false;
     setHistoryFilter({
       minDurationMs: constraints.minDurationMs,
+      maxDurationMs: undefined,
       status: constraints.status,
       ...(!includesError ? { errorCode: undefined } : {}),
     });
@@ -1838,11 +1853,10 @@ export const MergeTrackerView: React.FC = () => {
       quick: v,
       status: constraints.status,
       minDurMs: constraints.minDurationMs,
+      maxDurMs: undefined,
       ...(!includesError ? { errorCode: undefined } : {}),
     });
   }, [setHistoryFilter, updateUrl]);
-  const selectedPartName = urlState.part;
-  const setSelectedPartName = useCallback((v: string | undefined) => updateUrl({ part: v }), [updateUrl]);
   const { hideReplicaMerges, setHideReplicaMerges, experimentalEnabled } = useUserPreferenceStore();
   useEffect(() => {
     if (!experimentalEnabled && activeTab === 'health') {
@@ -1853,6 +1867,10 @@ export const MergeTrackerView: React.FC = () => {
   const activeProfile = profiles.find(p => p.id === activeProfileId);
   const isConnected = activeProfile?.is_connected ?? false;
   const { available: hasMerges, probing: isCapProbing } = useCapabilityCheck(['system_merges']);
+  const historyMemoryAvailable = useMonitoringCapabilitiesStore(state => state.flags.hasPartLogPeakMemory);
+  const activitySort = useMemo<typeof historySort>(() => historySort.field === 'memory' && !historyMemoryAvailable
+    ? { field: 'event_time', direction: 'desc' }
+    : historySort, [historySort, historyMemoryAvailable]);
 
   // Get services from ClickHouseProvider
   const services = useClickHouseServices();
@@ -1865,10 +1883,8 @@ export const MergeTrackerView: React.FC = () => {
       clearError();
     }
     try {
-      const merges = await mergeApi.fetchActiveMerges(
-        services.mergeTracker,
-        historyFilter.limit,
-      );
+      // Fetch every live row so filtering and sorting run before the display limit.
+      const merges = await mergeApi.fetchActiveMerges(services.mergeTracker);
       setActiveMerges(merges);
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to fetch merges'));
@@ -1877,30 +1893,33 @@ export const MergeTrackerView: React.FC = () => {
         setIsLoadingMerges(false);
       }
     }
-  }, [services, isConnected, hasMerges, historyFilter.limit, setActiveMerges, setIsLoadingMerges, setError, clearError]);
+  }, [services, isConnected, hasMerges, setActiveMerges, setIsLoadingMerges, setError, clearError]);
 
   // A response for an older filter (e.g. the default window, fetched before a link's
   // window was applied) must not overwrite a newer one.
   const mergeHistoryRequestGateRef = useRef(createRequestGate());
-  const fetchMergeHistory = useCallback(async (isInitialLoad = false) => {
-    if (!services || !isConnected || !hasMerges) return;
+  const mergeHistoryInFlight = useRef(false);
+  const fetchMergeHistory = useCallback(async (isInitialLoad = false, poll = false) => {
+    if (!services || !isConnected || !hasMerges || (poll && mergeHistoryInFlight.current)) return;
     const gate = mergeHistoryRequestGateRef.current;
     const requestId = gate.begin();
+    mergeHistoryInFlight.current = true;
     if (isInitialLoad) {
       setIsLoadingHistory(true);
       clearError();
     }
     try {
-      const history = await mergeApi.fetchMergeHistory(services.mergeTracker, historyFilter);
+      const history = await mergeApi.fetchMergeHistory(services.mergeTracker, activityFilter, activitySort, historyMemoryAvailable);
       if (gate.isLatest(requestId)) setMergeHistory(history);
     } catch (err) {
       if (gate.isLatest(requestId)) setError(extractErrorMessage(err, 'Failed to fetch history'));
     } finally {
-      if (isInitialLoad && gate.isLatest(requestId)) {
+      if (gate.isLatest(requestId)) {
+        mergeHistoryInFlight.current = false;
         setIsLoadingHistory(false);
       }
     }
-  }, [services, isConnected, hasMerges, historyFilter, setMergeHistory, setIsLoadingHistory, setError, clearError]);
+  }, [services, isConnected, hasMerges, activityFilter, activitySort, historyMemoryAvailable, setMergeHistory, setIsLoadingHistory, setError, clearError]);
 
   const fetchMutations = useCallback(async (isInitialLoad = false) => {
     if (!services || !isConnected || !hasMerges) return;
@@ -1919,13 +1938,16 @@ export const MergeTrackerView: React.FC = () => {
     }
   }, [services, isConnected, hasMerges, setMutations, setIsLoadingMutations]);
 
+  const { database, table, timeRange, limit, excludeSystemDatabases } = historyFilter;
+  const mutationFilter = useMemo(() => ({ database, table, timeRange, limit, excludeSystemDatabases }),
+    [database, table, timeRange, limit, excludeSystemDatabases]);
   const fetchMutationHistory = useCallback(async (isInitialLoad = false) => {
     if (!services || !isConnected || !hasMerges) return;
     if (isInitialLoad) {
       setIsLoadingMutationHistory(true);
     }
     try {
-      const data = await mergeApi.fetchMutationHistory(services.mergeTracker, historyFilter);
+      const data = await mergeApi.fetchMutationHistory(services.mergeTracker, mutationFilter);
       setMutationHistory(data);
     } catch (err) {
       console.error('Failed to fetch mutation history:', err);
@@ -1934,7 +1956,7 @@ export const MergeTrackerView: React.FC = () => {
         setIsLoadingMutationHistory(false);
       }
     }
-  }, [services, isConnected, hasMerges, historyFilter, setMutationHistory, setIsLoadingMutationHistory]);
+  }, [services, isConnected, hasMerges, mutationFilter, setMutationHistory, setIsLoadingMutationHistory]);
 
   // Hydrate store from URL params on mount (URL is source of truth for shared links)
   const urlHydrated = useRef(false);
@@ -1957,18 +1979,25 @@ export const MergeTrackerView: React.FC = () => {
     const timeRange = linkTime ? linkTimeToCustomRange(linkTime) : urlState.timeRange;
     if (timeRange && timeRange !== '1 HOUR') patch.timeRange = timeRange;
     if (hasLinkTimeParams(searchParams)) updateUrl({ timeRange }, { remove: LINK_TIME_PARAMS });
-    if (urlState.minDurMs) patch.minDurationMs = urlState.minDurMs;
-    if (urlState.minSizeB) patch.minSizeBytes = urlState.minSizeB;
+    patch.tableContains = urlState.tableContains;
+    patch.minDurationMs = urlState.minDurMs;
+    patch.maxDurationMs = urlState.maxDurMs;
+    patch.minSizeBytes = urlState.minSizeB;
+    patch.maxSizeBytes = urlState.maxSizeB;
+    patch.minRows = urlState.minRows;
+    patch.maxRows = urlState.maxRows;
+    patch.minMemoryBytes = urlState.minMemoryB;
+    patch.maxMemoryBytes = urlState.maxMemoryB;
+    patch.minThroughputBytesPerSec = urlState.minThroughputBps;
+    patch.maxThroughputBytesPerSec = urlState.maxThroughputBps;
     if (urlState.limit && urlState.limit !== 100) patch.limit = urlState.limit;
     if (urlState.excludeSys !== undefined && !urlState.excludeSys) patch.excludeSystemDatabases = false;
     // A URL or link describes the whole filter: drop what a previous visit left in the store.
-    if (Object.keys(patch).length > 0) resetHistoryFilter(patch);
-    if (urlState.sortField || urlState.sortDir) {
-      setHistorySort({
-        field: (urlState.sortField || 'event_time') as typeof historySort.field,
-        direction: (urlState.sortDir || 'desc') as typeof historySort.direction,
-      });
-    }
+    resetHistoryFilter(patch);
+    setHistorySort({
+      field: MERGE_HISTORY_SORT_FIELDS.find(field => field === urlState.sortField) ?? 'event_time',
+      direction: urlState.sortDir === 'asc' ? 'asc' : 'desc',
+    });
   }, []);
 
   // A merge opened by a link from another page (Analytics, Overview) closes back to it;
@@ -2130,23 +2159,46 @@ export const MergeTrackerView: React.FC = () => {
   }, [fetchTablesForDatabases, historyFilter.database]);
 
   const handleFilterChange = useCallback((filter: Partial<typeof historyFilter>) => {
-    setHistoryFilter(filter);
-    // Mirror server-side filter changes to URL
-    const urlPatch: Record<string, unknown> = {};
+    const { hostname, partName, ...storePatch } = filter;
+    if (Object.keys(storePatch).length > 0) setHistoryFilter(storePatch);
+    // Host and Part stay URL-driven so same-page navigation updates the fetch.
+    const urlPatch: { -readonly [Key in keyof typeof urlState]?: typeof urlState[Key] } = {};
     if ('database' in filter) urlPatch.database = filter.database?.length ? filter.database : undefined;
     if ('table' in filter) urlPatch.table = filter.table?.length ? filter.table : undefined;
+    if ('tableContains' in filter) urlPatch.tableContains = filter.tableContains;
+    if ('hostname' in filter) urlPatch.host = hostname;
+    if ('partName' in filter) urlPatch.part = partName;
     if ('category' in filter) urlPatch.category = filter.category?.length ? filter.category : undefined;
     if ('errorCode' in filter) urlPatch.errorCode = filter.errorCode?.map(String);
     if ('timeRange' in filter) urlPatch.timeRange = filter.timeRange || undefined;
     if ('minDurationMs' in filter) {
-      urlPatch.minDurMs = filter.minDurationMs || undefined;
+      urlPatch.minDurMs = filter.minDurationMs;
       urlPatch.quick = undefined;
     }
-    if ('minSizeBytes' in filter) urlPatch.minSizeB = filter.minSizeBytes || undefined;
+    if ('maxDurationMs' in filter) {
+      urlPatch.maxDurMs = filter.maxDurationMs;
+      urlPatch.quick = undefined;
+    }
+    if ('minSizeBytes' in filter) urlPatch.minSizeB = filter.minSizeBytes;
+    if ('maxSizeBytes' in filter) urlPatch.maxSizeB = filter.maxSizeBytes;
+    if ('minRows' in filter) urlPatch.minRows = filter.minRows;
+    if ('maxRows' in filter) urlPatch.maxRows = filter.maxRows;
+    if ('minMemoryBytes' in filter) urlPatch.minMemoryB = filter.minMemoryBytes;
+    if ('maxMemoryBytes' in filter) urlPatch.maxMemoryB = filter.maxMemoryBytes;
+    if ('minThroughputBytesPerSec' in filter) urlPatch.minThroughputBps = filter.minThroughputBytesPerSec;
+    if ('maxThroughputBytesPerSec' in filter) urlPatch.maxThroughputBps = filter.maxThroughputBytesPerSec;
     if ('limit' in filter) urlPatch.limit = filter.limit;
     if ('excludeSystemDatabases' in filter) urlPatch.excludeSys = filter.excludeSystemDatabases;
-    if (Object.keys(urlPatch).length > 0) updateUrl(urlPatch as any);
+    if (Object.keys(urlPatch).length > 0) updateUrl(urlPatch);
   }, [setHistoryFilter, updateUrl]);
+
+  const handleColumnFilterChange = useCallback((filter: Partial<typeof historyFilter>) => {
+    if ('status' in filter) {
+      setSelectedStatus(filter.status);
+      return;
+    }
+    handleFilterChange(filter);
+  }, [handleFilterChange, setSelectedStatus]);
 
   const handleSortChange = useCallback((sort: typeof historySort) => {
     setHistorySort(sort);
@@ -2156,47 +2208,50 @@ export const MergeTrackerView: React.FC = () => {
   useEffect(() => {
     if (!services || !isConnected) {
       clearAll();
-      if (pollingRef.current) clearInterval(pollingRef.current);
       return;
     }
-    // Wait for capability probe; don't fire queries if system.merges is inaccessible
     if (isCapProbing || !hasMerges) return;
-    // Initial load - show loading states
     fetchActiveMerges(true);
-    fetchMergeHistory(true);
     fetchMutations(true);
-    fetchMutationHistory(true);
     fetchPoolMetrics(true);
-    // Ensure databases are loaded for the filter bar
     if (databases.length === 0) {
       databaseApi.fetchDatabases(services.databaseExplorer)
         .then(dbs => setDatabases(dbs))
         .catch(() => {});
     }
-    // Polling - don't show loading states to prevent flickering
-    if (refreshRateSeconds > 0) {
-      const intervalMs = clampToAllowed(refreshRateSeconds, refreshConfig) * 1000;
-      pollingRef.current = setInterval(() => {
-        fetchActiveMerges(false);
-        fetchMergeHistory(false);
-        fetchMutations(false);
-        fetchMutationHistory(false);
-        fetchPoolMetrics(false);
-      }, intervalMs);
-    }
+  }, [services, isConnected, hasMerges, isCapProbing, fetchActiveMerges, fetchMutations, fetchPoolMetrics, clearAll, manualRefreshTick]);
+
+  useEffect(() => {
+    if (!services || !isConnected || isCapProbing || !hasMerges) return;
+    const gate = mergeHistoryRequestGateRef.current;
+    fetchMergeHistory(true);
     return () => {
-      if (pollingRef.current) clearInterval(pollingRef.current);
+      gate.invalidate();
+      mergeHistoryInFlight.current = false;
     };
-  }, [services, isConnected, hasMerges, isCapProbing, fetchActiveMerges, fetchMergeHistory, fetchMutations, fetchMutationHistory, fetchPoolMetrics, clearAll, refreshRateSeconds, refreshConfig, manualRefreshTick]);
+  }, [services, isConnected, isCapProbing, hasMerges, fetchMergeHistory, manualRefreshTick]);
 
   useEffect(() => {
-    if (services && isConnected && hasMerges) fetchMergeHistory(true);
-  }, [historyFilter, services, isConnected, hasMerges, fetchMergeHistory]);
+    if (!services || !isConnected || isCapProbing || !hasMerges) return;
+    fetchMutationHistory(true);
+  }, [services, isConnected, isCapProbing, hasMerges, fetchMutationHistory, manualRefreshTick]);
 
-  // Fetch mutation history when filter changes
+  // Keep the polling schedule independent of table filter and sort changes.
+  const historyPoll = useRef({ fetchMergeHistory, fetchMutationHistory });
   useEffect(() => {
-    if (services && isConnected && hasMerges) fetchMutationHistory(true);
-  }, [historyFilter, services, isConnected, hasMerges, fetchMutationHistory]);
+    historyPoll.current = { fetchMergeHistory, fetchMutationHistory };
+  }, [fetchMergeHistory, fetchMutationHistory]);
+  useEffect(() => {
+    if (!services || !isConnected || isCapProbing || !hasMerges || refreshRateSeconds <= 0) return;
+    const interval = setInterval(() => {
+      fetchActiveMerges(false);
+      historyPoll.current.fetchMergeHistory(false, true);
+      fetchMutations(false);
+      historyPoll.current.fetchMutationHistory(false);
+      fetchPoolMetrics(false);
+    }, clampToAllowed(refreshRateSeconds, refreshConfig) * 1000);
+    return () => clearInterval(interval);
+  }, [services, isConnected, isCapProbing, hasMerges, refreshRateSeconds, refreshConfig, fetchActiveMerges, fetchMutations, fetchPoolMetrics]);
 
   // Count pending mutations
   const pendingMutations = mutations.filter(m => !m.is_done).length;
@@ -2208,47 +2263,21 @@ export const MergeTrackerView: React.FC = () => {
 
   const filteredMergeActivity = useMemo(
     () => filterMergeActivity(mergeActivity, {
+      ...activityFilter,
       hideReplicaMerges,
-      excludeSystemDatabases: historyFilter.excludeSystemDatabases,
-      database: dbFilter,
-      table: tblFilter,
       liveCategory: selectedMergeType,
-      category: selectedMergeReason,
-      minDurationMs: historyFilter.minDurationMs,
-      minSizeBytes: historyFilter.minSizeBytes,
-      status: selectedStatus,
-      errorCode: historyFilter.errorCode,
-      hostname: selectedHost,
-      partName: selectedPartName,
-      timeRange: historyFilter.timeRange,
+      minMemoryBytes: historyMemoryAvailable ? activityFilter.minMemoryBytes : undefined,
+      maxMemoryBytes: historyMemoryAvailable ? activityFilter.maxMemoryBytes : undefined,
     }),
-    [
-      mergeActivity,
-      hideReplicaMerges,
-      historyFilter.excludeSystemDatabases,
-      historyFilter.minDurationMs,
-      historyFilter.minSizeBytes,
-      dbFilter,
-      tblFilter,
-      selectedMergeType,
-      selectedMergeReason,
-      selectedStatus,
-      historyFilter.errorCode,
-      selectedHost,
-      selectedPartName,
-      historyFilter.timeRange,
-    ],
+    [mergeActivity, activityFilter, hideReplicaMerges, selectedMergeType, historyMemoryAvailable],
   );
   const mergeActivityRecords = useMemo(
-    () => limitMergeActivityRecords(
-      buildMergeActivityRecords(
-        filteredMergeActivity.live,
-        filteredMergeActivity.recent,
-      ),
-      historyFilter.limit,
-    ),
-    [filteredMergeActivity, historyFilter.limit],
+    () => buildMergeActivityRecords(filteredMergeActivity.live, filteredMergeActivity.recent),
+    [filteredMergeActivity],
   );
+  const mergeActivityCount = historyFilter.limit > 0
+    ? Math.min(mergeActivityRecords.length, historyFilter.limit)
+    : mergeActivityRecords.length;
 
   // Filtered mutations (client-side: database, table)
   const filteredMutations = React.useMemo(() => {
@@ -2266,10 +2295,21 @@ export const MergeTrackerView: React.FC = () => {
   // would otherwise strip categories not in the current result set)
   const availableMergeReasons = ALL_MERGE_CATEGORIES as unknown as string[];
 
-  // Available hostnames from active merges + merge history
-  const availableHosts = React.useMemo(
-    () => mergeActivityHosts(mergeActivity),
-    [mergeActivity],
+  const [clusterHosts, setClusterHosts] = useState<string[]>([]);
+  useEffect(() => {
+    setClusterHosts([]);
+    if (!services || !isConnected || !hasMerges) return;
+    let current = true;
+    services.mergeTracker.getMergeHosts().then(hosts => {
+      if (current) setClusterHosts(hosts);
+    }).catch(() => {
+      // Rows already loaded can still supply host choices.
+    });
+    return () => { current = false; };
+  }, [services, isConnected, hasMerges]);
+  const availableHosts = useMemo(
+    () => [...new Set([...clusterHosts, ...mergeActivityHosts(mergeActivity), ...(selectedHost ?? [])])].sort(),
+    [clusterHosts, mergeActivity, selectedHost],
   );
 
   // These lifecycle states are always available. Terminal outcomes are
@@ -2451,8 +2491,8 @@ export const MergeTrackerView: React.FC = () => {
             onClick={() => setActiveTab('merges')}
           >
             Merges
-            {mergeActivityRecords.length > 0 && (
-              <span className="page-tab-count">{mergeActivityRecords.length}</span>
+            {mergeActivityCount > 0 && (
+              <span className="page-tab-count">{mergeActivityCount}</span>
             )}
           </button>
           <button
@@ -2506,7 +2546,7 @@ export const MergeTrackerView: React.FC = () => {
             <div style={{ paddingTop: 12 }}>
               <MergeFilterBar
                 tab={activeTab}
-                filter={historyFilter}
+                filter={activityFilter}
                 onFilterChange={handleFilterChange}
                 availableDatabases={databases.map(d => d.name)}
                 availableTables={availableTables}
@@ -2515,7 +2555,7 @@ export const MergeTrackerView: React.FC = () => {
                 onMergeReasonChange={(reason) => handleFilterChange({ category: reason })}
                 availableHosts={availableHosts}
                 selectedHost={selectedHost}
-                onHostChange={setSelectedHost}
+                onHostChange={hostname => handleFilterChange({ hostname })}
                 availableStatuses={availableStatuses}
                 errorCodeSuggestions={errorCodeSuggestions}
                 selectedStatus={selectedStatus}
@@ -2523,7 +2563,8 @@ export const MergeTrackerView: React.FC = () => {
                 quickFilter={selectedQuickFilter}
                 onQuickFilterChange={setSelectedQuickFilter}
                 selectedPartName={selectedPartName}
-                onPartNameChange={setSelectedPartName}
+                onPartNameChange={partName => handleFilterChange({ partName })}
+                historyMemoryAvailable={historyMemoryAvailable}
                 excludeSystemDatabases={historyFilter.excludeSystemDatabases}
                 onExcludeSystemChange={(v) => handleFilterChange({ excludeSystemDatabases: v })}
                 hideReplicaMerges={activeTab === 'merges' ? hideReplicaMerges : undefined}
@@ -2539,7 +2580,8 @@ export const MergeTrackerView: React.FC = () => {
           )}
 
           {!isHealthTab && (
-            <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 8 }}>
+              {activeTab === 'merges' && <MergeActivityColumnsMenu />}
               <PreviewToggleButton
                 label={activeTab === 'mutations' ? 'Mutation Preview' : 'Merge Preview'}
                 visible={showActivityPreview}
@@ -2590,7 +2632,12 @@ export const MergeTrackerView: React.FC = () => {
                 <div style={{ border: '1px solid var(--border-primary)', borderRadius: 8, overflow: 'hidden' }}>
                   <MergeActivityTable
                     activity={mergeActivityRecords}
-                    sort={historySort}
+                    limit={historyFilter.limit}
+                    filter={activityFilter}
+                    onFilterChange={handleColumnFilterChange}
+                    availableHosts={availableHosts}
+                    historyMemoryAvailable={historyMemoryAvailable}
+                    sort={activitySort}
                     onSortChange={handleSortChange}
                     isLoading={isLoadingMerges || isLoadingHistory}
                     selectedLiveMerge={liveSelectedMerge}

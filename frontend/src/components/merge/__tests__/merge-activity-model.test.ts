@@ -394,3 +394,33 @@ describe('overview merge resolution', () => {
     expect(calls).toEqual([['default', 'events', 'part', 'node-1', start, MERGE_START_TOLERANCE_MS]]);
   });
 });
+
+it('sorts the new columns within each lifecycle group before applying the limit', () => {
+  const records = buildMergeActivityRecords([
+    { status: 'running', merge: { ...active('live-b'), table: 'zulu', hostname: 'node-b', memory_usage: 20, merge_type: 'TTLDelete' } },
+    { status: 'finalizing', merge: { ...active('live-a'), table: 'alpha', hostname: 'node-a', memory_usage: 10 } },
+  ], [
+    { ...completed('history-b'), table: 'zulu', hostname: 'node-b', peak_memory_usage: 40, merge_reason: 'TTLDelete' },
+    { ...completed('history-a'), table: 'alpha', hostname: 'node-a', peak_memory_usage: 30, error: 241 },
+  ]);
+
+  for (const field of ['status', 'table', 'hostname', 'category', 'memory'] as const) {
+    const ascending = sortMergeActivityRecords(records, { field, direction: 'asc' });
+    expect(ascending.slice(2).map(record => record.partName), field).toEqual(['history-a', 'history-b']);
+    expect(limitMergeActivityRecords(ascending, 1).map(record => record.partName), field).toEqual(['live-a']);
+    const descending = sortMergeActivityRecords(records, { field, direction: 'desc' });
+    expect(descending.slice(2).map(record => record.partName), field).toEqual(['history-b', 'history-a']);
+  }
+});
+
+it('filters active throughput by bytes processed and history by output size', () => {
+  const result = filterMergeActivity({
+    live: [
+      { status: 'running', merge: active('slow') },
+      { status: 'running', merge: active('fast', { total_size_bytes_compressed: 20 }) },
+    ],
+    recent: [completed('done')],
+  }, { minThroughputBytesPerSec: 5, maxThroughputBytesPerSec: 5 });
+  expect(result.live.map(row => row.merge.result_part_name)).toEqual(['fast']);
+  expect(result.recent.map(row => row.part_name)).toEqual(['done']);
+});

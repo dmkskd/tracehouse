@@ -12,6 +12,7 @@ export type NumericFilterKind =
   /** microseconds, e.g. ProfileEvents CPU counters */
   | 'duration_us'
   | 'bytes'
+  | 'bytes_per_second'
   | 'count';
 
 /** Inclusive integer bounds in the kind's base unit. */
@@ -35,6 +36,8 @@ interface KindSpec {
 }
 
 const MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 };
+const BYTES = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3, tb: 1024 ** 4 };
+const BYTE_DISPLAY: [string, number][] = [['TB', BYTES.tb], ['GB', BYTES.gb], ['MB', BYTES.mb], ['KB', BYTES.kb], ['B', 1]];
 const KIND_SPECS: Record<NumericFilterKind, KindSpec> = {
   duration_ms: {
     units: MS,
@@ -49,10 +52,16 @@ const KIND_SPECS: Record<NumericFilterKind, KindSpec> = {
     example: '>1s, <200ms',
   },
   bytes: {
-    units: { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3, tb: 1024 ** 4 },
+    units: BYTES,
     defaultUnit: 'mb',
-    display: [['TB', 1024 ** 4], ['GB', 1024 ** 3], ['MB', 1024 ** 2], ['KB', 1024], ['B', 1]],
+    display: BYTE_DISPLAY,
     example: '>100MB, <2GB',
+  },
+  bytes_per_second: {
+    units: Object.fromEntries(Object.entries(BYTES).map(([unit, value]) => [`${unit}/s`, value])),
+    defaultUnit: 'mb/s',
+    display: BYTE_DISPLAY.map(([unit, value]) => [`${unit}/s`, value]),
+    example: '>100MB/s <2GB/s',
   },
   count: {
     units: { '': 1, k: 1_000, m: 1_000_000, b: 1_000_000_000 },
@@ -62,7 +71,7 @@ const KIND_SPECS: Record<NumericFilterKind, KindSpec> = {
   },
 };
 
-const TERM = /^(>=|<=|>|<)?\s*(\d+(?:\.\d+)?)\s*([a-zµ]*)$/i;
+const TERM = /^(>=|<=|>|<)?\s*(\d+(?:\.\d+)?)\s*([a-zµ]*(?:\/s)?)$/i;
 
 /**
  * Parse typed text into inclusive integer bounds. A bare number means ">".
@@ -118,7 +127,8 @@ const shorter = (strict: string, inclusive: string): string =>
 export function formatNumericFilter(range: NumericRange, kind: NumericFilterKind): string {
   const parts: string[] = [];
   if (range.min != null) {
-    parts.push(shorter(`>${formatValue(range.min - 1, kind)}`, `>=${formatValue(range.min, kind)}`));
+    const inclusive = `>=${formatValue(range.min, kind)}`;
+    parts.push(range.min > 0 ? shorter(`>${formatValue(range.min - 1, kind)}`, inclusive) : inclusive);
   }
   if (range.max != null) {
     parts.push(shorter(`<${formatValue(range.max + 1, kind)}`, `<=${formatValue(range.max, kind)}`));

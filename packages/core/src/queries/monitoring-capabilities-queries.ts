@@ -78,6 +78,16 @@ WHERE database = 'system'
 ORDER BY name
 `;
 
+/** The history projection must resolve on every queried host. */
+export const PROBE_PART_LOG_PEAK_MEMORY = `
+SELECT
+  uniqExact(hostName()) > 0 AND uniqExact(hostName()) = (
+    SELECT uniqExact(hostName()) FROM {{cluster_aware:system.one}}
+  ) AS available
+FROM {{cluster_aware:system.columns}}
+WHERE database = 'system' AND table = 'part_log' AND name = 'peak_memory_usage'
+`;
+
 /**
  * Optional system.processes columns. normalized_query_hash links a running
  * query to the history of its normalized query (latency trend in the query list).

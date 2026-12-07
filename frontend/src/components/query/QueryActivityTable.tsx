@@ -17,17 +17,16 @@ import { QueryFilterBar } from './QueryFilterBar';
 import { QueryHoverPreview } from './QueryHoverPreview';
 import type { QueryAnalyzer } from '@tracehouse/core';
 import { useQueryHoverTopology } from './hooks/useQueryHoverTopology';
-import { useQueryLatencyTrends } from './hooks/useQueryLatencyTrends';
+import type { UseQueryLatencyTrendsResult } from './hooks/useQueryLatencyTrends';
 import { sortQueryActivityRecords, type QueryActivityRecord } from './query-activity-model';
 import { useUserPreferenceStore } from '../../stores/userPreferenceStore';
 import { PreviewToggleButton } from '../common/PreviewToggleButton';
-import { QueryColumnsMenu } from './QueryColumnsMenu';
+import { ColumnsMenu } from '../common/ColumnsMenu';
+import { resolveColumnOrder, visibleColumns, tableMinWidth } from '../../utils/tableColumns';
 import { queryActivityColumnFilters } from './queryActivityColumnFilters';
 import {
   DEFAULT_HIDDEN_QUERY_ACTIVITY_COLUMNS,
-  queryActivityTableMinWidth,
-  resolveQueryActivityColumnOrder,
-  visibleQueryActivityColumns,
+  QUERY_ACTIVITY_COLUMNS,
 } from './queryActivityColumns';
 import { QueryActivityCell, QueryActivityHeaderCell } from './QueryActivityCells';
 import { thStyle, tdStyle } from './queryActivityTableStyles';
@@ -50,6 +49,7 @@ interface QueryActivityTableProps {
   onFilterChange: (filter: Partial<QueryHistoryFilter>) => void;
   onSortChange: (sort: QueryHistorySort) => void;
   isLoading: boolean;
+  latency: UseQueryLatencyTrendsResult;
   queryAnalyzer?: QueryAnalyzer;
   coordinatorIds?: Set<string>;
   showFilterBar?: boolean;
@@ -75,7 +75,7 @@ const toComparable = (q: QueryHistoryItem): ComparableQuery => ({
 
 export const QueryActivityTable: React.FC<QueryActivityTableProps> = ({
   activity, selectedQueryId, onSelectHistoryQuery, onSelectRunningQuery, onKillQuery, isKillingQuery,
-  filter, sort, onFilterChange, onSortChange, isLoading, queryAnalyzer, coordinatorIds,
+  filter, sort, onFilterChange, onSortChange, isLoading, latency, queryAnalyzer, coordinatorIds,
   showFilterBar = true,
 }) => {
   const killQueriesEnabled = useUserPreferenceStore(state => state.killQueriesEnabled);
@@ -83,11 +83,11 @@ export const QueryActivityTable: React.FC<QueryActivityTableProps> = ({
   const setHiddenColumns = useUserPreferenceStore(state => state.setQueryActivityHiddenColumns);
   const savedColumnOrder = useUserPreferenceStore(state => state.queryActivityColumnOrder);
   const setColumnOrder = useUserPreferenceStore(state => state.setQueryActivityColumnOrder);
-  const columnOrder = resolveQueryActivityColumnOrder(savedColumnOrder);
-  const visibleColumns = visibleQueryActivityColumns(savedColumnOrder, hiddenColumns);
+  const columnOrder = resolveColumnOrder(QUERY_ACTIVITY_COLUMNS, savedColumnOrder);
+  const displayedColumns = visibleColumns(QUERY_ACTIVITY_COLUMNS, columnOrder, hiddenColumns);
   const columnFilters = useMemo(() => queryActivityColumnFilters(queryAnalyzer), [queryAnalyzer]);
   const [compareMode, setCompareMode] = useState(false);
-  const tableMinWidth = queryActivityTableMinWidth(visibleColumns, (compareMode ? 32 : 0) + (killQueriesEnabled ? 70 : 0));
+  const minWidth = tableMinWidth(displayedColumns, (compareMode ? 32 : 0) + (killQueriesEnabled ? 70 : 0));
   // Snapshot of each selected query, so auto-refresh pushing it out of the list doesn't drop it from the comparison
   const [selectedForCompare, setSelectedForCompare] = useState<Map<string, ComparableQuery>>(new Map());
   const [comparisonOpen, setComparisonOpen] = useState(false);
@@ -101,23 +101,6 @@ export const QueryActivityTable: React.FC<QueryActivityTableProps> = ({
     onSortChange({ field, direction: dir });
   }, [sort, onSortChange]);
 
-  // Trends are read for the page's rows whatever their order, so the
-  // Calls sort can use them.
-  const historyRows = useMemo(
-    () => activity.filter(query => query.activitySource === 'history'),
-    [activity],
-  );
-  const runningHashes = activity
-    .filter(query => query.activitySource !== 'history' && query.normalized_query_hash)
-    .map(query => query.normalized_query_hash!);
-  const latency = useQueryLatencyTrends({
-    queryAnalyzer,
-    history: historyRows,
-    runningHashes,
-    timeRange: filter.timeRange,
-    startTime: filter.startTime,
-    endTime: filter.endTime,
-  });
   const latencyTrends = latency.trends;
   const sortedActivity = useMemo(
     () => sortQueryActivityRecords(activity, sort, hash => (hash ? latencyTrends?.trends[hash]?.calls : undefined)),
@@ -224,7 +207,10 @@ export const QueryActivityTable: React.FC<QueryActivityTableProps> = ({
           </span>
         )}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <QueryColumnsMenu
+          <ColumnsMenu
+            columns={QUERY_ACTIVITY_COLUMNS}
+            label="Query list columns"
+            defaultHidden={DEFAULT_HIDDEN_QUERY_ACTIVITY_COLUMNS}
             order={columnOrder}
             hidden={hiddenColumns}
             onOrderChange={setColumnOrder}
@@ -265,11 +251,11 @@ export const QueryActivityTable: React.FC<QueryActivityTableProps> = ({
         onMouseLeave={() => setHoveredQueryId(null)}
         >
           <div style={{ minWidth: 0, overflowX: 'auto' }}>
-            <table style={{ width: '100%', minWidth: tableMinWidth, borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+            <table style={{ width: '100%', minWidth, borderCollapse: 'collapse', tableLayout: 'fixed' }}>
               <thead>
                 <tr>
                   {compareMode && <th style={{ ...thStyle, width: 32, textAlign: 'center' }}></th>}
-                  {visibleColumns.map(column => (
+                  {displayedColumns.map(column => (
                     <QueryActivityHeaderCell
                       key={column.id}
                       column={column}
@@ -327,7 +313,7 @@ export const QueryActivityTable: React.FC<QueryActivityTableProps> = ({
                           </span>
                         </td>
                       )}
-                      {visibleColumns.map(column => (
+                      {displayedColumns.map(column => (
                         <QueryActivityCell key={column.id} columnId={column.id} query={q} coordinatorIds={coordinatorIds} latency={latency} />
                       ))}
                       {killQueriesEnabled && (

@@ -11,8 +11,8 @@ export {
 export { ColumnCostService, ColumnCostServiceError } from './column-cost-service.js';
 export type { ColumnCost, ServerColumnCost, ServerProgress, ClientColumnCostResult, ServerColumnCostResult } from './column-cost-service.js';
 export { MetricsCollector, MetricsCollectionError } from './metrics-collector.js';
-export { MergeTracker, MergeTrackerError } from './merge-tracker.js';
-export type { MergeHistoryOptions } from './merge-tracker.js';
+export { MergeTracker, MergeTrackerError, MERGE_HISTORY_SORT_FIELDS } from './merge-tracker.js';
+export type { MergeHistoryOptions, MergeHistorySort, MergeHistorySortField } from './merge-tracker.js';
 export { ConnectionManager, ConnectionManagerError } from './connection-manager.js';
 export type { AdapterFactory } from './connection-manager.js';
 export { TimelineService, TimelineServiceError } from './timeline-service.js';

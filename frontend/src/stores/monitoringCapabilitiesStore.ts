@@ -72,6 +72,7 @@ const EMPTY_FLAGS: MonitoringFlags = {
   hasQueryLog: false,
   hasQueryThreadLog: false,
   hasPartLog: false,
+  hasPartLogPeakMemory: false,
   hasTraceLog: false,
   hasOpenTelemetry: false,
   hasQueryProfileEvents: false,

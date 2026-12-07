@@ -72,6 +72,8 @@ export interface QueryHistoryItem {
   columns?: string[];
   /** system.query_log.normalized_query_hash as a decimal string (UInt64 exceeds Number precision) */
   normalized_query_hash?: string;
+  /** Successful executions in the selected window when filtering by Calls. */
+  calls?: number;
 }
 
 /** One time bucket of a query pattern's duration trend. */

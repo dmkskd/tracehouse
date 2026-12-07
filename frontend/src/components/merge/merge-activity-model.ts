@@ -1,8 +1,9 @@
-import type { MergeHistoryRecord, MergeInfo } from '../../stores/mergeStore';
+import type { MergeHistoryFilter, MergeHistoryRecord, MergeInfo } from '../../stores/mergeStore';
 import type { MergeHistorySort } from '../../stores/mergeStore';
 import {
   classifyActiveMerge,
   classifyMergeHistory,
+  getMergeCategoryInfo,
   type MergeCategory,
 } from '@tracehouse/core';
 import { trackerTimeRangeOverlapsInterval } from '../../utils/trackerTimeRange';
@@ -67,21 +68,10 @@ export interface MergeActivityRecord {
   historyRecord?: MergeHistoryRecord;
 }
 
-export interface MergeActivityFilters {
+export interface MergeActivityFilters extends Omit<MergeHistoryFilter, 'limit'> {
   hideReplicaMerges?: boolean;
-  excludeSystemDatabases?: boolean;
-  database?: string[];
-  table?: string[];
   /** Legacy active-only URL filter retained for compatible deep links. */
   liveCategory?: string;
-  category?: string[];
-  minDurationMs?: number;
-  minSizeBytes?: number;
-  status?: string[];
-  errorCode?: number[];
-  hostname?: string[];
-  partName?: string;
-  timeRange?: string | null;
 }
 
 function includesValue(filters: string[] | undefined, value: string | undefined): boolean {
@@ -122,6 +112,10 @@ function historyActivityKey(
   return `${merge.hostname ?? ''}\u0000${merge.database}\u0000${merge.table}\u0000${merge.part_name}`;
 }
 
+function bytesPerSecond(bytes: number, elapsed: number): number {
+  return elapsed > 0 ? bytes / elapsed : 0;
+}
+
 function liveRecord(item: MergeLiveActivity, now: number): MergeActivityRecord {
   const { merge } = item;
   const durationMs = Math.max(0, merge.elapsed * 1000);
@@ -146,7 +140,7 @@ function liveRecord(item: MergeLiveActivity, now: number): MergeActivityRecord {
     rowsWritten: merge.rows_written,
     sizeBytes: merge.total_size_bytes_compressed,
     memoryBytes: merge.memory_usage || 0,
-    throughputBytesPerSec: merge.elapsed > 0 ? bytesProcessed / merge.elapsed : 0,
+    throughputBytesPerSec: bytesPerSecond(bytesProcessed, merge.elapsed),
     progress: merge.progress,
     isStuck: isMergeStuck(merge),
     liveMerge: merge,
@@ -178,7 +172,7 @@ function completedRecord(record: MergeHistoryRecord): MergeActivityRecord {
     rowsWritten: record.rows,
     sizeBytes: record.size_in_bytes,
     memoryBytes: record.peak_memory_usage || 0,
-    throughputBytesPerSec: durationMs > 0 ? record.size_in_bytes / (durationMs / 1000) : 0,
+    throughputBytesPerSec: bytesPerSecond(record.size_in_bytes, durationMs / 1000),
     progress: record.error ? null : 1,
     error: record.error,
     exception: record.exception,
@@ -221,6 +215,10 @@ export function limitMergeActivityRecords(
 
 const SYSTEM_DATABASES = new Set(['system', 'information_schema', 'INFORMATION_SCHEMA']);
 
+function inRange(value: number, min?: number, max?: number): boolean {
+  return (min == null || value >= min) && (max == null || value <= max);
+}
+
 function matchesCommonFilter(
   value: {
     database: string;
@@ -231,6 +229,9 @@ function matchesCommonFilter(
     isReplicaMerge?: boolean;
     durationMs: number;
     sizeBytes: number;
+    rows: number;
+    memoryBytes: number;
+    throughputBytesPerSec: number;
   },
   filters: MergeActivityFilters,
 ): boolean {
@@ -238,8 +239,12 @@ function matchesCommonFilter(
   if (filters.excludeSystemDatabases && SYSTEM_DATABASES.has(value.database)) return false;
   if (!includesValue(filters.database, value.database)) return false;
   if (!includesValue(filters.table, value.table)) return false;
-  if (filters.minDurationMs != null && value.durationMs < filters.minDurationMs) return false;
-  if (filters.minSizeBytes != null && value.sizeBytes < filters.minSizeBytes) return false;
+  if (filters.tableContains && !`${value.database}.${value.table}`.toLowerCase().includes(filters.tableContains.toLowerCase())) return false;
+  if (!inRange(value.durationMs, filters.minDurationMs, filters.maxDurationMs)) return false;
+  if (!inRange(value.sizeBytes, filters.minSizeBytes, filters.maxSizeBytes)) return false;
+  if (!inRange(value.rows, filters.minRows, filters.maxRows)) return false;
+  if (!inRange(value.memoryBytes, filters.minMemoryBytes, filters.maxMemoryBytes)) return false;
+  if (!inRange(Math.floor(value.throughputBytesPerSec), filters.minThroughputBytesPerSec, filters.maxThroughputBytesPerSec)) return false;
   if (!includesValue(filters.hostname, value.hostname)) return false;
   if (filters.partName) {
     const query = filters.partName.toLowerCase();
@@ -279,6 +284,9 @@ export function filterMergeActivity(
       isReplicaMerge: merge.is_replica_merge,
       durationMs: merge.elapsed * 1000,
       sizeBytes: merge.total_size_bytes_compressed,
+      rows: merge.rows_written,
+      memoryBytes: merge.memory_usage || 0,
+      throughputBytesPerSec: bytesPerSecond(merge.total_size_bytes_compressed * merge.progress, merge.elapsed),
     }, filters)) return false;
     const category = classifyActiveMerge(merge.merge_type, merge.is_mutation, merge.result_part_name);
     if (filters.liveCategory && category !== filters.liveCategory) return false;
@@ -301,6 +309,9 @@ export function filterMergeActivity(
       isReplicaMerge: record.is_replica_merge,
       durationMs: record.duration_ms,
       sizeBytes: record.size_in_bytes,
+      rows: record.rows,
+      memoryBytes: record.peak_memory_usage || 0,
+      throughputBytesPerSec: bytesPerSecond(record.size_in_bytes, record.duration_ms / 1000),
     }, filters)) return false;
     const category = classifyMergeHistory(record.event_type, record.merge_reason, record.part_name);
     if (!includesValue(filters.category, category)) return false;
@@ -352,13 +363,18 @@ export function isMergeActivityRecordSelected(
   return false;
 }
 
-function sortValue(record: MergeActivityRecord, field: MergeHistorySort['field']): number {
+function sortValue(record: MergeActivityRecord, field: MergeHistorySort['field']): number | string {
   switch (field) {
     case 'event_time': return record.startedAtMs;
     case 'duration_ms': return record.durationMs;
     case 'rows': return record.rowsWritten;
     case 'size_in_bytes': return record.sizeBytes;
     case 'throughput': return record.throughputBytesPerSec;
+    case 'status': return record.status;
+    case 'table': return `${record.database}.${record.table}`;
+    case 'hostname': return record.hostname ?? '';
+    case 'category': return getMergeCategoryInfo(record.category).label;
+    case 'memory': return record.memoryBytes;
   }
 }
 
@@ -372,7 +388,9 @@ export function sortMergeActivityRecords(
 ): MergeActivityRecord[] {
   const direction = sort.direction === 'asc' ? 1 : -1;
   const compare = (a: MergeActivityRecord, b: MergeActivityRecord) => {
-    const delta = sortValue(a, sort.field) - sortValue(b, sort.field);
+    const left = sortValue(a, sort.field);
+    const right = sortValue(b, sort.field);
+    const delta = left < right ? -1 : left > right ? 1 : 0;
     if (delta !== 0) return delta * direction;
     return a.activityKey.localeCompare(b.activityKey);
   };

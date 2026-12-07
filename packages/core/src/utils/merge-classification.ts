@@ -104,7 +104,24 @@ export function classifyMergeHistory(eventType: string, mergeReason: string, par
   if (partName && isPatchPart(partName)) return 'LightweightUpdate';
   if (eventType === 'MutatePart') return 'Mutation';
   if (!mergeReason) return 'Regular';
+  // The activity table also receives records already classified by the mapper.
+  if (Object.hasOwn(MERGE_CATEGORIES, mergeReason)) return mergeReason as MergeCategory;
   return MERGE_REASON_MAP[mergeReason] ?? 'Regular';
+}
+
+/** The displayed category label, using the same precedence as the history mapper. */
+export function partLogCategoryExpression(deduplicatingTable: string): string {
+  const reason = 'toString(merge_reason)';
+  const cases = Object.entries(MERGE_REASON_MAP)
+    .filter(([, category]) => category !== 'Regular')
+    .map(([raw, category]) => `${reason} = '${raw}', '${MERGE_CATEGORIES[category].label}'`);
+  return `multiIf(
+    event_type = 'MovePart', '${MERGE_CATEGORIES.TTLMove.label}',
+    startsWith(part_name, 'patch-'), '${MERGE_CATEGORIES.LightweightUpdate.label}',
+    event_type = 'MutatePart', '${MERGE_CATEGORIES.Mutation.label}',
+    ${cases.join(',\n    ')},
+    rows < read_rows AND NOT (${deduplicatingTable}), '${MERGE_CATEGORIES.LightweightDelete.label}',
+    '${MERGE_CATEGORIES.Regular.label}')`;
 }
 
 /**
@@ -125,6 +142,12 @@ const DEDUP_ENGINES = new Set([
   'VersionedCollapsingMergeTree',
   'AggregatingMergeTree',
 ]);
+
+/** SQL counterpart to isDeduplicatingEngine for history enrichment and sorting. */
+export function deduplicatingEngineCondition(engineColumn: string): string {
+  const engines = [...DEDUP_ENGINES].map(engine => `'${engine}'`).join(', ');
+  return `replaceRegexpOne(ifNull(${engineColumn}, ''), '^(Replicated|Shared)', '') IN (${engines})`;
+}
 
 /** Check if a table engine naturally deduplicates/collapses rows during merges. */
 export function isDeduplicatingEngine(engine: string): boolean {

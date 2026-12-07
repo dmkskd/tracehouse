@@ -34,7 +34,7 @@ import {
   useErrorCodeChoices,
   type ErrorCodeSuggestion,
 } from '../common/errorCodeFilterModel';
-import { QUERY_CPU_FILTER, QUERY_DURATION_FILTER, QUERY_MEMORY_FILTER } from './queryActivityColumnFilters';
+import { QUERY_CALLS_FILTER, QUERY_CPU_FILTER, QUERY_DURATION_FILTER, QUERY_MEMORY_FILTER } from './queryActivityColumnFilters';
 import type { TypedColumnFilter } from '../../utils/columnFilterSpecs';
 import type { QueryHistoryFilter } from '../../stores/queryStore';
 
@@ -171,6 +171,7 @@ const FILTER_FIELDS: FilterFieldDef[] = [
   },
   specField('duration', 'Duration', 'e.g. 2s (means >2s), <500ms, >1s <5s', QUERY_DURATION_FILTER),
   specField('cpu', 'CPU', 'e.g. 100ms (means >100ms), <2s', QUERY_CPU_FILTER),
+  specField('calls', 'Calls', 'e.g. >=10 or >100 <1k', QUERY_CALLS_FILTER),
   specField('memory', 'Memory', 'e.g. 100MB (means >100MB), <2GB', QUERY_MEMORY_FILTER),
   {
     key: 'query_kind', label: 'Type', placeholder: 'e.g. SELECT, INSERT…',

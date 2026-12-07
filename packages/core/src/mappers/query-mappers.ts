@@ -91,6 +91,7 @@ export function mapQueryHistoryItem(row: RawRow): QueryHistoryItem {
     tables: Array.isArray(row.tables) ? (row.tables as string[]).filter(Boolean) : undefined,
     columns: Array.isArray(row.columns) ? (row.columns as string[]).filter(Boolean) : undefined,
     normalized_query_hash: row.normalized_query_hash != null ? toStr(row.normalized_query_hash) : undefined,
+    calls: row.calls != null ? toInt(row.calls) : undefined,
   };
 }
 

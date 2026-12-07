@@ -357,6 +357,9 @@ export interface QueryHistoryOptions {
   /** Inclusive CPU time bounds (CPU_TIME_US), microseconds */
   min_cpu_us?: number;
   max_cpu_us?: number;
+  /** Successful executions of the same normalized query over the whole selected window. */
+  min_calls?: number;
+  max_calls?: number;
   exclude_app_queries?: boolean;
   /** Filter by query kind (SELECT, INSERT, etc.) */
   query_kind?: string | string[];
@@ -637,6 +640,34 @@ export class QueryAnalyzer {
       whereConditions.push(matches.length === 1 ? matches[0]! : `(${matches.join(' OR ')})`);
     }
 
+    const minCalls = options.min_calls;
+    const maxCalls = options.max_calls;
+    const filterCalls = minCalls != null || maxCalls != null;
+    const calls = 'coalesce(query_calls.call_count, toUInt64(0))';
+    if (minCalls != null) {
+      whereConditions.push(`${calls} >= {min_calls}`);
+      params.min_calls = minCalls;
+    }
+    if (maxCalls != null) {
+      whereConditions.push(`${calls} <= {max_calls}`);
+      params.max_calls = maxCalls;
+    }
+    // Aggregate the same QueryFinish events as QUERY_LATENCY_TRENDS, independently
+    // of the result's row filters and before limiting the page.
+    const callsJoin = filterCalls ? `
+      GLOBAL LEFT ANY JOIN (
+        SELECT normalized_query_hash AS call_hash, count() AS call_count
+        FROM {{cluster_aware:system.query_log}}
+        WHERE event_date >= ${eventDateBound(options.start_date)}
+          AND event_time >= {start_time}
+          AND event_time <= {end_time}
+          AND type = 'QueryFinish'
+        GROUP BY call_hash
+      ) AS query_calls ON query_events.normalized_query_hash = query_calls.call_hash` : '';
+    const orderBy = filterCalls && options.order_by === 'calls'
+      ? `${calls} ${options.order_dir === 'asc' ? 'ASC' : 'DESC'}, event_time DESC`
+      : historyOrderBy(options.order_by, options.order_dir);
+
     const sql = `
       SELECT
         query_id,
@@ -677,10 +708,10 @@ export class QueryAnalyzer {
         hostName() AS hostname,
         databases,
         tables,
-        toString(normalized_query_hash) AS normalized_query_hash
-      FROM {{cluster_aware:system.query_log}}
+        toString(${filterCalls ? 'query_events.' : ''}normalized_query_hash) AS normalized_query_hash${filterCalls ? `, ${calls} AS calls` : ''}
+      FROM {{cluster_aware:system.query_log}}${filterCalls ? ' AS query_events' : ''}${callsJoin}
       WHERE ${whereConditions.join('\n    AND ')}
-      ORDER BY ${historyOrderBy(options.order_by, options.order_dir)}
+      ORDER BY ${orderBy}
       LIMIT {limit}
     `;
 

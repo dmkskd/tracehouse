@@ -22,6 +22,7 @@ import {
   PROBE_SYSTEM_TABLE_ACCESS_TABLES,
   PROBE_METRIC_LOG_REPLICATION_COLUMNS,
   PROBE_PROCESSES_COLUMNS,
+  PROBE_PART_LOG_PEAK_MEMORY,
   PROBE_QUERY_METRIC_LOG_COLUMNS,
   PROBE_PROCESSORS_PROFILE_LOG_SCHEMA,
   PROBE_ACCESS_SHOW_PRIVILEGES,
@@ -282,6 +283,17 @@ function buildVersionGatedCapabilities(serverVersion: string): MonitoringCapabil
   });
 }
 
+export async function probePartLogPeakMemory(adapter: IClickHouseAdapter): Promise<boolean> {
+  try {
+    const rows = await adapter.executeQuery<{ available: unknown }>(
+      tagQuery(PROBE_PART_LOG_PEAK_MEMORY, sourceTag(TAB_INTERNAL, 'partLogPeakMemory')),
+    );
+    return Number(rows[0]?.available) === 1;
+  } catch {
+    return false;
+  }
+}
+
 export class MonitoringCapabilitiesService {
   constructor(private adapter: IClickHouseAdapter) {}
 
@@ -303,6 +315,7 @@ export class MonitoringCapabilitiesService {
       queryMetricLogColumns,
       processorProfileSchema,
       processesColumns,
+      partLogPeakMemory,
     ] = await Promise.all([
       this.probeCapabilitySnapshot(),
       this.probeLogTables(),
@@ -313,6 +326,7 @@ export class MonitoringCapabilitiesService {
       this.probeQueryMetricLogColumns(),
       this.probeProcessorProfileSchema(),
       this.probeProcessesColumns(),
+      probePartLogPeakMemory(this.adapter),
     ]);
     const version = snapshot.version;
     const systemTableAccess = snapshot.systemTables;
@@ -456,6 +470,14 @@ export class MonitoringCapabilitiesService {
             .filter(column => !metricLogReplicationColumns.has(column))
             .join(', ')}`,
       source: 'system.metric_log.ProfileEvent_Replicated*',
+    });
+    capabilities.push({
+      id: 'part_log_peak_memory',
+      label: 'Merge Peak Memory',
+      description: 'Peak memory measurements for completed part operations.',
+      available: partLogPeakMemory && readableLogTables.has('part_log'),
+      category: 'introspection',
+      source: 'system.part_log.peak_memory_usage',
     });
     const hasProcessesNormalizedQueryHash = processesColumns.has('normalized_query_hash');
     capabilities.push({

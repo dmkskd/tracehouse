@@ -71,6 +71,10 @@ interface UserPreferenceState {
   /** Query list column order set by the Columns menu; empty = default order. */
   queryActivityColumnOrder: string[];
   setQueryActivityColumnOrder: (order: string[]) => void;
+  mergeActivityHiddenColumns: string[];
+  setMergeActivityHiddenColumns: (hidden: string[]) => void;
+  mergeActivityColumnOrder: string[];
+  setMergeActivityColumnOrder: (order: string[]) => void;
   /** Query Preview sections collapsed by the user, by section id. */
   queryPreviewCollapsedSections: string[];
   toggleQueryPreviewSection: (id: string) => void;
@@ -117,6 +121,10 @@ export const useUserPreferenceStore = create<UserPreferenceState>()(
       setQueryActivityHiddenColumns: (hidden) => set({ queryActivityHiddenColumns: hidden }),
       queryActivityColumnOrder: [],
       setQueryActivityColumnOrder: (order) => set({ queryActivityColumnOrder: order }),
+      mergeActivityHiddenColumns: [],
+      setMergeActivityHiddenColumns: (hidden) => set({ mergeActivityHiddenColumns: hidden }),
+      mergeActivityColumnOrder: [],
+      setMergeActivityColumnOrder: (order) => set({ mergeActivityColumnOrder: order }),
       queryPreviewCollapsedSections: [],
       toggleQueryPreviewSection: (id) => set(state => ({
         queryPreviewCollapsedSections: state.queryPreviewCollapsedSections.includes(id)

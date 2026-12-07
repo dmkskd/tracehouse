@@ -9,6 +9,8 @@
  */
 
 import React, { useState, useRef, useCallback, useMemo } from 'react';
+import { MERGE_DURATION_FILTER, MERGE_SIZE_FILTER, mergeActivityColumnFilters, mergeCategoryLabel } from './mergeActivityColumnFilters';
+import type { TypedColumnFilter } from '../../utils/columnFilterSpecs';
 import type { MergeHistoryFilter } from '../../stores/mergeStore';
 import { TimeRangePicker } from '../common/TimeRangePicker';
 import {
@@ -54,7 +56,7 @@ interface MergeFilterBarProps {
   mergeReasons?: string[];
   selectedMergeReason?: string[];
   onMergeReasonChange?: (v: string[] | undefined) => void;
-  /** Host filter (client-side) */
+  /** Host filter */
   availableHosts?: string[];
   selectedHost?: string[];
   onHostChange?: (v: string[] | undefined) => void;
@@ -64,7 +66,7 @@ interface MergeFilterBarProps {
   onStatusChange?: (v: string[] | undefined) => void;
   /** Error codes found in the currently loaded failed merges. */
   errorCodeSuggestions?: ErrorCodeSuggestion[];
-  /** Part name filter (client-side, substring match) */
+  /** Part name filter (substring match) */
   selectedPartName?: string;
   onPartNameChange?: (v: string | undefined) => void;
   /** Prepared merge filter, visually distinct from user-authored field filters. */
@@ -73,6 +75,7 @@ interface MergeFilterBarProps {
     v: MergeQuickFilter | undefined,
     constraints: { status?: string[]; minDurationMs?: number },
   ) => void;
+  historyMemoryAvailable?: boolean;
   onRefresh?: () => void;
   isLoading?: boolean;
 }
@@ -96,6 +99,7 @@ interface FilterFieldDef {
   /** Clear this field */
   clear: (props: MergeFilterBarProps) => void;
   multi?: boolean;
+  labelForValue?: (value: string) => string;
 }
 
 const valuesOf = (value: string | string[] | undefined): string[] =>
@@ -107,6 +111,21 @@ const singleValue = (value: string | string[]): string =>
 const multiValue = (value: string | string[]): string[] =>
   Array.isArray(value) ? value : [value];
 
+function specField(key: string, label: string, spec: TypedColumnFilter<MergeHistoryFilter>): FilterFieldDef {
+  const apply = (value: string, props: MergeFilterBarProps) => {
+    const parsed = spec.parse(value);
+    if (parsed.ok) props.onFilterChange(parsed.patch);
+  };
+  return {
+    key, label, placeholder: spec.placeholder, tabs: ['merges'],
+    getSuggestions: () => [],
+    fromProps: props => spec.text(props.filter) || undefined,
+    apply: (value, props) => apply(singleValue(value), props),
+    clear: props => apply('', props),
+  };
+}
+
+const columnSpecs = mergeActivityColumnFilters([]);
 const FILTER_FIELDS: FilterFieldDef[] = [
   {
     key: 'database', label: 'Database', placeholder: 'e.g. default',
@@ -125,7 +144,8 @@ const FILTER_FIELDS: FilterFieldDef[] = [
     multi: true,
   },
   {
-    key: 'merge_reason', label: 'Category', placeholder: 'e.g. Regular, TTLDelete, Mutation',
+    key: 'merge_reason', label: 'Category', placeholder: 'e.g. Background, TTL Delete, Mutation',
+    labelForValue: mergeCategoryLabel,
     tabs: ['merges'],
     getSuggestions: p => p.mergeReasons || [],
     fromProps: p => p.selectedMergeReason,
@@ -172,28 +192,12 @@ const FILTER_FIELDS: FilterFieldDef[] = [
     apply: (v, p) => p.onPartNameChange?.(singleValue(v) || undefined),
     clear: p => p.onPartNameChange?.(undefined),
   },
-  {
-    key: 'min_duration', label: 'Min Duration (s)', placeholder: 'e.g. 5',
-    tabs: ['merges'],
-    getSuggestions: () => ['1', '5', '10', '30', '60'],
-    fromProps: p => p.filter.minDurationMs != null ? String(p.filter.minDurationMs / 1000) : undefined,
-    apply: (v, p) => {
-      const secs = parseFloat(singleValue(v));
-      p.onFilterChange({ minDurationMs: secs > 0 ? Math.round(secs * 1000) : undefined });
-    },
-    clear: p => p.onFilterChange({ minDurationMs: undefined }),
-  },
-  {
-    key: 'min_size', label: 'Min Size (MB)', placeholder: 'e.g. 100',
-    tabs: ['merges'],
-    getSuggestions: () => ['10', '100', '500', '1000'],
-    fromProps: p => p.filter.minSizeBytes != null ? String(Math.round(p.filter.minSizeBytes / (1024 * 1024))) : undefined,
-    apply: (v, p) => {
-      const mb = parseFloat(singleValue(v));
-      p.onFilterChange({ minSizeBytes: mb > 0 ? Math.round(mb * 1024 * 1024) : undefined });
-    },
-    clear: p => p.onFilterChange({ minSizeBytes: undefined }),
-  },
+  specField('table_contains', 'Table contains', columnSpecs.table),
+  specField('duration', 'Duration', MERGE_DURATION_FILTER),
+  specField('size', 'Size', MERGE_SIZE_FILTER),
+  specField('rows', 'Rows written', columnSpecs.rows),
+  specField('memory', 'Memory', columnSpecs.memory),
+  specField('throughput', 'Throughput', columnSpecs.throughput),
 ];
 
 interface QuickFilterDef {
@@ -208,13 +212,13 @@ interface QuickFilterDef {
 const hasOnlyStatus = (props: MergeFilterBarProps, status: string): boolean =>
   props.selectedStatus?.length === 1
   && props.selectedStatus[0]?.toLowerCase() === status
-  && props.filter.minDurationMs == null;
+  && props.filter.minDurationMs == null && props.filter.maxDurationMs == null;
 
 const hasOnlyStatuses = (props: MergeFilterBarProps, statuses: string[]): boolean => {
   const selected = new Set(props.selectedStatus?.map(status => status.toLowerCase()) ?? []);
   return selected.size === statuses.length
     && statuses.every(status => selected.has(status))
-    && props.filter.minDurationMs == null;
+    && props.filter.minDurationMs == null && props.filter.maxDurationMs == null;
 };
 
 const QUICK_FILTERS: QuickFilterDef[] = [
@@ -244,12 +248,12 @@ const QUICK_FILTERS: QuickFilterDef[] = [
     label: 'Slow merges',
     description: 'Duration ≥ 10 seconds',
     minDurationMs: 10_000,
-    matches: props => !props.selectedStatus?.length && props.filter.minDurationMs === 10_000,
+    matches: props => !props.selectedStatus?.length && props.filter.minDurationMs === 10_000 && props.filter.maxDurationMs == null,
   },
 ];
 
 const isPresetConstraintField = (field: FilterFieldDef): boolean =>
-  field.key === 'status' || field.key === 'min_duration';
+  field.key === 'status' || field.key === 'duration';
 
 /* ------------------------------------------------------------------ */
 /*  Styles                                                             */
@@ -314,8 +318,10 @@ export const MergeFilterBar: React.FC<MergeFilterBarProps> = (props) => {
 
   /* --- fields visible for current tab --- */
   const visibleFields = useMemo(
-    () => FILTER_FIELDS.filter(f => !f.tabs || f.tabs.includes(tab)),
-    [tab],
+    () => FILTER_FIELDS.filter(field =>
+      (!field.tabs || field.tabs.includes(tab))
+      && (field.key !== 'memory' || props.historyMemoryAvailable)),
+    [tab, props.historyMemoryAvailable],
   );
 
   /* --- local state for chip search input --- */
@@ -342,11 +348,11 @@ export const MergeFilterBar: React.FC<MergeFilterBarProps> = (props) => {
 
   /* --- active chips derived from props --- */
   const activeChips = useMemo(() => {
-    const chips: { field: FilterFieldDef; displayValues: string[] }[] = [];
+    const chips: { field: FilterFieldDef; values: string[] }[] = [];
     for (const f of visibleFields) {
       if (activeQuickFilter && isPresetConstraintField(f)) continue;
-      const displayValues = valuesOf(f.fromProps(props));
-      if (displayValues.length > 0) chips.push({ field: f, displayValues });
+      const values = valuesOf(f.fromProps(props));
+      if (values.length > 0) chips.push({ field: f, values });
     }
     return chips;
   }, [activeQuickFilter, visibleFields, props]);
@@ -403,11 +409,12 @@ export const MergeFilterBar: React.FC<MergeFilterBarProps> = (props) => {
       const selected = new Set(valuesOf(activeField.fromProps(props)).map(v => v.toLowerCase()));
       const valueItems: DropdownItem[] = vals
         .filter(v => !selected.has(v.toLowerCase()))
-        .filter(v => !q || v.toLowerCase().includes(q))
-        .map((v): DropdownItem => ({
-          id: v,
-          label: v,
-          value: v,
+        .map(value => ({ value, label: activeField.labelForValue?.(value) ?? value }))
+        .filter(({ value, label }) => !q || label.toLowerCase().includes(q) || value.toLowerCase().includes(q))
+        .map(({ value, label }): DropdownItem => ({
+          id: value,
+          label,
+          value,
           group: 'value',
           field: activeField,
         }));
@@ -436,7 +443,8 @@ export const MergeFilterBar: React.FC<MergeFilterBarProps> = (props) => {
     fieldOverride?: FilterFieldDef,
   ) => {
     const field = fieldOverride ?? activeField;
-    if (!field || !value.trim()) return;
+    const input = value.trim();
+    if (!field || !input) return;
     if (field.key === 'error_code' && !props.filter.errorCode?.length) {
       rememberCurrentChoices();
     }
@@ -444,7 +452,12 @@ export const MergeFilterBar: React.FC<MergeFilterBarProps> = (props) => {
       const current = valuesOf(field.fromProps(props));
       const seen = new Set(current.map(item => item.toLowerCase()));
       const next = [...current];
-      if (!seen.has(value.trim().toLowerCase())) next.push(value.trim());
+      const normalized = input.toLowerCase();
+      const selected = field.labelForValue ? field.getSuggestions(props).find(option =>
+        option.toLowerCase() === normalized || field.labelForValue?.(option).toLowerCase() === normalized,
+      ) : undefined;
+      const stored = selected ?? input;
+      if (!seen.has(stored.toLowerCase())) next.push(stored);
       field.apply(next, props);
       if (continueMultiEntry) {
         setActiveField(field);
@@ -456,7 +469,7 @@ export const MergeFilterBar: React.FC<MergeFilterBarProps> = (props) => {
         return;
       }
     } else {
-      field.apply(value.trim(), props);
+      field.apply(input, props);
     }
     finishValueEntry();
   }, [activeField, props, finishValueEntry, rememberCurrentChoices]);
@@ -590,7 +603,7 @@ export const MergeFilterBar: React.FC<MergeFilterBarProps> = (props) => {
     }
     if (e.key === 'Backspace' && !inputValue && phase === 'picking_field' && activeChips.length > 0) {
       const last = activeChips[activeChips.length - 1];
-      const lastValue = last.displayValues[last.displayValues.length - 1];
+      const lastValue = last.values[last.values.length - 1];
       if (lastValue) removeValue(last.field, lastValue);
       return;
     }
@@ -688,9 +701,9 @@ export const MergeFilterBar: React.FC<MergeFilterBarProps> = (props) => {
               <span key={c.field.key} style={{ ...chipStyle, cursor: 'pointer' }}
                 onClick={e => { e.stopPropagation(); editChip(c.field); }}>
                 <span style={{ fontWeight: 600, fontSize: 10 }}>{c.field.label}:</span>
-                {c.displayValues.map(displayValue => (
+                {c.values.map(value => (
                   <span
-                    key={displayValue}
+                    key={value}
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -700,12 +713,12 @@ export const MergeFilterBar: React.FC<MergeFilterBarProps> = (props) => {
                       background: 'rgba(240,136,62,0.08)',
                     }}
                   >
-                    {displayValue}
+                    {c.field.labelForValue?.(value) ?? value}
                     <span
                       role="button"
-                      aria-label={`Remove ${c.field.label} ${displayValue}`}
+                      aria-label={`Remove ${c.field.label} ${c.field.labelForValue?.(value) ?? value}`}
                       style={chipRemoveStyle}
-                      onClick={e => { e.stopPropagation(); removeValue(c.field, displayValue); }}
+                      onClick={e => { e.stopPropagation(); removeValue(c.field, value); }}
                     >
                       ×
                     </span>

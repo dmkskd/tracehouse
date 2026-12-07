@@ -12,12 +12,13 @@ interface UseQueryLatencyTrendsArgs {
    * query. Read when a fetch starts; a change here alone does not fetch.
    */
   runningHashes?: string[];
+  refreshForRunningChanges?: boolean;
   timeRange?: string | null;
   startTime?: string;
   endTime?: string;
 }
 
-interface UseQueryLatencyTrendsResult {
+export interface UseQueryLatencyTrendsResult {
   trends: QueryLatencyTrends | null;
   isLoading: boolean;
   error: Error | null;
@@ -39,6 +40,7 @@ export const useQueryLatencyTrends = ({
   queryAnalyzer,
   history,
   runningHashes = [],
+  refreshForRunningChanges = false,
   timeRange,
   startTime,
   endTime,
@@ -51,10 +53,10 @@ export const useQueryLatencyTrends = ({
   // The newest row changes on every history refresh that brings new queries,
   // which is when the relative time range has moved too.
   const newestStart = history.reduce((max, q) => (q.query_start_time > max ? q.query_start_time : max), '');
-  // With no completed rows there is no history refresh to wait for, so the
-  // running set itself decides when to read.
-  const runningOnly = historyHashes.length === 0 ? [...new Set(runningHashes)].sort() : [];
-  const requestKey = JSON.stringify({ historyHashes, runningOnly, newestStart, timeRange, startTime, endTime });
+  // Changes to live hashes also trigger a read when their counts affect filtering
+  // or when there are no completed rows to trigger a refresh.
+  const trackedRunning = refreshForRunningChanges || historyHashes.length === 0 ? [...new Set(runningHashes)].sort() : [];
+  const requestKey = JSON.stringify({ historyHashes, trackedRunning, newestStart, timeRange, startTime, endTime });
   const enabled = Boolean(queryAnalyzer) && (historyHashes.length > 0 || runningHashes.length > 0);
 
   useEffect(() => {

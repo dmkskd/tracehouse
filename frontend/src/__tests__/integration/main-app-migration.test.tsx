@@ -306,7 +306,7 @@ describe('Main App Migration - Store Integration', { tags: ['connectivity'] }, (
         database: 'test_db',
         table: 'test_table',
         limit: 50,
-      });
+      }, undefined, false);
 
       expect(calls.length).toBe(2);
       expect(calls[0]).toContain('system.part_log');

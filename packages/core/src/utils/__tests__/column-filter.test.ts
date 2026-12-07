@@ -19,6 +19,7 @@ describe('parseNumericFilter', () => {
     expect(range('>= 1.5s <=2m', 'duration_ms')).toEqual({ min: 1500, max: 120_000 });
     expect(range('<200ms', 'duration_us')).toEqual({ max: 199_999 });
     expect(range('>2M', 'count')).toEqual({ min: 2_000_001 });
+    expect(range('>100MB/s <=2GB/s', 'bytes_per_second')).toEqual({ min: 100 * 1024 ** 2 + 1, max: 2 * 1024 ** 3 });
   });
 
   it('rejects unknown units and impossible ranges', () => {
@@ -35,6 +36,8 @@ describe('formatNumericFilter', () => {
       expect(formatNumericFilter(range(text, kind), kind)).toBe(text);
     }
     expect(formatNumericFilter(range('2s', 'duration_ms'), 'duration_ms')).toBe('>2s');
+    expect(formatNumericFilter(range('>=0', 'count'), 'count')).toBe('>=0');
+    expect(formatNumericFilter(range('>100MB/s', 'bytes_per_second'), 'bytes_per_second')).toBe('>100MB/s');
   });
 });
 

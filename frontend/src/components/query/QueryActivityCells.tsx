@@ -320,8 +320,9 @@ export const QueryActivityCell: React.FC<{
         : <td style={monoNumberCell}>{formatMicroseconds(q.cpu_time_us ?? 0)}</td>;
     case 'calls': {
       const { trend, emptyTitle, placeholder } = rowLatency(q.normalized_query_hash, latency);
-      return trend
-        ? <td style={monoNumberCell}>{formatNumber(trend.calls)}</td>
+      const calls = q.calls ?? trend?.calls;
+      return calls != null
+        ? <td style={monoNumberCell}>{formatNumber(calls)}</td>
         : <td style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-muted)' }} title={emptyTitle}>{placeholder}</td>;
     }
     case 'latency': {

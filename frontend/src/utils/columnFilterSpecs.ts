@@ -42,6 +42,7 @@ export interface ChoiceColumnFilter<F> extends SpecBase<F> {
   /** Fixed values, or loadOptions for values the server lists. */
   options?: string[];
   loadOptions?: () => Promise<string[]>;
+  labelForValue?: (value: string) => string;
 }
 
 export type ColumnFilterSpec<F> = TypedColumnFilter<F> | ChoiceColumnFilter<F>;
@@ -56,13 +57,14 @@ export function numericColumnFilter<F>(options: {
   minKey: Keys<F>;
   maxKey: Keys<F>;
   placeholder: string;
+  hint?: string;
   note?: string;
   finalize?: (patch: Partial<F>) => Partial<F>;
 }): TypedColumnFilter<F> {
   const spec: TypedColumnFilter<F> = {
     type: 'typed',
     placeholder: options.placeholder,
-    hint: 'e.g. 2s (means >2s), >1s <5s, <=100MB',
+    hint: options.hint ?? 'e.g. 2s (means >2s), >1s <5s, <=100MB',
     note: options.note,
     finalize: options.finalize,
     text: state => {
@@ -118,6 +120,7 @@ export function choiceColumnFilter<F>(options: {
   key: Keys<F>;
   options?: string[];
   loadOptions?: () => Promise<string[]>;
+  labelForValue?: (value: string) => string;
   note?: string;
   finalize?: (patch: Partial<F>) => Partial<F>;
 }): ChoiceColumnFilter<F> {
@@ -127,6 +130,7 @@ export function choiceColumnFilter<F>(options: {
     note: options.note,
     options: options.options,
     loadOptions: options.loadOptions,
+    labelForValue: options.labelForValue,
     finalize: options.finalize,
     selected: state => {
       const value = (state as Record<string, unknown>)[options.key];
@@ -139,5 +143,6 @@ export function choiceColumnFilter<F>(options: {
 
 /** Current filter as text for tooltips and the active state ('' when none). */
 export function columnFilterSummary<F>(spec: ColumnFilterSpec<F>, state: F): string {
-  return spec.type === 'typed' ? spec.text(state) : spec.selected(state).join(', ');
+  if (spec.type === 'typed') return spec.text(state);
+  return spec.selected(state).map(value => spec.labelForValue?.(value) ?? value).join(', ');
 }

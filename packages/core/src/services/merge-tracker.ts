@@ -36,7 +36,8 @@ import {
 import { TAB_MERGES, sourceTag } from '../queries/source-tags.js';
 import { mapMergeInfo, mapMergeHistoryRecord, mapMutationInfo, mapMutationHistoryRecord, mapBackgroundPoolMetrics, mapMergeTextLog } from '../mappers/merge-mappers.js';
 import { stripMutationVersion } from '../utils/part-name-parser.js';
-import { markReplicaMerges, markReplicaMergeHistory, isDeduplicatingEngine, categoryToPartLogCondition } from '../utils/merge-classification.js';
+import { markReplicaMerges, markReplicaMergeHistory, isDeduplicatingEngine, categoryToPartLogCondition, partLogCategoryExpression, deduplicatingEngineCondition } from '../utils/merge-classification.js';
+import { probePartLogPeakMemory } from './monitoring-capabilities.js';
 import type { MergeCategory } from '../utils/merge-classification.js';
 
 export class MergeTrackerError extends Error {
@@ -46,11 +47,36 @@ export class MergeTrackerError extends Error {
   }
 }
 
+export const MERGE_HISTORY_SORT_FIELDS = [
+  'event_time', 'duration_ms', 'rows', 'size_in_bytes', 'throughput',
+  'status', 'table', 'hostname', 'category', 'memory',
+] as const;
+
+export type MergeHistorySortField = typeof MERGE_HISTORY_SORT_FIELDS[number];
+export interface MergeHistorySort {
+  field: MergeHistorySortField;
+  direction: 'asc' | 'desc';
+}
+
 export interface MergeHistoryOptions {
   database?: string | string[];
   table?: string | string[];
+  tableContains?: string;
+  partName?: string;
+  hostname?: string[];
   minDurationMs?: number;
+  maxDurationMs?: number;
   minSizeBytes?: number;
+  maxSizeBytes?: number;
+  minRows?: number;
+  maxRows?: number;
+  minMemoryBytes?: number;
+  maxMemoryBytes?: number;
+  minThroughputBytesPerSec?: number;
+  maxThroughputBytesPerSec?: number;
+  /** Supply the connection capability when already probed. */
+  hasPartLogPeakMemory?: boolean;
+  sort?: MergeHistorySort;
   excludeSystemDatabases?: boolean;
   /** Push merge category filter into SQL (e.g. 'TTLDelete', 'Mutation'). */
   category?: string | string[];
@@ -93,11 +119,26 @@ function parseCanonicalCustomRange(timeRange: string): [string, string] {
   return [start, end];
 }
 
+function historyTimeConditions(timeRange?: string | null): string[] {
+  if (!timeRange) return [];
+  if (!timeRange.startsWith('CUSTOM:')) return [`event_time >= now() - INTERVAL ${timeRange}`];
+  const [start, end] = parseCanonicalCustomRange(timeRange);
+  return [`event_time >= ${utcDateTimeLiteral(start)}`, `event_time <= ${utcDateTimeLiteral(end)}`];
+}
+
+const PART_LOG_THROUGHPUT = 'if(duration_ms > 0, size_in_bytes / (duration_ms / 1000), 0)';
+
+// Keep text literals opaque to cluster placeholder resolution.
+const historyTextLiteral = (value: string) =>
+  `'${escapeValue(value).replaceAll('{', '\\x7B').replaceAll('}', '\\x7D')}'`;
+
 /**
- * Inject optional duration_ms / size_in_bytes threshold filters into a part_log query.
+ * Inject optional filters into a part_log query.
  * Inserts before the ORDER BY clause so it applies as a WHERE condition.
  */
-function injectThresholdFilters(sql: string, opts: MergeHistoryOptions): string {
+function injectHistoryFilters(
+  sql: string, opts: MergeHistoryOptions, memory: boolean, timeConditions: string[],
+): string {
   const clauses: string[] = [];
   const databases = filterValues(opts.database);
   const tables = filterValues(opts.table);
@@ -113,11 +154,29 @@ function injectThresholdFilters(sql: string, opts: MergeHistoryOptions): string 
   if (tables.length > 0) {
     clauses.push(`table IN (${tables.map(value => `'${escapeValue(value)}'`).join(', ')})`);
   }
-  if (opts.minDurationMs != null && opts.minDurationMs > 0) {
-    clauses.push(`duration_ms >= ${Math.round(opts.minDurationMs)}`);
+  const tableContains = opts.tableContains?.trim();
+  if (tableContains) {
+    clauses.push(`positionCaseInsensitiveUTF8(concat(database, '.', table), ${historyTextLiteral(tableContains)}) > 0`);
   }
-  if (opts.minSizeBytes != null && opts.minSizeBytes > 0) {
-    clauses.push(`size_in_bytes >= ${Math.round(opts.minSizeBytes)}`);
+  const partName = opts.partName?.trim();
+  if (partName) {
+    const needle = historyTextLiteral(partName);
+    clauses.push(`(positionCaseInsensitiveUTF8(part_name, ${needle}) > 0 OR arrayExists(part -> positionCaseInsensitiveUTF8(part, ${needle}) > 0, merged_from))`);
+  }
+  const hosts = filterValues(opts.hostname);
+  if (hosts.length > 0) {
+    clauses.push(`lowerUTF8(hostName()) IN (${hosts.map(host => historyTextLiteral(host.toLowerCase())).join(', ')})`);
+  }
+  const ranges = [
+    ['duration_ms', opts.minDurationMs, opts.maxDurationMs],
+    ['size_in_bytes', opts.minSizeBytes, opts.maxSizeBytes],
+    ['rows', opts.minRows, opts.maxRows],
+    [`floor(${PART_LOG_THROUGHPUT})`, opts.minThroughputBytesPerSec, opts.maxThroughputBytesPerSec],
+    ...(memory ? [['peak_memory_usage', opts.minMemoryBytes, opts.maxMemoryBytes] as const] : []),
+  ] as const;
+  for (const [column, min, max] of ranges) {
+    if (min != null && Number.isFinite(min) && min >= 0) clauses.push(`${column} >= ${min}`);
+    if (max != null && Number.isFinite(max)) clauses.push(max < 0 ? '0' : `${column} <= ${max}`);
   }
   if (opts.excludeSystemDatabases) {
     clauses.push(`database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')`);
@@ -148,19 +207,33 @@ function injectThresholdFilters(sql: string, opts: MergeHistoryOptions): string 
   } else if (errorCodes.length > 1) {
     clauses.push(`error IN (${errorCodes.join(', ')})`);
   }
-  if (opts.timeRange) {
-    const tr = opts.timeRange;
-    if (tr.startsWith('CUSTOM:')) {
-      const [rawStart, rawEnd] = parseCanonicalCustomRange(tr);
-      clauses.push(`event_time >= ${utcDateTimeLiteral(rawStart)}`);
-      clauses.push(`event_time <= ${utcDateTimeLiteral(rawEnd)}`);
-    } else {
-      clauses.push(`event_time >= now() - INTERVAL ${tr}`);
-    }
-  }
+  clauses.push(...timeConditions);
   if (clauses.length === 0) return sql;
   const extra = clauses.map(c => `    AND ${c}`).join('\n');
-  return sql.replace(/(\s+ORDER BY)/, `\n${extra}$1`);
+  return sql.replace(/(\s+ORDER BY)/, (_, orderBy: string) => `\n${extra}${orderBy}`);
+}
+
+function orderMergeHistory(
+  sql: string, sort: MergeHistorySort | undefined, memory: boolean, category: string | undefined,
+): string {
+  if (!sort) return sql;
+  const expressions: Record<MergeHistorySortField, string | undefined> = {
+    event_time: 'greatest(toInt64(toUnixTimestamp(event_time)) * 1000 - toInt64(duration_ms), 0)',
+    duration_ms: 'duration_ms',
+    rows: 'rows',
+    size_in_bytes: 'size_in_bytes',
+    throughput: PART_LOG_THROUGHPUT,
+    status: '(error = 0)',
+    table: "concat(database, '.', table)",
+    hostname: 'hostName()',
+    category,
+    memory: memory ? 'peak_memory_usage' : undefined,
+  };
+  const expression = Object.hasOwn(expressions, sort.field) ? expressions[sort.field] : undefined;
+  if (!expression) return sql;
+  const direction = sort.direction === 'asc' ? 'ASC' : 'DESC';
+  const tieBreak = ', event_time_microseconds DESC';
+  return sql.replace('ORDER BY event_time DESC', () => `ORDER BY ${expression} ${direction}${tieBreak}`);
 }
 
 /**
@@ -197,9 +270,10 @@ function injectMutationFilters(sql: string, opts: MergeHistoryOptions): string {
 
 export class MergeTracker {
   private uuidCache = new Map<string, string>();
-  /** Cache: "db\0table" → engine name. Refreshed on each getMergeHistory call. */
+  /** Last successful table engine snapshot, used if a refresh fails. */
   private engineCache = new Map<string, string>();
   private mutationKilledCapability?: Promise<boolean>;
+  private partLogPeakMemoryCapability?: Promise<boolean>;
 
   constructor(private adapter: IClickHouseAdapter) {}
 
@@ -222,27 +296,25 @@ export class MergeTracker {
    * Fetch table engines and update the cache.
    * Lightweight query — one row per table, no part data.
    */
-  private async refreshEngineCache(): Promise<void> {
+  private async refreshEngineCache(): Promise<ReadonlyMap<string, string>> {
     try {
       const rows = await this.adapter.executeQuery<{ database: string; table: string; engine: string }>(
         tagQuery(GET_TABLE_ENGINES, sourceTag(TAB_MERGES, 'tableEngines'))
       );
-      this.engineCache.clear();
-      for (const r of rows) {
-        this.engineCache.set(`${r.database}\0${r.table}`, String(r.engine));
-      }
+      this.engineCache = new Map(rows.map(r => [`${r.database}\0${r.table}`, String(r.engine)]));
     } catch {
-      // Non-fatal — records will just lack engine info
+      // Reuse the last successful snapshot.
     }
+    return this.engineCache;
   }
 
   /**
    * Enrich merge history records with table engine info and fix
    * LightweightDelete misclassification on dedup engines.
    */
-  private enrichWithEngineInfo(records: MergeHistoryRecord[]): void {
+  private enrichWithEngineInfo(records: MergeHistoryRecord[], engines: ReadonlyMap<string, string>): void {
     for (const r of records) {
-      const engine = this.engineCache.get(`${r.database}\0${r.table}`);
+      const engine = engines.get(`${r.database}\0${r.table}`);
       if (engine) {
         r.table_engine = engine;
         // Fix false positive: dedup engines naturally lose rows during merges
@@ -281,19 +353,96 @@ export class MergeTracker {
     }
   }
 
+  async getMergeHosts(): Promise<string[]> {
+    const rows = await this.adapter.executeQuery<{ hostname: string }>(tagQuery(
+      'SELECT DISTINCT hostName() AS hostname FROM {{cluster_aware:system.one}} ORDER BY hostname',
+      sourceTag(TAB_MERGES, 'mergeHosts'),
+    ));
+    return rows.map(row => row.hostname);
+  }
+
+  /**
+   * The history page may only contain one host. Find the first attempt for its
+   * result parts across all hosts in the selected time range.
+   */
+  private async markHostFilteredReplicas(records: MergeHistoryRecord[], timeConditions: string[]): Promise<void> {
+    const candidates = records.filter(row => !row.is_replica_merge && row.event_time_microseconds && row.hostname);
+    const key = (row: Pick<MergeHistoryRecord, 'database' | 'table' | 'part_name'>) =>
+      JSON.stringify([row.database, row.table, row.part_name]);
+    const candidatesByPart = new Map<string, MergeHistoryRecord[]>();
+    for (const record of candidates) {
+      const part = key(record);
+      const group = candidatesByPart.get(part);
+      if (group) group.push(record);
+      else candidatesByPart.set(part, [record]);
+    }
+    const parts = [...candidatesByPart.values()].map(group => group[0]);
+    // Limit the literal list size independently of the requested display limit.
+    for (let offset = 0; offset < parts.length; offset += 100) {
+      const batch = parts.slice(offset, offset + 100);
+      const tuples = batch.map(row => `(${[row.database, row.table, row.part_name].map(historyTextLiteral).join(', ')})`);
+      const rows = await this.adapter.executeQuery<{
+        database: string; table: string; part_name: string; first_host: string; first_time: string;
+      }>(tagQuery(`
+        SELECT database, table, part_name,
+          argMin(hostName(), (event_time_microseconds, hostName())) AS first_host,
+          concat(toString(min(event_time_microseconds), 'UTC'), 'Z') AS first_time
+        FROM {{cluster_aware:system.part_log}}
+        WHERE event_type IN ('MergeParts', 'MutatePart', 'MovePart')
+          AND (database, table, part_name) IN (${tuples.join(', ')})
+          ${timeConditions.map(condition => `AND ${condition}`).join('\n          ')}
+        GROUP BY database, table, part_name
+      `, sourceTag(TAB_MERGES, 'replicaMergeHistory')));
+      for (const first of rows) {
+        for (const record of candidatesByPart.get(key(first)) ?? []) {
+          const host = record.hostname!;
+          const time = record.event_time_microseconds!;
+          if (first.first_host !== host
+            && (first.first_time < time || (first.first_time === time && first.first_host < host))) {
+            record.is_replica_merge = true;
+          }
+        }
+      }
+    }
+  }
+
   async getMergeHistory(options: MergeHistoryOptions = {}): Promise<MergeHistoryRecord[]> {
     const limit = options.limit ?? 100;
     try {
-      let sql = buildQuery(GET_ALL_MERGE_HISTORY, { limit });
-      sql = injectThresholdFilters(sql, options);
-      // Fetch merge history and table engines in parallel
-      const [rows] = await Promise.all([
-        this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_MERGES, 'mergeHistory'))),
-        this.refreshEngineCache(),
-      ]);
+      const timeConditions = historyTimeConditions(options.timeRange);
+      const memory = options.hasPartLogPeakMemory ?? await (
+        this.partLogPeakMemoryCapability ??= probePartLogPeakMemory(this.adapter)
+      );
+      const sortByCategory = options.sort?.field === 'category';
+      const engineColumn = 'merge_engines.engine';
+      const fetchRows = (joinEngines: boolean) => {
+        const category = sortByCategory
+          ? partLogCategoryExpression(joinEngines ? deduplicatingEngineCondition(engineColumn) : '0')
+          : undefined;
+        let sql = buildQuery(GET_ALL_MERGE_HISTORY, { limit });
+        if (memory) sql = sql.replace('hostName() AS hostname', 'hostName() AS hostname,\n    peak_memory_usage');
+        if (joinEngines) {
+          // Use one engine snapshot for both the ORDER BY expression and the mapper.
+          sql = sql.replace('FROM {{cluster_aware:system.part_log}}', () =>
+            `, nullIf(${engineColumn}, '') AS engine
+  FROM {{cluster_aware:system.part_log}} AS merge_history
+  GLOBAL LEFT ANY JOIN (${GET_TABLE_ENGINES}) AS merge_engines USING (database, table)`);
+        }
+        sql = injectHistoryFilters(orderMergeHistory(sql, options.sort, memory, category), options, memory, timeConditions);
+        return this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_MERGES, 'mergeHistory')));
+      };
+      const [rows, engines] = sortByCategory
+        ? [await fetchRows(true).catch(error => {
+          const message = error instanceof Error ? error.message : String(error);
+          // Table engines are optional enrichment when catalog access is denied.
+          if (/system\.tables/i.test(message) && /ACCESS_DENIED|Code:\s*497\b|Not enough privileges/i.test(message)) {
+            return fetchRows(false);
+          }
+          throw error;
+        }), undefined] as const
+        : await Promise.all([fetchRows(false), this.refreshEngineCache()]);
       let records = rows.map(mapMergeHistoryRecord);
-      // Enrich with engine info and fix dedup engine misclassification
-      this.enrichWithEngineInfo(records);
+      if (engines) this.enrichWithEngineInfo(records, engines);
       // Detect replica merges: same part_name from different hosts
       markReplicaMergeHistory(records);
       // Some categories are only known after mapping/enrichment (notably
@@ -305,6 +454,7 @@ export class MergeTracker {
       if (categories.length > 0) {
         records = records.filter(r => categories.includes(r.merge_reason));
       }
+      if (filterValues(options.hostname).length > 0) await this.markHostFilteredReplicas(records, timeConditions);
       return records;
     } catch (error) {
       if (error instanceof MergeTrackerError) throw error;
@@ -337,7 +487,7 @@ export class MergeTracker {
         withMutationKilledCapability(template, supportsKilledState),
         { limit },
       );
-      // Note: do NOT apply injectThresholdFilters here — system.mutations lacks duration_ms/size_in_bytes columns.
+      // Note: do NOT apply injectHistoryFilters here — system.mutations lacks duration_ms/size_in_bytes columns.
       const rows = await this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_MERGES, 'mutationHistory')));
       return rows.map(mapMutationHistoryRecord);
     } catch (error) {

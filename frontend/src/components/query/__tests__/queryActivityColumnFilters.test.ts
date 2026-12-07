@@ -4,7 +4,7 @@ import type { QueryHistoryFilter } from '../../../stores/queryStore';
 import { queryActivityColumnFilters } from '../queryActivityColumnFilters';
 
 const specs = queryActivityColumnFilters();
-const typed = (id: 'duration' | 'cpu' | 'memory' | 'user' | 'query') => specs[id] as TypedColumnFilter<QueryHistoryFilter>;
+const typed = (id: 'duration' | 'cpu' | 'calls' | 'memory' | 'user' | 'query') => specs[id] as TypedColumnFilter<QueryHistoryFilter>;
 
 describe('query list column filters', () => {
   it('maps a duration range and leaves any quick filter', () => {
@@ -16,6 +16,12 @@ describe('query list column filters', () => {
   it('keeps CPU in microseconds and memory in bytes', () => {
     expect(typed('cpu').parse('>100ms')).toEqual({ ok: true, patch: { minCpuUs: 100_001, maxCpuUs: undefined } });
     expect(typed('memory').parse('<1GB')).toEqual({ ok: true, patch: { minMemoryBytes: undefined, maxMemoryBytes: 1024 ** 3 - 1 } });
+  });
+
+  it('maps Calls to an inclusive execution count range', () => {
+    expect(typed('calls').parse('>=10 <1k')).toEqual({
+      ok: true, patch: { minCalls: 10, maxCalls: 999 },
+    });
   });
 
   it('writes the User column to the contains field, not the exact user filter', () => {

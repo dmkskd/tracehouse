@@ -273,6 +273,40 @@ describe('QueryAnalyzer integration', { tags: ['query-analysis'] }, () => {
       const exactPart = await analyzer.getQueryHistory({ ...window, user: [heavy.user.slice(1, 4)] });
       expect(exactPart.some(r => r.query_id === heavy.query_id)).toBe(false);
     });
+    it('filters Calls before the result limit and counts matching executions outside the row filters', async () => {
+      const run = String(Date.now());
+      const repeated = `qa_test.calls_repeated_${run}`;
+      const once = `qa_test.calls_once_${run}`;
+      for (const table of [repeated, once]) {
+        await ctx.client.command({ query: `CREATE TABLE ${table} (id UInt64) ENGINE = Memory` });
+      }
+      const started = new Date(Date.now() - 2000);
+      const base = `calls-filter-${run}`;
+      const visible = `${base}-visible`;
+      const latest = `${base}-latest`;
+      for (const queryId of [visible, `${base}-hidden-1`, `${base}-hidden-2`]) {
+        await ctx.adapter.executeQuery(q(`SELECT sum(id) FROM ${repeated}`), { queryId });
+      }
+      await ctx.adapter.executeQuery(q(`SELECT sum(id) FROM ${once}`), { queryId: latest });
+      await ctx.client.command({ query: 'SYSTEM FLUSH LOGS' });
+      const options = {
+        start_date: started.toISOString().slice(0, 10),
+        start_time: started.toISOString(),
+        end_time: new Date(Date.now() + 2000).toISOString(),
+        query_id: [visible, latest],
+        order_by: 'query_start_time',
+        order_dir: 'desc' as const,
+        limit: 1,
+      };
+      expect((await analyzer.getQueryHistory(options))[0]?.query_id).toBe(latest);
+      const [frequent] = await analyzer.getQueryHistory({ ...options, min_calls: 3, max_calls: 3 });
+      expect(frequent).toMatchObject({ query_id: visible, calls: 3 });
+      const [infrequent] = await analyzer.getQueryHistory({ ...options, max_calls: 1 });
+      expect(infrequent).toMatchObject({ query_id: latest, calls: 1 });
+      const trends = await analyzer.getQueryLatencyTrends([frequent.normalized_query_hash!], options.start_time, options.end_time);
+      expect(trends.trends[frequent.normalized_query_hash!]?.calls).toBe(frequent.calls);
+    });
+
   });
 
   describe('getQueryLatencyTrends', () => {

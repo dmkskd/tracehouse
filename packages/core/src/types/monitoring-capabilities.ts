@@ -74,6 +74,7 @@ export interface MonitoringFlags {
   hasQueryLog: boolean;
   hasQueryThreadLog: boolean;
   hasPartLog: boolean;
+  hasPartLogPeakMemory: boolean;
   hasTraceLog: boolean;
   hasOpenTelemetry: boolean;
   hasQueryProfileEvents: boolean;
@@ -126,6 +127,7 @@ export function deriveMonitoringFlags(capabilities: MonitoringCapability[], serv
     hasQueryLog: has('query_log'),
     hasQueryThreadLog: has('query_thread_log'),
     hasPartLog: has('part_log'),
+    hasPartLogPeakMemory: has('part_log_peak_memory'),
     hasTraceLog: has('trace_log'),
     hasOpenTelemetry: has('opentelemetry_span_log'),
     hasQueryProfileEvents: has('query_log_profile_events'),

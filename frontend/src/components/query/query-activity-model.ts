@@ -5,7 +5,7 @@ import {
   type QueryHistorySort,
   type RunningQuery,
 } from '../../stores/queryStore';
-import { APP_SOURCE_PREFIX, type QuerySeries } from '@tracehouse/core';
+import { APP_SOURCE_PREFIX, type QuerySeries, type QueryLatencyTrends } from '@tracehouse/core';
 import { trackerTimeRangeOverlapsInterval } from '../../utils/trackerTimeRange';
 
 export interface QueryActivitySnapshot {
@@ -156,6 +156,26 @@ export function buildQueryActivityRecords(
   // active sort ranks highest (e.g. the slowest completed query).
   const ranked = sort ? sortQueryActivityRecords(activity, sort) : activity;
   return ranked.slice(0, filter.limit);
+}
+
+/** Filter before the combined display limit. Live rows need a settled count. */
+export function filterQueryActivityByCalls(
+  activity: QueryActivityRecord[],
+  filter: QueryHistoryFilter,
+  sort: QueryHistorySort,
+  liveTrends: QueryLatencyTrends | null,
+): QueryActivityRecord[] {
+  const filtered = activity.flatMap(record => {
+    const hash = record.normalized_query_hash;
+    const calls = record.activitySource === 'history' ? record.calls
+      : liveTrends && hash ? liveTrends.trends[hash]?.calls ?? 0 : undefined;
+    if (calls == null
+      || (filter.minCalls != null && calls < filter.minCalls)
+      || (filter.maxCalls != null && calls > filter.maxCalls)) return [];
+    return [{ ...record, calls }];
+  });
+  if (filter.limit == null || filter.limit <= 0) return filtered;
+  return sortQueryActivityRecords(filtered, sort).slice(0, filter.limit);
 }
 
 /**

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { QueryHistoryItem, RunningQuery } from '../../../stores/queryStore';
 import {
   buildQueryActivityRecords,
+  filterQueryActivityByCalls,
   queryActivityKey,
   querySelectionToSeries,
   sortQueryActivityRecords,
@@ -305,4 +306,24 @@ describe('sorting by the added columns', () => {
     const rows = [row('low', { cpu_time_us: 10 }), row('high', { cpu_time_us: 900 })];
     expect(ids(sortQueryActivityRecords(rows, { field: 'cpu_time_us', direction: 'desc' }))).toEqual(['high', 'low']);
   });
+});
+
+it('applies Calls to live and completed counts before the display limit', () => {
+  const activity = buildQueryActivityRecords({
+    live: [
+      running('no-match', { normalized_query_hash: '1' }),
+      running('live-frequent', { normalized_query_hash: '2' }),
+      running('unknown'),
+    ],
+    recent: [{ ...completed('done'), calls: 3 }],
+  }, {}, 5_000);
+  const trends = {
+    start_time: '2026-07-26T00:00:00Z', end_time: '2026-07-26T01:00:00Z', bucket_seconds: 60,
+    trends: { '2': { normalized_query_hash: '2', calls: 5, p50_ms: 1, p95_ms: 1, p99_ms: 1, spread: 1, buckets: [] } },
+  };
+  const sort = { field: 'calls', direction: 'desc' } as const;
+  const result = filterQueryActivityByCalls(activity, { minCalls: 3, limit: 1 }, sort, trends);
+  expect(result.map(row => [row.query_id, row.calls])).toEqual([['live-frequent', 5]]);
+  expect(filterQueryActivityByCalls(activity, { maxCalls: 0 }, sort, trends).map(row => row.query_id)).toEqual(['no-match']);
+  expect(filterQueryActivityByCalls(activity, { minCalls: 3 }, sort, null).map(row => row.query_id)).toEqual(['done']);
 });

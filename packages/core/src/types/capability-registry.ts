@@ -331,6 +331,12 @@ export const CAPABILITY_REGISTRY: CapabilityRegistryEntry[] = [
     ],
   },
   {
+    capabilityId: 'part_log_peak_memory',
+    consumers: [
+      { screen: 'Merge Tracker', tab: 'Merges', route: '/merges', enables: 'Peak memory display, filtering, and sorting in merge history', importance: 'optional' },
+    ],
+  },
+  {
     capabilityId: 'processes_normalized_query_hash',
     consumers: [
       { screen: 'Query Tracker', tab: 'Queries', route: '/query-monitor', enables: 'Calls and latency trend for running queries', importance: 'optional' },

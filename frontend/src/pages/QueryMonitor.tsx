@@ -2,10 +2,12 @@ import React, { useEffect, useRef, useCallback, useState, useMemo } from 'react'
 import { useConnectionStore } from '../stores/connectionStore';
 import { useQueryStore, QueryWebSocket, queryApi } from '../stores/queryStore';
 import { QueryActivityTable } from '../components/query/QueryActivityTable';
+import { useQueryLatencyTrends } from '../components/query/hooks/useQueryLatencyTrends';
 import { QueryFilterBar } from '../components/query/QueryFilterBar';
 import { buildErrorCodeSuggestions } from '../components/common/errorCodeFilterModel';
 import {
   buildQueryActivityRecords,
+  filterQueryActivityByCalls,
   queryActivityKey,
   querySelectionToSeries,
 } from '../components/query/query-activity-model';
@@ -62,6 +64,8 @@ export const QUERY_MONITOR_SHARE_SCHEMA = defineShareSchema({
   maxMemB: { type: 'number' },
   minCpuUs: { type: 'number' },
   maxCpuUs: { type: 'number' },
+  minCalls: { type: 'number' },
+  maxCalls: { type: 'number' },
   limit: { type: 'number', default: 100, persistDefault: true },
   sortField: { type: 'string', default: 'query_start_time' },
   sortDir: { type: 'string', default: 'desc' },
@@ -149,6 +153,8 @@ export const QueryMonitor: React.FC = () => {
       if (urlState.maxMemB != null) patch.maxMemoryBytes = urlState.maxMemB;
       if (urlState.minCpuUs) patch.minCpuUs = urlState.minCpuUs;
       if (urlState.maxCpuUs != null) patch.maxCpuUs = urlState.maxCpuUs;
+      if (urlState.minCalls != null) patch.minCalls = urlState.minCalls;
+      if (urlState.maxCalls != null) patch.maxCalls = urlState.maxCalls;
       if (urlState.limit && urlState.limit !== 100) patch.limit = urlState.limit;
       // Link time inputs (th_at, th_from, th_to) win over timeRange. They are consumed here,
       // in the first hydration, so they never sit next to the page's own state.
@@ -200,6 +206,8 @@ export const QueryMonitor: React.FC = () => {
     if ('maxMemoryBytes' in effectiveFilter) urlPatch.maxMemB = effectiveFilter.maxMemoryBytes ?? undefined;
     if ('minCpuUs' in effectiveFilter) urlPatch.minCpuUs = effectiveFilter.minCpuUs || undefined;
     if ('maxCpuUs' in effectiveFilter) urlPatch.maxCpuUs = effectiveFilter.maxCpuUs ?? undefined;
+    if ('minCalls' in effectiveFilter) urlPatch.minCalls = effectiveFilter.minCalls ?? undefined;
+    if ('maxCalls' in effectiveFilter) urlPatch.maxCalls = effectiveFilter.maxCalls ?? undefined;
     if ('limit' in effectiveFilter) urlPatch.limit = effectiveFilter.limit;
     if (Object.keys(urlPatch).length > 0) updateUrl(urlPatch as any);
   }, [setHistoryFilter, updateUrl]);
@@ -220,14 +228,30 @@ export const QueryMonitor: React.FC = () => {
 
   const [historyCoordinatorIds, setHistoryCoordinatorIds] = useState<Set<string>>(new Set());
   const [concurrency, setConcurrency] = useState<QueryConcurrency | null>(null);
-  const activityRecords = useMemo(
+  const filterCalls = historyFilter.minCalls != null || historyFilter.maxCalls != null;
+  const activityCandidates = useMemo(
     () => buildQueryActivityRecords(
       { live: runningQueries, recent: queryHistory },
-      historyFilter,
+      filterCalls ? { ...historyFilter, limit: undefined } : historyFilter,
       Date.now(),
       historySort,
     ),
-    [runningQueries, queryHistory, historyFilter, historySort],
+    [runningQueries, queryHistory, historyFilter, historySort, filterCalls],
+  );
+  const latency = useQueryLatencyTrends({
+    queryAnalyzer: activeTab === 'activity' && hasQueryLog ? services?.queryAnalyzer : undefined,
+    history: activityCandidates.filter(row => row.activitySource === 'history'),
+    runningHashes: activityCandidates.flatMap(row =>
+      row.activitySource === 'running' && row.normalized_query_hash ? [row.normalized_query_hash] : []),
+    refreshForRunningChanges: filterCalls,
+    timeRange: historyFilter.timeRange,
+    startTime: historyFilter.startTime,
+    endTime: historyFilter.endTime,
+  });
+  const liveTrends = latency.isLoading ? null : latency.trends;
+  const activityRecords = useMemo(
+    () => filterCalls ? filterQueryActivityByCalls(activityCandidates, historyFilter, historySort, liveTrends) : activityCandidates,
+    [activityCandidates, historyFilter, historySort, filterCalls, liveTrends],
   );
   const errorCodeSuggestions = useMemo(() => {
     return buildErrorCodeSuggestions(
@@ -424,19 +448,17 @@ export const QueryMonitor: React.FC = () => {
   }, [runningQueries]);
 
   const statsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const historyIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     if (wsRef.current) { wsRef.current.disconnect(); wsRef.current = null; }
     if (statsIntervalRef.current) { clearInterval(statsIntervalRef.current); statsIntervalRef.current = null; }
-    if (historyIntervalRef.current) { clearInterval(historyIntervalRef.current); historyIntervalRef.current = null; }
     if (!services || !isConnected) { clearQueries(); return; }
     const queryIntervalMs = refreshRateSeconds > 0 ? clampToAllowed(Math.max(2, refreshRateSeconds), refreshConfig) * 1000 : 0;
     const statsIntervalMs = refreshRateSeconds > 0 ? clampToAllowed(refreshRateSeconds, refreshConfig) * 1000 : 5000;
     wsRef.current = new QueryWebSocket(
       services.queryAnalyzer,
       queryIntervalMs,
-      historyFilter.limit ?? 100,
+      filterCalls ? undefined : historyFilter.limit ?? 100,
     );
     // Always fetch once. A zero interval means paused/manual refresh, not
     // "never load live queries"; manualRefreshTick recreates this poller.
@@ -448,23 +470,24 @@ export const QueryMonitor: React.FC = () => {
     };
     pollStats();
     if (refreshRateSeconds > 0) statsIntervalRef.current = setInterval(pollStats, statsIntervalMs);
-    if (hasQueryLog) {
-      fetchHistory();
-      if (refreshRateSeconds > 0) {
-        historyIntervalRef.current = setInterval(() => fetchHistory({ poll: true }), Math.max(5_000, queryIntervalMs));
-      }
-    }
     return () => {
       if (wsRef.current) wsRef.current.disconnect();
       if (statsIntervalRef.current) clearInterval(statsIntervalRef.current);
-      if (historyIntervalRef.current) clearInterval(historyIntervalRef.current);
     };
-  }, [services, isConnected, refreshRateSeconds, refreshConfig, manualRefreshTick, hasQueryLog, fetchHistory, historyFilter.limit, clearQueries]);
+  }, [services, isConnected, refreshRateSeconds, refreshConfig, manualRefreshTick, historyFilter.limit, filterCalls, clearQueries]);
 
-  // Fetch history when filter changes or when hasQueryLog becomes available
   useEffect(() => {
-    if (services && isConnected && hasQueryLog) fetchHistory();
-  }, [historyFilter, fetchHistory, hasQueryLog, services, isConnected]);
+    if (!services || !isConnected || !hasQueryLog) return;
+    fetchHistory();
+    const interval = refreshRateSeconds > 0
+      ? setInterval(() => fetchHistory({ poll: true }), Math.max(5_000, clampToAllowed(Math.max(2, refreshRateSeconds), refreshConfig) * 1000))
+      : undefined;
+    return () => {
+      if (interval != null) clearInterval(interval);
+      historyRequestGateRef.current.invalidate();
+      historyFetchInFlightRef.current = false;
+    };
+  }, [fetchHistory, hasQueryLog, services, isConnected, refreshRateSeconds, refreshConfig, manualRefreshTick]);
 
   if (!activeProfile?.id || !isConnected) {
     return (
@@ -671,7 +694,8 @@ export const QueryMonitor: React.FC = () => {
                 sort={historySort}
                 onFilterChange={handleFilterChange}
                 onSortChange={handleSortChange}
-                isLoading={isLoadingHistory}
+                isLoading={isLoadingHistory || (filterCalls && latency.isLoading)}
+                latency={latency}
                 queryAnalyzer={services?.queryAnalyzer}
                 coordinatorIds={activityCoordinatorIds}
                 showFilterBar={false}

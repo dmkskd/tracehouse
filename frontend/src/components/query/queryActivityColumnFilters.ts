@@ -32,6 +32,12 @@ export const QUERY_MEMORY_FILTER = numericColumnFilter<QueryHistoryFilter>({
   kind: 'bytes', minKey: 'minMemoryBytes', maxKey: 'maxMemoryBytes', placeholder: '>100MB',
 });
 
+export const QUERY_CALLS_FILTER = numericColumnFilter<QueryHistoryFilter>({
+  kind: 'count', minKey: 'minCalls', maxKey: 'maxCalls', placeholder: '>100',
+  hint: 'e.g. >=10, >100 <1k',
+  note: 'Counts successful executions of the same query shape over the selected time range.',
+});
+
 /** Column filters for the query list; Type values come from the server. */
 export function queryActivityColumnFilters(
   queryAnalyzer?: QueryAnalyzer,
@@ -54,6 +60,7 @@ export function queryActivityColumnFilters(
     }),
     duration: QUERY_DURATION_FILTER,
     cpu: QUERY_CPU_FILTER,
+    calls: QUERY_CALLS_FILTER,
     memory: QUERY_MEMORY_FILTER,
   };
 }

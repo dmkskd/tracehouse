@@ -257,7 +257,7 @@ function ChoiceField<F>({ label, spec, filter, onFilterChange }: {
       {values.map(value => (
         <label key={value} style={{ display: 'flex', alignItems: 'center', gap: 7, minHeight: 24, fontSize: 12, color: 'var(--text-primary)', cursor: 'pointer' }}>
           <input type="checkbox" checked={selected.includes(value)} onChange={event => toggle(value, event.target.checked)} style={{ margin: 0 }} />
-          {value}
+          {spec.labelForValue?.(value) ?? value}
         </label>
       ))}
     </div>

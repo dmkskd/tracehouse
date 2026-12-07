@@ -221,3 +221,24 @@ describe('MergeTracker UTC custom ranges', () => {
     expect(adapter.queries).toHaveLength(0);
   });
 });
+
+
+it('keeps category sorting available if the connection cannot read table engines', async () => {
+  const adapter = new MockAdapter();
+  const execute = adapter.executeQuery.bind(adapter);
+  adapter.executeQuery = async sql => {
+    if (sql.includes('GLOBAL LEFT ANY JOIN')) {
+      throw new Error('ACCESS_DENIED: SELECT on system.tables');
+    }
+    return execute(sql);
+  };
+
+  await new MergeTracker(adapter).getMergeHistory({
+    hasPartLogPeakMemory: false,
+    sort: { field: 'category', direction: 'asc' },
+  });
+
+  expect(adapter.queries).toHaveLength(1);
+  expect(adapter.queries[0]).toContain('ORDER BY multiIf(');
+  expect(adapter.queries[0]).not.toContain('system.tables');
+});
