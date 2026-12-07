@@ -71,6 +71,9 @@ interface UserPreferenceState {
   /** Query list column order set by the Columns menu; empty = default order. */
   queryActivityColumnOrder: string[];
   setQueryActivityColumnOrder: (order: string[]) => void;
+  /** Query Preview sections collapsed by the user, by section id. */
+  queryPreviewCollapsedSections: string[];
+  toggleQueryPreviewSection: (id: string) => void;
 }
 
 export const useUserPreferenceStore = create<UserPreferenceState>()(
@@ -114,6 +117,12 @@ export const useUserPreferenceStore = create<UserPreferenceState>()(
       setQueryActivityHiddenColumns: (hidden) => set({ queryActivityHiddenColumns: hidden }),
       queryActivityColumnOrder: [],
       setQueryActivityColumnOrder: (order) => set({ queryActivityColumnOrder: order }),
+      queryPreviewCollapsedSections: [],
+      toggleQueryPreviewSection: (id) => set(state => ({
+        queryPreviewCollapsedSections: state.queryPreviewCollapsedSections.includes(id)
+          ? state.queryPreviewCollapsedSections.filter(other => other !== id)
+          : [...state.queryPreviewCollapsedSections, id],
+      })),
     }),
     {
       name: 'tracehouse-view-preference',

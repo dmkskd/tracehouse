@@ -7,6 +7,7 @@ import {
   type QueryLatencyTrends,
 } from '@tracehouse/core';
 import { formatDurationMs } from '../../utils/formatters';
+import { PreviewSection } from './PreviewSectionTitle';
 import { executionMarker, latencySparklineGeometry, type LatencySparklineMarker } from '../../utils/latencySparkline';
 
 const P50_COLOR = '#58a6ff';
@@ -141,14 +142,17 @@ export const LatencyTrendSection: React.FC<{
 
   return (
     <div>
-      <div title="Same query with different literal values (normalized_query_hash)" style={{
-        display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 7,
-        color: 'var(--text-muted)', fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase',
-      }}>
-        Latency · normalized query
-        {trend && <span>{trend.calls.toLocaleString()} {trend.calls === 1 ? 'call' : 'calls'}</span>}
-      </div>
-      {body}
+      <PreviewSection
+        id="latency"
+        title={<span title="Same query with different literal values (normalized_query_hash)">Latency · normalized query</span>}
+        aside={trend && <span>{trend.calls.toLocaleString()} {trend.calls === 1 ? 'call' : 'calls'}</span>}
+        titleStyle={{
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 7,
+          color: 'var(--text-muted)', fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase',
+        }}
+      >
+        {body}
+      </PreviewSection>
     </div>
   );
 };

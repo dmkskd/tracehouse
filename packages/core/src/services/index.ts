@@ -137,6 +137,7 @@ export {
   topologyEventHeadline,
   queryRowRoleTitle,
   queryRowRoleNoun,
+  queryRowRoleShort,
   queryKindTitle,
   type LabelledTopologyRole,
   type TopologyRoleLabels,

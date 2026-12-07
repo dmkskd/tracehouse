@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { queryRowRoleNoun, type QueryLatencyTrends } from '@tracehouse/core';
+import { queryRowRoleNoun, queryRowRoleShort, type QueryLatencyTrends } from '@tracehouse/core';
 import type { QueryHistorySort, SortField } from '../../stores/queryStore';
 import { formatBytes, formatNumber } from '../../stores/queryStore';
 import { formatDurationMs, formatMicroseconds } from '../../utils/formatters';
@@ -145,20 +145,17 @@ const QueryKindBadge: React.FC<{ kind: string }> = ({ kind }) => {
 
 const monoNumberCell: React.CSSProperties = { ...tdStyle, textAlign: 'right', fontFamily: 'monospace', whiteSpace: 'nowrap' };
 
-const roleMarker = (background: string, color: string): React.CSSProperties => ({
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: 16,
-  height: 16,
+const roleChip = (background: string, color: string): React.CSSProperties => ({
+  display: 'inline-block',
   marginLeft: 4,
-  verticalAlign: 'middle',
-  fontSize: 10,
-  fontWeight: 700,
+  padding: '2px 4px',
+  fontSize: 9,
+  fontWeight: 500,
+  lineHeight: 1.2,
   borderRadius: 4,
+  verticalAlign: 'middle',
   background,
   color,
-  cursor: 'help',
 });
 
 const truncatedText: React.CSSProperties = {
@@ -236,26 +233,22 @@ export const QueryActivityCell: React.FC<{
       );
     case 'type':
       return (
-        <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>
+        <td style={{ ...tdStyle, whiteSpace: 'nowrap', overflow: 'hidden' }}>
           <QueryKindBadge kind={q.query_kind} />
           {q.is_initial_query === 0 && (
             <span
-              role="img"
-              aria-label={queryRowRoleNoun(false)}
               title={`${queryRowRoleNoun(false)} (parent: ${q.initial_query_id || 'unknown'})`}
-              style={roleMarker('rgba(210,169,34,0.15)', '#d29922')}
+              style={roleChip('rgba(210,169,34,0.15)', '#d29922')}
             >
-              ↳
+              {queryRowRoleShort(false)}
             </span>
           )}
           {coordinatorIds?.has(q.query_id) && (
             <span
-              role="img"
-              aria-label={queryRowRoleNoun(true)}
               title={`${queryRowRoleNoun(true)}: dispatched child queries to remote nodes`}
-              style={roleMarker('rgba(139,92,246,0.15)', '#a78bfa')}
+              style={roleChip('rgba(139,92,246,0.15)', '#a78bfa')}
             >
-              ⇉
+              {queryRowRoleShort(true)}
             </span>
           )}
         </td>

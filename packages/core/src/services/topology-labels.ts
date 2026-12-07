@@ -225,8 +225,8 @@ export const TOPOLOGY_ACTOR_LABELS = {
  * child form is "child query" and not "remote node".
  */
 export const QUERY_ROW_LABELS = {
-  initial: { title: 'Initiator', noun: 'initiator' },
-  child: { title: 'Child query', noun: 'child query' },
+  initial: { title: 'Initiator', noun: 'initiator', short: 'init' },
+  child: { title: 'Child query', noun: 'child query', short: 'child' },
 } as const;
 
 /**
@@ -342,6 +342,11 @@ export function localReadTitle(shardNum?: number): string {
 /** Name for one query_log row from its `is_initial_query` flag. */
 export function queryRowRoleTitle(isInitialQuery: boolean): string {
   return isInitialQuery ? QUERY_ROW_LABELS.initial.title : QUERY_ROW_LABELS.child.title;
+}
+
+/** Short tag for one query_log row, for narrow table cells. */
+export function queryRowRoleShort(isInitialQuery: boolean): string {
+  return isInitialQuery ? QUERY_ROW_LABELS.initial.short : QUERY_ROW_LABELS.child.short;
 }
 
 /** Lower-case name for one query_log row, for fields that render in lower case. */
