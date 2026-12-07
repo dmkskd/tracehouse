@@ -23,7 +23,8 @@ describe('Query history, detail and trace clocks', { tags: ['query-analysis'] },
       ) + ` SETTINGS prefer_column_name_to_alias=${preference}`) };
       const rows = await new QueryAnalyzer(adapter).getSimilarQueries('42', 1);
       expect(rows).toHaveLength(1);
-      expect(Date.parse(rows[0].query_start_time)).toBe((epoch - 10) * 1000);
+      // Microsecond start: runs within one second keep their order on the History chart.
+      expect(Date.parse(rows[0].query_start_time)).toBe((epoch - 10) * 1000 + 123);
     });
     it(`${zone}: related executions, thread clocks and server overlays align`, async () => {
       const epoch = Math.floor(Date.now() / 1000) - 60;
@@ -35,7 +36,7 @@ describe('Query history, detail and trace clocks', { tags: ['query-analysis'] },
       const analyzer = new QueryAnalyzer(adapter);
       const similar = await analyzer.getSimilarQueries('42', 1);
       expect(similar).toHaveLength(1);
-      expect(Date.parse(similar[0].query_start_time)).toBe((epoch - 10) * 1000);
+      expect(Date.parse(similar[0].query_start_time)).toBe((epoch - 10) * 1000 + 123);
       const sub = await analyzer.getSubQueries('fixture-query', instant);
       const batch = await analyzer.getSubQueriesForInitialQueries(['fixture-query'], instant, 1);
       for (const row of [sub[0], batch.get('fixture-query')![0]]) {

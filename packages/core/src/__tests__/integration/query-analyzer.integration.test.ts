@@ -11,6 +11,7 @@ import { QueryAnalyzer } from '../../services/query-analyzer.js';
 import { MonitoringCapabilitiesService } from '../../services/monitoring-capabilities.js';
 import { processorProfileCompatibilityFromMonitoringCapabilities } from '../../services/distributed-query-topology.js';
 import { tagQuery } from '../../queries/builder.js';
+import { durationPercentiles } from '../../utils/latency.js';
 import { sourceTag, TAB_INTERNAL } from '../../queries/source-tags.js';
 import type {
   IClickHouseAdapter,
@@ -275,19 +276,14 @@ describe('QueryAnalyzer integration', { tags: ['query-analysis'] }, () => {
     });
     it('filters Calls before the result limit and counts matching executions outside the row filters', async () => {
       const run = String(Date.now());
-      const repeated = `qa_test.calls_repeated_${run}`;
-      const once = `qa_test.calls_once_${run}`;
-      for (const table of [repeated, once]) {
-        await ctx.client.command({ query: `CREATE TABLE ${table} (id UInt64) ENGINE = Memory` });
-      }
       const started = new Date(Date.now() - 2000);
       const base = `calls-filter-${run}`;
       const visible = `${base}-visible`;
       const latest = `${base}-latest`;
       for (const queryId of [visible, `${base}-hidden-1`, `${base}-hidden-2`]) {
-        await ctx.adapter.executeQuery(q(`SELECT sum(id) FROM ${repeated}`), { queryId });
+        await ctx.adapter.executeQuery(q('SELECT sum(id), anyHeavy(id), uniqUpTo(12)(id) FROM qa_test.data'), { queryId });
       }
-      await ctx.adapter.executeQuery(q(`SELECT sum(id) FROM ${once}`), { queryId: latest });
+      await ctx.adapter.executeQuery(q('SELECT min(id), max(id), sumWithOverflow(id) FROM qa_test.data'), { queryId: latest });
       await ctx.client.command({ query: 'SYSTEM FLUSH LOGS' });
       const options = {
         start_date: started.toISOString().slice(0, 10),
@@ -371,6 +367,50 @@ describe('QueryAnalyzer integration', { tags: ['query-analysis'] }, () => {
         const match = similar.find(s => s.query_id === row.query_id);
         expect(Number(match?.cpu_time_us)).toBe(row.cpu_time_us);
       }
+    });
+  });
+
+  describe('getSimilarQueryStats', () => {
+    it('summarises exactly the runs History lists, and a zoomed window of them', async () => {
+      const marker = 'similar_stats_probe';
+      for (let i = 0; i < 8; i++) {
+        await ctx.adapter.executeQuery(q(`SELECT sum(sqrt(number)), '${marker}' FROM numbers(${(i + 1) * 200000})`));
+      }
+      await ctx.adapter.executeQuery(q(`SELECT throwIf(number = 5), '${marker}' FROM numbers(10)`)).catch(() => undefined);
+      await ctx.client.command({ query: 'SYSTEM FLUSH LOGS' });
+
+      const from = new Date(Date.now() - 3600_000);
+      const listed = await analyzer.getQueryHistory({
+        start_date: from.toISOString().split('T')[0]!,
+        start_time: from.toISOString(),
+        end_time: new Date(Date.now() + 60_000).toISOString(),
+        query_text: marker,
+        limit: 20,
+      });
+      const hash = listed.find(r => r.query.includes('sqrt(number)'))!.normalized_query_hash!;
+
+      const runs = await analyzer.getSimilarQueries(hash, 6, 'normalized');
+      const stats = await analyzer.getSimilarQueryStats(hash, 6, 'normalized');
+      const durations = runs.map(r => Number(r.query_duration_ms));
+      const expected = durationPercentiles(durations);
+      expect(stats.executions).toBe(runs.length);
+      expect(stats.duration.p50).toBeCloseTo(expected.p50_ms, 6);
+      expect(stats.duration.p95).toBeCloseTo(expected.p95_ms, 6);
+      expect(stats.duration.p99).toBeCloseTo(expected.p99_ms, 6);
+      expect(stats.avg_duration_ms).toBeCloseTo(durations.reduce((a, b) => a + b, 0) / durations.length, 6);
+      expect(stats.errors).toBe(runs.filter(r => Number(r.exception_code) !== 0).length);
+      const cpu = runs.map(r => Number(r.cpu_time_us));
+      const cpuMean = cpu.reduce((a, b) => a + b, 0) / cpu.length;
+      expect(stats.avg_cpu_us).toBeCloseTo(cpuMean, 3);
+      expect(stats.stddev_cpu_us).toBeCloseTo(Math.sqrt(cpu.reduce((a, b) => a + (b - cpuMean) ** 2, 0) / cpu.length), 3);
+
+      const times = runs.map(r => Date.parse(r.query_start_time)).sort((a, b) => a - b);
+      const window = { startMs: times[1]!, endMs: times[3]! };
+      const zoomed = await analyzer.getSimilarQueryStats(hash, 6, 'normalized', window);
+      expect(zoomed.executions).toBe(runs.filter(r => {
+        const t = Date.parse(r.query_start_time);
+        return t >= window.startMs && t <= window.endMs;
+      }).length);
     });
   });
 

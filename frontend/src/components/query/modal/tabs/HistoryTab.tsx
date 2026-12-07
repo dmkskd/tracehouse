@@ -2,7 +2,7 @@ import { spinAnimation } from '../../../../styles/animations';
 import { parseAbsoluteTimestamp } from '@tracehouse/core';
 import React, { useState } from 'react';
 import type { SimilarQuery, LiteralDiff } from '@tracehouse/core';
-import { extractLiterals, diffLiterals, formatLiteral, percentile, durationPercentiles } from '@tracehouse/core';
+import { extractLiterals, diffLiterals, formatLiteral, type MetricQuantiles } from '@tracehouse/core';
 import { QueryComparisonPanel } from '../../QueryComparisonPanel';
 import type { ComparableQuery } from '../../QueryComparisonPanel';
 import { formatBytes } from '../../../../stores/databaseStore';
@@ -10,6 +10,12 @@ import { formatDurationMs, formatMicroseconds } from '../../../../utils/formatte
 import { QueryKindDot } from '../shared/QueryKindDot';
 import { METRIC_COLORS, type ChartMetric } from '../shared/chartConstants';
 import { LatencyPercentilesText } from '../../LatencyTrend';
+import type { QueryAnalyzer } from '@tracehouse/core';
+import { useHistoryLatencyTrend } from '../hooks/useHistoryLatencyTrend';
+import { useSimilarQueryStats } from '../hooks/useSimilarQueryStats';
+import { historyTimeScale, historyValueScale } from '../../../../utils/historyChartScale';
+import { PERCENTILE_COLORS } from '../../../../styles/percentileColors';
+import { latencyTrendPaths } from '../../../../utils/latencySparkline';
 
 const HoverFocusHalo: React.FC<{ cx: number; cy: number; color: string }> = ({ cx, cy, color }) => (
   <circle
@@ -40,6 +46,13 @@ const SelectedQueryMarker: React.FC<{ cx: number; cy: number }> = ({ cx, cy }) =
   />
 );
 
+// Chart dimensions (SVG viewBox units)
+const chartHeight = 150;
+const chartPadding = { top: 20, right: 55, bottom: 30, left: 60 };
+
+/** Per-execution line with the trend on: dotted neutral slate, distinct from p50 blue and p95 amber. */
+const RUN_LINE_COLOR = '#7c8aa0';
+
 export const HistoryTab: React.FC<{
   similarQueries: SimilarQuery[];
   isLoading: boolean;
@@ -55,12 +68,19 @@ export const HistoryTab: React.FC<{
   onHashModeChange: (mode: 'normalized' | 'exact') => void;
   currentQueryId?: string;
   onViewInTimeTravel?: () => void;
-}> = ({ similarQueries, isLoading, error, onRefresh, cpuTimeline, memTimeline, limit, onLimitChange, onSelectQuery, hashMode, onHashModeChange, currentQueryId, onViewInTimeTravel }) => {
+  /** For the per-bucket p50/p95 trend (normalized match only). */
+  queryAnalyzer?: QueryAnalyzer;
+  normalizedQueryHash?: string;
+  /** sipHash64(query), for the stats in Exact match mode. */
+  exactQueryHash?: string;
+}> = ({ similarQueries, isLoading, error, onRefresh, cpuTimeline, memTimeline, limit, onLimitChange, onSelectQuery, hashMode, onHashModeChange, currentQueryId, onViewInTimeTravel, queryAnalyzer, normalizedQueryHash, exactQueryHash }) => {
   const [selectedMetrics, setSelectedMetrics] = useState<Set<ChartMetric>>(new Set(['duration']));
   const [hoveredPoint, setHoveredPoint] = useState<number | null>(null);
   const [hoveredEvent, setHoveredEvent] = useState<number | null>(null);
   const [eventTooltipPos, setEventTooltipPos] = useState<{ x: number; y: number } | null>(null);
   const [scaleMode, setScaleMode] = useState<'minmax' | 'percentile' | 'p5p95'>('minmax');
+  const [showTrend, setShowTrend] = useState(false);
+  const gradientBase = `history-${React.useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const [showCpuOverlay, setShowCpuOverlay] = useState(false);
   const [showMemOverlay, setShowMemOverlay] = useState(false);
   const [showSettingsEvents, setShowSettingsEvents] = useState(true);
@@ -86,7 +106,23 @@ export const HistoryTab: React.FC<{
   const [zoomRange, setZoomRange] = useState<{ start: number; end: number } | null>(null);
   const [brushStart, setBrushStart] = useState<number | null>(null); // SVG x coordinate
   const [brushEnd, setBrushEnd] = useState<number | null>(null);
-  const svgRef = React.useRef<SVGSVGElement>(null);
+  const svgRef = React.useRef<SVGSVGElement | null>(null);
+  // Drawing width = the chart's on-screen width, so a wide panel is filled
+  // instead of a fixed-ratio chart sitting in the middle.
+  const [chartW, setChartW] = useState(800);
+  const resizeObserver = React.useRef<ResizeObserver | null>(null);
+  const attachSvg = React.useCallback((element: SVGSVGElement | null) => {
+    svgRef.current = element;
+    resizeObserver.current?.disconnect();
+    resizeObserver.current = null;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0]?.contentRect.width;
+      if (width) setChartW(Math.max(400, Math.round(width)));
+    });
+    observer.observe(element);
+    resizeObserver.current = observer;
+  }, []);
 
   // Filter queries by zoom range
   const visibleQueries = React.useMemo(() => {
@@ -107,6 +143,34 @@ export const HistoryTab: React.FC<{
     });
     return map;
   }, [similarQueries, zoomRange]);
+
+  // Per-bucket p50/p95 from ClickHouse over the runs on the chart (Duration, normalized match).
+  const trendSupported = hashMode === 'normalized' && Boolean(normalizedQueryHash) && Boolean(queryAnalyzer);
+  const visibleTimes = React.useMemo(
+    () => visibleQueries.map(q => parseAbsoluteTimestamp(q.query_start_time)),
+    [visibleQueries],
+  );
+  const chartFrame = { left: chartPadding.left, top: chartPadding.top, width: chartW - chartPadding.left - chartPadding.right, height: chartHeight };
+  const timeScale = historyTimeScale(visibleTimes, chartFrame);
+  const trendSpan = timeScale.span;
+
+  // Summary numbers come from ClickHouse over the same runs: all of them for
+  // the table's deviation marks, the zoomed ones for the stat boxes and lines.
+  const statsHash = hashMode === 'exact' ? exactQueryHash : normalizedQueryHash;
+  const statsRefreshKey = `${similarQueries.length}:${similarQueries[0]?.query_id ?? ''}:${similarQueries[similarQueries.length - 1]?.query_id ?? ''}`;
+  const allStats = useSimilarQueryStats(queryAnalyzer, statsHash, hashMode, limit, null, statsRefreshKey);
+  const zoomStats = useSimilarQueryStats(
+    queryAnalyzer,
+    zoomRange ? statsHash : undefined,
+    hashMode,
+    limit,
+    zoomRange ? { startMs: zoomRange.start, endMs: zoomRange.end } : null,
+    statsRefreshKey,
+  );
+  const viewStats = zoomRange ? zoomStats.data : allStats.data;
+  const statsError = (zoomRange ? zoomStats.error : allStats.error)?.message;
+  const trendOn = showTrend && trendSupported && selectedMetrics.size === 1 && selectedMetrics.has('duration');
+  const historyTrend = useHistoryLatencyTrend(queryAnalyzer, normalizedQueryHash, trendSpan, trendOn);
 
   // Sort the display queries
   const sortedQueries = React.useMemo(() => {
@@ -243,31 +307,6 @@ export const HistoryTab: React.FC<{
     return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
   };
 
-  // Calculate stats - coerce to numbers in case they come as strings
-  // Stats use visibleQueries so they update when zoomed
-  const durations = visibleQueries.map(q => Number(q.query_duration_ms));
-  const avgDuration = durations.reduce((sum, d) => sum + d, 0) / durations.length;
-
-  // Standard deviation for duration
-  const durationVariance = durations.reduce((sum, d) => sum + Math.pow(d - avgDuration, 2), 0) / durations.length;
-  const stdDevDuration = Math.sqrt(durationVariance);
-
-  // Stats for other metrics (for deviation indicators — use full dataset for z-scores)
-  const cpuTimes = similarQueries.map(q => Number(q.cpu_time_us) || 0);
-  const avgCpu = cpuTimes.reduce((sum, c) => sum + c, 0) / cpuTimes.length;
-  const stdDevCpu = Math.sqrt(cpuTimes.reduce((sum, c) => sum + Math.pow(c - avgCpu, 2), 0) / cpuTimes.length);
-
-  const memories = similarQueries.map(q => Number(q.memory_usage));
-  const avgMemory = memories.reduce((sum, m) => sum + m, 0) / memories.length;
-  const stdDevMemory = Math.sqrt(memories.reduce((sum, m) => sum + Math.pow(m - avgMemory, 2), 0) / memories.length);
-
-  // Duration deviation uses full dataset for table z-scores
-  const allDurations = similarQueries.map(q => Number(q.query_duration_ms));
-  const allAvgDuration = allDurations.reduce((sum, d) => sum + d, 0) / allDurations.length;
-  const allStdDevDuration = Math.sqrt(allDurations.reduce((sum, d) => sum + Math.pow(d - allAvgDuration, 2), 0) / allDurations.length);
-
-  const errorCount = visibleQueries.filter(q => q.exception_code !== 0).length;
-
   // Helper to get deviation color and indicator
   // Returns how many std devs from mean (clamped to -2 to +2 for display)
   const getDeviation = (value: number, avg: number, stdDev: number): { zScore: number; color: string; indicator: string } => {
@@ -307,15 +346,20 @@ export const HistoryTab: React.FC<{
     }
   };
 
+  /** ClickHouse percentiles of a metric over the runs on the chart (none for Status). */
+  const metricQuantiles = (metric: ChartMetric): MetricQuantiles | null => {
+    if (!viewStats || metric === 'status') return null;
+    return viewStats[metric];
+  };
+
   // Get scale range for a metric based on scale mode
   const getScaleRange = (metric: ChartMetric): { min: number; max: number } => {
     const values = visibleQueries.map(q => getValue(q, metric));
     if (values.length === 0) return { min: 0, max: 1 };
 
-    if (scaleMode === 'p5p95' && values.length >= 5 && metric !== 'status') {
-      const sorted = [...values].sort((a, b) => a - b);
-      const p5 = percentile(sorted, 5);
-      const p95 = percentile(sorted, 95);
+    const quantiles = metricQuantiles(metric);
+    if (scaleMode === 'p5p95' && values.length >= 5 && quantiles) {
+      const { p5, p95 } = quantiles;
       if (p5 === p95) {
         return { min: Math.min(...values), max: Math.max(...values, 1) };
       }
@@ -327,19 +371,15 @@ export const HistoryTab: React.FC<{
 
   // Compute percentile reference values for a metric (used in 'percentile' scale mode)
   const getPercentileLines = (metric: ChartMetric): { label: string; p: number; value: number }[] => {
-    const values = visibleQueries.map(q => getValue(q, metric));
-    if (values.length < 4 || metric === 'status') return [];
-    const sorted = [...values].sort((a, b) => a - b);
+    const quantiles = metricQuantiles(metric);
+    if (visibleQueries.length < 4 || !quantiles) return [];
     return [
-      { label: 'p50', p: 50, value: percentile(sorted, 50) },
-      { label: 'p95', p: 95, value: percentile(sorted, 95) },
-      { label: 'p99', p: 99, value: percentile(sorted, 99) },
+      { label: 'p50', p: 50, value: quantiles.p50 },
+      { label: 'p95', p: 95, value: quantiles.p95 },
+      { label: 'p99', p: 99, value: quantiles.p99 },
     ];
   };
 
-  // Chart dimensions
-  const chartHeight = 150;
-  const chartPadding = { top: 20, right: 55, bottom: 30, left: 60 };
 
   const metricButtons: { key: ChartMetric; label: string }[] = [
     { key: 'duration', label: 'Duration' },
@@ -416,22 +456,24 @@ export const HistoryTab: React.FC<{
         </div>
         <div style={{ background: 'var(--bg-code)', padding: '8px 12px', borderRadius: 6 }}>
           <span style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Avg Duration</span>
-          <div style={{ fontSize: 13, fontFamily: 'monospace', color: '#58a6ff', marginTop: 4 }}>{fmtMs(avgDuration)}</div>
+          <div style={{ fontSize: 13, fontFamily: 'monospace', color: '#58a6ff', marginTop: 4 }}>{viewStats ? fmtMs(viewStats.avg_duration_ms) : '—'}</div>
         </div>
         <div style={{ background: 'var(--bg-code)', padding: '8px 12px', borderRadius: 6 }} title="Standard deviation - lower means more consistent">
           <span style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Std Dev</span>
-          <div style={{ fontSize: 13, fontFamily: 'monospace', color: 'var(--text-primary)', marginTop: 4 }}>±{fmtMs(stdDevDuration)}</div>
+          <div style={{ fontSize: 13, fontFamily: 'monospace', color: 'var(--text-primary)', marginTop: 4 }}>{viewStats ? `±${fmtMs(viewStats.stddev_duration_ms)}` : '—'}</div>
         </div>
 
         <div style={{ background: 'var(--bg-code)', padding: '8px 12px', borderRadius: 6 }} title="p50 / p95 / p99 percentiles">
           <span style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>p50 / p95 / p99</span>
           <div style={{ fontSize: 13, fontFamily: 'monospace', color: 'var(--text-primary)', marginTop: 4 }}>
-            <LatencyPercentilesText percentiles={durationPercentiles(durations)} />
+            {viewStats
+              ? <LatencyPercentilesText percentiles={{ p50_ms: viewStats.duration.p50, p95_ms: viewStats.duration.p95, p99_ms: viewStats.duration.p99 }} />
+              : <span title={statsError} style={{ color: 'var(--text-muted)' }}>{statsError ? 'unavailable' : '—'}</span>}
           </div>
         </div>
         <div style={{ background: 'var(--bg-code)', padding: '8px 12px', borderRadius: 6 }}>
           <span style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Errors</span>
-          <div style={{ fontSize: 13, fontFamily: 'monospace', color: errorCount > 0 ? 'var(--color-error)' : 'var(--color-success)', marginTop: 4 }}>{errorCount}</div>
+          <div style={{ fontSize: 13, fontFamily: 'monospace', color: (viewStats?.errors ?? 0) > 0 ? 'var(--color-error)' : 'var(--color-success)', marginTop: 4 }}>{viewStats ? viewStats.errors : '—'}</div>
         </div>
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -595,6 +637,38 @@ export const HistoryTab: React.FC<{
             </button>
           )}
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
+            {trendOn && historyTrend.trend && (
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 10, color: 'var(--text-muted)', marginRight: 4 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><span style={{ width: 10, height: 2, background: PERCENTILE_COLORS.p50 }} />p50</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><span style={{ width: 10, height: 2, background: PERCENTILE_COLORS.p95 }} />p95</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Duration of each query in the list below"><svg width="12" height="4" aria-hidden="true"><line x1="0" y1="2" x2="12" y2="2" stroke={RUN_LINE_COLOR} strokeWidth="1.5" strokeDasharray="2 2" /></svg>samples</span>
+              </span>
+            )}
+            {trendOn && !trendSpan && <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>Not enough runs for a trend</span>}
+            {trendOn && trendSpan && historyTrend.isLoading && !historyTrend.trend && <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>Loading trend…</span>}
+            {trendOn && historyTrend.error && <span style={{ fontSize: 10, color: 'var(--color-error)' }} title={historyTrend.error.message}>Trend unavailable</span>}
+            <button
+              type="button"
+              aria-pressed={showTrend}
+              disabled={!trendSupported}
+              onClick={() => setShowTrend(v => !v)}
+              title={trendSupported
+                ? 'p50 and p95 per time bucket, computed by ClickHouse over successful runs (as in the query list)'
+                : 'Available with Normalized match'}
+              style={{
+                padding: '3px 8px',
+                fontSize: 10,
+                borderRadius: 4,
+                border: '1px solid var(--border-primary)',
+                background: showTrend && trendSupported ? 'rgba(88, 166, 255, 0.15)' : 'transparent',
+                color: showTrend && trendSupported ? '#58a6ff' : 'var(--text-muted)',
+                cursor: trendSupported ? 'pointer' : 'not-allowed',
+                opacity: trendSupported ? 1 : 0.5,
+                transition: 'all 0.15s',
+              }}
+            >
+              Trend
+            </button>
             {(['percentile', 'p5p95'] as const).map(mode => {
               const labels = { percentile: 'p50 p95 p99', p5p95: 'P5–P95' };
               const titles = { percentile: 'Show p50/p95/p99 reference lines', p5p95: 'Zoom to P5–P95 range, reduces outlier impact' };
@@ -648,16 +722,16 @@ export const HistoryTab: React.FC<{
 
         {/* SVG Chart */}
         <svg
-          ref={svgRef}
+          ref={attachSvg}
           width="100%" height={chartHeight + chartPadding.top + chartPadding.bottom}
           style={{ overflow: 'visible', cursor: brushStart !== null ? 'col-resize' : 'crosshair' }}
-          viewBox="0 0 800 200"
+          viewBox={`0 0 ${chartW} ${chartHeight + chartPadding.top + chartPadding.bottom}`}
           preserveAspectRatio="xMidYMid meet"
           onMouseDown={(e) => {
             if (!svgRef.current) return;
             const pt = svgRef.current.createSVGPoint();
             pt.x = e.clientX; pt.y = e.clientY;
-            const svgX = Math.max(chartPadding.left, Math.min(800 - chartPadding.right, pt.matrixTransform(svgRef.current.getScreenCTM()!.inverse()).x));
+            const svgX = Math.max(chartPadding.left, Math.min(chartW - chartPadding.right, pt.matrixTransform(svgRef.current.getScreenCTM()!.inverse()).x));
             setBrushStart(svgX);
             setBrushEnd(svgX);
           }}
@@ -665,13 +739,13 @@ export const HistoryTab: React.FC<{
             if (brushStart === null || !svgRef.current) return;
             const pt = svgRef.current.createSVGPoint();
             pt.x = e.clientX; pt.y = e.clientY;
-            const svgX = Math.max(chartPadding.left, Math.min(800 - chartPadding.right, pt.matrixTransform(svgRef.current.getScreenCTM()!.inverse()).x));
+            const svgX = Math.max(chartPadding.left, Math.min(chartW - chartPadding.right, pt.matrixTransform(svgRef.current.getScreenCTM()!.inverse()).x));
             setBrushEnd(svgX);
           }}
           onMouseUp={() => {
             if (brushStart !== null && brushEnd !== null && Math.abs(brushEnd - brushStart) > 5) {
               // Convert SVG x coordinates to timestamps
-              const chartWidth = 800 - chartPadding.left - chartPadding.right;
+              const chartWidth = chartW - chartPadding.left - chartPadding.right;
               const queryTimes = visibleQueries.map(q => parseAbsoluteTimestamp(q.query_start_time));
               const tMin = queryTimes[0] ?? 0;
               const tMax = queryTimes[queryTimes.length - 1] ?? 0;
@@ -705,11 +779,11 @@ export const HistoryTab: React.FC<{
             />
           )}
           {/* Grid lines - softer */}
-          <line x1={chartPadding.left} y1={chartPadding.top} x2={800 - chartPadding.right} y2={chartPadding.top} stroke="var(--border-secondary)" strokeOpacity={0.5} />
+          <line x1={chartPadding.left} y1={chartPadding.top} x2={chartW - chartPadding.right} y2={chartPadding.top} stroke="var(--border-secondary)" strokeOpacity={0.5} />
           {scaleMode !== 'percentile' && (
-            <line x1={chartPadding.left} y1={chartPadding.top + chartHeight / 2} x2={800 - chartPadding.right} y2={chartPadding.top + chartHeight / 2} stroke="var(--border-secondary)" strokeOpacity={0.3} strokeDasharray="4,4" />
+            <line x1={chartPadding.left} y1={chartPadding.top + chartHeight / 2} x2={chartW - chartPadding.right} y2={chartPadding.top + chartHeight / 2} stroke="var(--border-secondary)" strokeOpacity={0.3} strokeDasharray="4,4" />
           )}
-          <line x1={chartPadding.left} y1={chartPadding.top + chartHeight} x2={800 - chartPadding.right} y2={chartPadding.top + chartHeight} stroke="var(--border-secondary)" strokeOpacity={0.5} />
+          <line x1={chartPadding.left} y1={chartPadding.top + chartHeight} x2={chartW - chartPadding.right} y2={chartPadding.top + chartHeight} stroke="var(--border-secondary)" strokeOpacity={0.5} />
 
           {/* Percentile reference lines — only in 'percentile' mode with a single metric */}
           {scaleMode === 'percentile' && selectedMetricsArray.length === 1 && (() => {
@@ -717,7 +791,7 @@ export const HistoryTab: React.FC<{
             const pLines = getPercentileLines(metric);
             if (pLines.length === 0) return null;
             const { min: minVal, max: maxVal } = getScaleRange(metric);
-            const pColors: Record<string, string> = { p50: '#3fb950', p95: '#f97316', p99: '#ef4444' };
+            const pColors: Record<string, string> = PERCENTILE_COLORS;
             return pLines.map(({ label, value }) => {
               if (maxVal === minVal) return null;
               const norm = (value - minVal) / (maxVal - minVal);
@@ -728,7 +802,7 @@ export const HistoryTab: React.FC<{
                   <line
                     x1={chartPadding.left}
                     y1={y}
-                    x2={800 - chartPadding.right}
+                    x2={chartW - chartPadding.right}
                     y2={y}
                     stroke={color}
                     strokeWidth={0.75}
@@ -736,7 +810,7 @@ export const HistoryTab: React.FC<{
                     strokeOpacity={0.5}
                   />
                   <text
-                    x={800 - chartPadding.right + 4}
+                    x={chartW - chartPadding.right + 4}
                     y={y}
                     fontSize={8}
                     fill={color}
@@ -775,25 +849,11 @@ export const HistoryTab: React.FC<{
           {selectedMetricsArray.map(metric => {
             const color = METRIC_COLORS[metric];
             const { min: minVal, max: maxVal } = getScaleRange(metric);
-            const chartWidth = 800 - chartPadding.left - chartPadding.right;
 
-            // Use time-based X positioning for proper spacing
-            const queryTimes = visibleQueries.map(q => parseAbsoluteTimestamp(q.query_start_time));
-            const tMin = queryTimes[0];
-            const tMax = queryTimes[queryTimes.length - 1];
-            const tRange = tMax - tMin || 1;
-
-            const getX = (idx: number) => {
-              if (visibleQueries.length === 1) return chartPadding.left + chartWidth / 2;
-              return chartPadding.left + ((queryTimes[idx] - tMin) / tRange) * chartWidth;
-            };
-
-            // Normalize and clamp value to 0-1 range
-            const normalize = (value: number) => {
-              if (maxVal === minVal) return 0.5;
-              const norm = (value - minVal) / (maxVal - minVal);
-              return Math.max(0, Math.min(1, norm));
-            };
+            // Runs by start time; values on the metric's range (shared with the trend).
+            const valueScale = historyValueScale(minVal, maxVal, chartFrame);
+            const getX = (idx: number) => timeScale.xOfMs(visibleTimes[idx]);
+            const normalize = valueScale.normalize;
 
             // Build all points
             const allPoints = visibleQueries.map((q, i) => ({
@@ -806,22 +866,71 @@ export const HistoryTab: React.FC<{
             const linePath = allPoints.length >= 2
               ? 'M' + allPoints.map(p => `${p.x},${p.y}`).join(' L')
               : '';
+            // Same path closed along the chart floor, filled with a fading gradient.
+            const baseline = valueScale.baseline;
+            const areaPath = allPoints.length >= 2
+              ? `M${allPoints[0].x},${baseline} L` + allPoints.map(p => `${p.x},${p.y}`).join(' L')
+                + ` L${allPoints[allPoints.length - 1].x},${baseline} Z`
+              : '';
+            const gradientId = `${gradientBase}-${metric}`;
+            // Several metrics overlap, so their areas stay lighter.
+            const areaOpacity = selectedMetricsArray.length > 1 ? 0.14 : 0.32;
+            // With the trend on, each run is a thin grey line under the per-bucket p50/p95.
+            const showRunTrend = trendOn && metric === 'duration' && historyTrend.trend != null && historyTrend.range != null;
+            const trendPaths = showRunTrend
+              ? latencyTrendPaths(
+                historyTrend.trend!.buckets,
+                historyTrend.range!.bucket_seconds,
+                sec => timeScale.xOfMs(sec * 1000),
+                valueScale.yOf,
+                valueScale.baseline,
+              )
+              : null;
 
             // Only show dot circles when density allows
             const showDots = visibleQueries.length <= 80;
 
             return (
               <g key={metric}>
-                {/* Line — skip for status since colors vary per point */}
+                {/* Area and line — skip for status since colors vary per point */}
                 {metric !== 'status' && allPoints.length >= 2 && (
-                  <path
-                    d={linePath}
-                    fill="none"
-                    stroke={color}
-                    strokeWidth={1.5}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
+                  <>
+                    <defs>
+                      <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={color} stopOpacity={areaOpacity} />
+                        <stop offset="100%" stopColor={color} stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    {!trendPaths && <path d={areaPath} fill={`url(#${gradientId})`} stroke="none" />}
+                    <path
+                      d={linePath}
+                      fill="none"
+                      stroke={trendPaths ? RUN_LINE_COLOR : color}
+                      strokeOpacity={trendPaths ? 0.75 : 1}
+                      strokeWidth={trendPaths ? 1.1 : 1.6}
+                      strokeDasharray={trendPaths ? '2 2.5' : undefined}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </>
+                )}
+                {trendPaths && (
+                  <g pointerEvents="none">
+                    <defs>
+                      <linearGradient id={`${gradientBase}-trend-p95`} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={PERCENTILE_COLORS.p95} stopOpacity={0.3} />
+                        <stop offset="100%" stopColor={PERCENTILE_COLORS.p95} stopOpacity={0.03} />
+                      </linearGradient>
+                      <linearGradient id={`${gradientBase}-trend-p50`} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={PERCENTILE_COLORS.p50} stopOpacity={0.35} />
+                        <stop offset="100%" stopColor={PERCENTILE_COLORS.p50} stopOpacity={0.05} />
+                      </linearGradient>
+                    </defs>
+                    {trendPaths.p95Area && <path d={trendPaths.p95Area} fill={`url(#${gradientBase}-trend-p95)`} stroke="none" />}
+                    {trendPaths.p50Area && <path d={trendPaths.p50Area} fill={`url(#${gradientBase}-trend-p50)`} stroke="none" />}
+                    <path d={trendPaths.p95Path} fill="none" stroke={PERCENTILE_COLORS.p95} strokeWidth={1.8} strokeLinejoin="round" strokeLinecap="round" />
+                    <path d={trendPaths.p50Path} fill="none" stroke={PERCENTILE_COLORS.p50} strokeWidth={1.8} strokeLinejoin="round" strokeLinecap="round" />
+                  </g>
                 )}
                 {/* Dots when sparse enough */}
                 {showDots && visibleQueries.map((q, i) => {
@@ -914,7 +1023,7 @@ export const HistoryTab: React.FC<{
 
           {/* Invisible hover zones when many points */}
           {visibleQueries.length > 80 && (() => {
-            const chartWidth = 800 - chartPadding.left - chartPadding.right;
+            const chartWidth = chartW - chartPadding.left - chartPadding.right;
             const queryTimes = visibleQueries.map(q => parseAbsoluteTimestamp(q.query_start_time));
             const tMin = queryTimes[0];
             const tMax = queryTimes[queryTimes.length - 1];
@@ -941,7 +1050,7 @@ export const HistoryTab: React.FC<{
           {/* CPU Load overlay - dotted line */}
           {showCpuOverlay && cpuTimeline && cpuTimeline.length >= 2 && visibleQueries.length >= 2 && (() => {
             const queryTimes = visibleQueries.map(q => parseAbsoluteTimestamp(q.query_start_time));
-            const chartWidth = 800 - chartPadding.left - chartPadding.right;
+            const chartWidth = chartW - chartPadding.left - chartPadding.right;
             const qTimeMin = queryTimes[0];
             const qTimeMax = queryTimes[queryTimes.length - 1];
             const qTimeRange = qTimeMax - qTimeMin || 1;
@@ -952,7 +1061,7 @@ export const HistoryTab: React.FC<{
                 const t = parseAbsoluteTimestamp(p.t);
                 const x = chartPadding.left + ((t - qTimeMin) / qTimeRange) * chartWidth;
                 const y = chartPadding.top + chartHeight - (Math.min(p.cpu_pct, 100) / 100) * chartHeight;
-                return { x: Math.max(chartPadding.left, Math.min(800 - chartPadding.right, x)), y, pct: p.cpu_pct };
+                return { x: Math.max(chartPadding.left, Math.min(chartW - chartPadding.right, x)), y, pct: p.cpu_pct };
               });
 
             if (cpuPoints.length < 2) return null;
@@ -971,7 +1080,7 @@ export const HistoryTab: React.FC<{
                   strokeLinecap="round"
                 />
                 <text
-                  x={800 - chartPadding.right + 4}
+                  x={chartW - chartPadding.right + 4}
                   y={cpuPoints[cpuPoints.length - 1]?.y ?? chartPadding.top}
                   fontSize={8}
                   fill="#ef4444"
@@ -987,7 +1096,7 @@ export const HistoryTab: React.FC<{
           {/* Memory Load overlay - dotted line */}
           {showMemOverlay && memTimeline && memTimeline.length >= 2 && visibleQueries.length >= 2 && (() => {
             const queryTimes = visibleQueries.map(q => parseAbsoluteTimestamp(q.query_start_time));
-            const chartWidth = 800 - chartPadding.left - chartPadding.right;
+            const chartWidth = chartW - chartPadding.left - chartPadding.right;
             const qTimeMin = queryTimes[0];
             const qTimeMax = queryTimes[queryTimes.length - 1];
             const qTimeRange = qTimeMax - qTimeMin || 1;
@@ -997,7 +1106,7 @@ export const HistoryTab: React.FC<{
                 const t = parseAbsoluteTimestamp(p.t);
                 const x = chartPadding.left + ((t - qTimeMin) / qTimeRange) * chartWidth;
                 const y = chartPadding.top + chartHeight - (Math.min(p.mem_pct, 100) / 100) * chartHeight;
-                return { x: Math.max(chartPadding.left, Math.min(800 - chartPadding.right, x)), y, pct: p.mem_pct };
+                return { x: Math.max(chartPadding.left, Math.min(chartW - chartPadding.right, x)), y, pct: p.mem_pct };
               });
 
             if (memPoints.length < 2) return null;
@@ -1016,7 +1125,7 @@ export const HistoryTab: React.FC<{
                   strokeLinecap="round"
                 />
                 <text
-                  x={800 - chartPadding.right + 4}
+                  x={chartW - chartPadding.right + 4}
                   y={memPoints[memPoints.length - 1]?.y ?? chartPadding.top}
                   fontSize={8}
                   fill="#8b5cf6"
@@ -1031,7 +1140,7 @@ export const HistoryTab: React.FC<{
 
           {/* Settings change event markers */}
           {showSettingsEvents && settingsEvents.length > 0 && (() => {
-            const chartWidth = 800 - chartPadding.left - chartPadding.right;
+            const chartWidth = chartW - chartPadding.left - chartPadding.right;
             const queryTimes = visibleQueries.map(q => parseAbsoluteTimestamp(q.query_start_time));
             const tMin = queryTimes[0];
             const tMax = queryTimes[queryTimes.length - 1];
@@ -1120,7 +1229,7 @@ export const HistoryTab: React.FC<{
               {(() => {
                 const q = similarQueries[hoveredPoint];
                 if (!q) return null;
-                const chartWidth = 800 - chartPadding.left - chartPadding.right;
+                const chartWidth = chartW - chartPadding.left - chartPadding.right;
                 // Time-based X positioning matching the chart (use visible range)
                 const queryTimes = visibleQueries.map(sq => parseAbsoluteTimestamp(sq.query_start_time));
                 const tMin = queryTimes[0];
@@ -1154,7 +1263,7 @@ export const HistoryTab: React.FC<{
                 const hasMem = memAtPoint !== null;
                 const tooltipHeight = 20 + selectedMetricsArray.length * 14 + (hasCpu ? 14 : 0) + (hasMem ? 14 : 0);
                 // Clamp tooltip position to stay within chart bounds
-                const tooltipX = Math.max(70, Math.min(xNum, 800 - 70));
+                const tooltipX = Math.max(70, Math.min(xNum, chartW - 70));
                 return (
                   <>
                     <rect
@@ -1215,7 +1324,7 @@ export const HistoryTab: React.FC<{
               <text x={chartPadding.left} y={chartPadding.top + chartHeight + 16} fontSize={9} fill="var(--text-muted)" textAnchor="start">
                 {fmtTimeShort(visibleQueries[0].query_start_time)}
               </text>
-              <text x={800 - chartPadding.right} y={chartPadding.top + chartHeight + 16} fontSize={9} fill="var(--text-muted)" textAnchor="end">
+              <text x={chartW - chartPadding.right} y={chartPadding.top + chartHeight + 16} fontSize={9} fill="var(--text-muted)" textAnchor="end">
                 {fmtTimeShort(visibleQueries[visibleQueries.length - 1].query_start_time)}
               </text>
             </>
@@ -1385,9 +1494,10 @@ export const HistoryTab: React.FC<{
               const cpuVal = Number(q.cpu_time_us) || 0;
               const memVal = Number(q.memory_usage);
 
-              const durationDev = getDeviation(durationVal, allAvgDuration, allStdDevDuration);
-              const cpuDev = getDeviation(cpuVal, avgCpu, stdDevCpu);
-              const memDev = getDeviation(memVal, avgMemory, stdDevMemory);
+              const all = allStats.data;
+              const durationDev = getDeviation(durationVal, all?.avg_duration_ms ?? 0, all?.stddev_duration_ms ?? 0);
+              const cpuDev = getDeviation(cpuVal, all?.avg_cpu_us ?? 0, all?.stddev_cpu_us ?? 0);
+              const memDev = getDeviation(memVal, all?.avg_memory_bytes ?? 0, all?.stddev_memory_bytes ?? 0);
 
               // Collect non-default settings for this query
               const settings = q.Settings || {};

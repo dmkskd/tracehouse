@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { durationPercentiles, isQueryHash, latencyBucketSeconds, latencyConsistency, latencySpread } from '../latency.js';
+import { durationPercentiles, formatBucketSeconds, isQueryHash, latencyBucketSeconds, latencyConsistency, latencySpread } from '../latency.js';
 
 describe('durationPercentiles', () => {
   it('interpolates linearly like ClickHouse quantiles(0.5, 0.95, 0.99)', () => {
@@ -21,11 +21,15 @@ describe('latencySpread / latencyConsistency', () => {
 });
 
 describe('latencyBucketSeconds', () => {
-  it('gives about 60 buckets per range', () => {
+  it('gives about 60 round-width buckets per range', () => {
     const at = (min: number) => new Date(Date.UTC(2026, 11, 7, 10, min)).toISOString();
     expect(latencyBucketSeconds(at(0), at(15))).toBe(15);
     expect(latencyBucketSeconds(at(0), at(60))).toBe(60);
-    expect(latencyBucketSeconds(at(0), at(180))).toBe(180);
+    expect(latencyBucketSeconds(at(0), at(89))).toBe(120);
+    expect(latencyBucketSeconds(at(0), at(180))).toBe(300);
+    expect(formatBucketSeconds(120)).toBe('2 min');
+    expect(formatBucketSeconds(15)).toBe('15 s');
+    expect(formatBucketSeconds(3600)).toBe('1 h');
   });
 });
 

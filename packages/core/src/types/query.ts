@@ -105,3 +105,29 @@ export interface QueryLatencyTrends {
   /** Keyed by normalized_query_hash */
   trends: Record<string, QueryLatencyTrend>;
 }
+
+/** p5/p50/p95/p99 of one History metric. */
+export interface MetricQuantiles {
+  p5: number;
+  p50: number;
+  p95: number;
+  p99: number;
+}
+
+/** Summary of the runs on the History tab, computed by ClickHouse. */
+export interface SimilarQueryStats {
+  executions: number;
+  errors: number;
+  avg_duration_ms: number;
+  stddev_duration_ms: number;
+  avg_cpu_us: number;
+  stddev_cpu_us: number;
+  avg_memory_bytes: number;
+  stddev_memory_bytes: number;
+  duration: MetricQuantiles;
+  /** CPU_TIME_US, microseconds */
+  cpu: MetricQuantiles;
+  memory: MetricQuantiles;
+  /** result_rows */
+  rows: MetricQuantiles;
+}

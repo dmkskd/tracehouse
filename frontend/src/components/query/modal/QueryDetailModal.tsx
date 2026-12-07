@@ -467,6 +467,9 @@ export const QueryDetailModal: React.FC<TimelineQueryModalProps> = ({
                   limit={similar.limit}
                   onLimitChange={similar.changeLimit}
                   hashMode={similar.hashMode}
+                  queryAnalyzer={services?.queryAnalyzer}
+                  normalizedQueryHash={queryDetail?.normalized_query_hash ? String(queryDetail.normalized_query_hash) : undefined}
+                  exactQueryHash={queryDetail?.query_hash ? String(queryDetail.query_hash) : undefined}
                   currentQueryId={query?.query_id}
                   onHashModeChange={similar.changeHashMode}
                   onSelectQuery={(sq) => {

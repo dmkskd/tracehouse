@@ -7,12 +7,13 @@ import {
   type QueryLatencyTrends,
 } from '@tracehouse/core';
 import { formatDurationMs } from '../../utils/formatters';
+import { PERCENTILE_COLORS } from '../../styles/percentileColors';
 import { PreviewSection } from './PreviewSectionTitle';
 import { executionMarker, latencySparklineGeometry, type LatencySparklineMarker } from '../../utils/latencySparkline';
 
-const P50_COLOR = '#58a6ff';
-const P95_COLOR = '#f59e0b';
-const P99_COLOR = 'var(--color-error)';
+const P50_COLOR = PERCENTILE_COLORS.p50;
+const P95_COLOR = PERCENTILE_COLORS.p95;
+const P99_COLOR = PERCENTILE_COLORS.p99;
 const MARKER_COLOR = 'var(--text-primary)';
 
 const CONSISTENCY_COLORS: Record<LatencyConsistency, string> = {

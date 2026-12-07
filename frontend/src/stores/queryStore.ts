@@ -14,7 +14,7 @@ import type {
 } from '@tracehouse/core';
 import { useGlobalLastUpdatedStore } from './refreshSettingsStore';
 import { DEFAULT_INTERVAL_MS } from '../services/pollingService';
-import { resolveTrackerTimeRange } from '../utils/trackerTimeRange';
+import { resolveTrackerTimeRange, type ResolvedTrackerTimeRange } from '../utils/trackerTimeRange';
 
 // Re-export core types for consumers that import from this store.
 // RunningQuery is an alias for QueryMetrics (core name) to preserve
@@ -313,12 +313,11 @@ export const queryApi = {
     service: QueryAnalyzer,
     filter: QueryHistoryFilter,
     sort?: QueryHistorySort,
+    range: ResolvedTrackerTimeRange = resolveTrackerTimeRange(
+      filter.timeRange, filter.startTime, filter.endTime,
+    ),
   ): Promise<QueryHistoryItem[]> {
-    const { startTime, endTime } = resolveTrackerTimeRange(
-      filter.timeRange,
-      filter.startTime,
-      filter.endTime,
-    );
+    const { startTime, endTime } = range;
     // Core owns the conservative event_date buffer; pass the actual UTC day.
     const startDate = new Date(startTime)
       .toISOString()

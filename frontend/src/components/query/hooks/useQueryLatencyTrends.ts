@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useKeyedRequest } from '../../../hooks/useKeyedRequest';
 import type { QueryAnalyzer, QueryLatencyTrends } from '@tracehouse/core';
 import type { QueryHistoryItem } from '../../../stores/queryStore';
 import { resolveTrackerTimeRange } from '../../../utils/trackerTimeRange';
@@ -24,12 +24,6 @@ export interface UseQueryLatencyTrendsResult {
   error: Error | null;
 }
 
-interface Settled {
-  key: string;
-  trends: QueryLatencyTrends | null;
-  error: Error | null;
-}
-
 /**
  * One batched query_log read per history refresh: the duration trend of every
  * normalized query on the page, over the list's time range. Running queries
@@ -45,9 +39,6 @@ export const useQueryLatencyTrends = ({
   startTime,
   endTime,
 }: UseQueryLatencyTrendsArgs): UseQueryLatencyTrendsResult => {
-  const [settled, setSettled] = useState<Settled | null>(null);
-  const runningHashesRef = useRef(runningHashes);
-  useEffect(() => { runningHashesRef.current = runningHashes; });
 
   const historyHashes = [...new Set(history.map(q => q.normalized_query_hash).filter((h): h is string => Boolean(h)))].sort();
   // The newest row changes on every history refresh that brings new queries,
@@ -59,31 +50,16 @@ export const useQueryLatencyTrends = ({
   const requestKey = JSON.stringify({ historyHashes, trackedRunning, newestStart, timeRange, startTime, endTime });
   const enabled = Boolean(queryAnalyzer) && (historyHashes.length > 0 || runningHashes.length > 0);
 
-  useEffect(() => {
-    if (!queryAnalyzer) return;
-    const request = JSON.parse(requestKey) as { historyHashes: string[] };
-    const hashes = [...new Set([...request.historyHashes, ...runningHashesRef.current])];
-    if (hashes.length === 0) return;
-
-    let cancelled = false;
-    const range = resolveTrackerTimeRange(timeRange, startTime, endTime);
-    queryAnalyzer.getQueryLatencyTrends(hashes, range.startTime, range.endTime)
-      .then((trends) => {
-        if (!cancelled) setSettled({ key: requestKey, trends, error: null });
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        const error = err instanceof Error ? err : new Error(String(err));
-        console.error('[useQueryLatencyTrends] Failed to fetch latency trends', error);
-        setSettled({ key: requestKey, trends: null, error });
-      });
-    return () => { cancelled = true; };
-  }, [queryAnalyzer, requestKey, timeRange, startTime, endTime]);
-
-  if (!enabled) return { trends: null, isLoading: false, error: null };
-  return {
-    trends: settled?.trends ?? null,
-    isLoading: settled?.key !== requestKey,
-    error: settled?.key === requestKey ? settled.error : null,
-  };
+  // Running hashes are read when the request starts, not part of the key:
+  // live polls alone do not start a read (see trackedRunning above).
+  const request = useKeyedRequest<QueryLatencyTrends>(
+    enabled ? requestKey : null,
+    () => {
+      const hashes = [...new Set([...historyHashes, ...runningHashes])];
+      const range = resolveTrackerTimeRange(timeRange, startTime, endTime);
+      return queryAnalyzer!.getQueryLatencyTrends(hashes, range.startTime, range.endTime);
+    },
+    'useQueryLatencyTrends',
+  );
+  return { trends: request.data, isLoading: request.isLoading, error: request.error };
 };

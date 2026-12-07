@@ -43,13 +43,29 @@ export function latencySpread(percentiles: Pick<LatencyPercentiles, 'p50_ms' | '
 
 /** Target number of buckets across the selected time range. */
 export const LATENCY_TREND_BUCKETS = 60;
-const MIN_BUCKET_SECONDS = 10;
+/** Bucket widths a reader recognises at a glance, smallest first. */
+const BUCKET_STEPS_SECONDS = [
+  10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400,
+];
 
-/** Bucket width giving about LATENCY_TREND_BUCKETS buckets over the range (15m → 15s, 1h → 60s, 3h → 180s). */
+/**
+ * Bucket width for about LATENCY_TREND_BUCKETS buckets over the range, rounded
+ * up to a round width (15m → 15s, 1h → 1 min, 89 min → 2 min, 3h → 5 min).
+ */
 export function latencyBucketSeconds(startTime: string, endTime: string): number {
   const rangeSeconds = (Date.parse(endTime) - Date.parse(startTime)) / 1000;
-  if (!Number.isFinite(rangeSeconds) || rangeSeconds <= 0) return MIN_BUCKET_SECONDS;
-  return Math.max(MIN_BUCKET_SECONDS, Math.ceil(rangeSeconds / LATENCY_TREND_BUCKETS));
+  const smallest = BUCKET_STEPS_SECONDS[0]!;
+  if (!Number.isFinite(rangeSeconds) || rangeSeconds <= 0) return smallest;
+  const raw = rangeSeconds / LATENCY_TREND_BUCKETS;
+  return BUCKET_STEPS_SECONDS.find(step => step >= raw) ?? Math.ceil(raw / 86400) * 86400;
+}
+
+/** Bucket width as a label: "15 s", "2 min", "1 h", "1 day". */
+export function formatBucketSeconds(seconds: number): string {
+  if (seconds % 86400 === 0) return seconds === 86400 ? '1 day' : `${seconds / 86400} days`;
+  if (seconds % 3600 === 0) return `${seconds / 3600} h`;
+  if (seconds % 60 === 0) return `${seconds / 60} min`;
+  return `${seconds} s`;
 }
 
 const UINT64_MAX = 18446744073709551615n;

@@ -1,4 +1,4 @@
-import type { QueryMetrics, QueryHistoryItem, QueryLatencyTrend, QueryLatencyBucket } from '../types/query.js';
+import type { QueryMetrics, QueryHistoryItem, QueryLatencyTrend, QueryLatencyBucket, MetricQuantiles, SimilarQueryStats } from '../types/query.js';
 import { normalizeTimestamp } from './timestamp.js';
 import { type RawRow, toInt, toStr, toFloat, shortenHostname } from './helpers.js';
 import { calculatePruning } from '../services/pruning.js';
@@ -114,5 +114,29 @@ export function mapQueryLatencyTrend(row: RawRow): QueryLatencyTrend {
     ...overall,
     spread: latencySpread(overall),
     buckets,
+  };
+}
+
+/** [p5, p50, p95, p99] from quantiles(0.05, 0.5, 0.95, 0.99). */
+function metricQuantiles(val: unknown): MetricQuantiles {
+  const arr = Array.isArray(val) ? val : [];
+  return { p5: toFloat(arr[0]), p50: toFloat(arr[1]), p95: toFloat(arr[2]), p99: toFloat(arr[3]) };
+}
+
+/** Maps the SIMILAR_QUERIES_STATS row. */
+export function mapSimilarQueryStats(row: RawRow): SimilarQueryStats {
+  return {
+    executions: toInt(row.executions),
+    errors: toInt(row.errors),
+    avg_duration_ms: toFloat(row.avg_duration_ms),
+    stddev_duration_ms: toFloat(row.stddev_duration_ms),
+    avg_cpu_us: toFloat(row.avg_cpu_us),
+    stddev_cpu_us: toFloat(row.stddev_cpu_us),
+    avg_memory_bytes: toFloat(row.avg_memory_bytes),
+    stddev_memory_bytes: toFloat(row.stddev_memory_bytes),
+    duration: metricQuantiles(row.duration_q),
+    cpu: metricQuantiles(row.cpu_q),
+    memory: metricQuantiles(row.memory_q),
+    rows: metricQuantiles(row.rows_q),
   };
 }

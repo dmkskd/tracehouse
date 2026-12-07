@@ -621,7 +621,8 @@ export const SIMILAR_QUERIES = `
   SELECT * FROM (
     SELECT
       query_id,
-      toString(any(similar_rows.query_start_time), 'UTC') AS query_start_time,
+      -- Microseconds: many executions can start within the same second.
+      toString(any(similar_rows.query_start_time_microseconds), 'UTC') AS query_start_time,
       any(query_duration_ms) AS query_duration_ms,
       any(read_rows) AS read_rows,
       any(read_bytes) AS read_bytes,
@@ -640,10 +641,54 @@ export const SIMILAR_QUERIES = `
       AND type IN ('QueryFinish', 'ExceptionWhileProcessing', 'ExceptionBeforeStart')
       AND event_date >= today() - 30
     GROUP BY query_id
-    ORDER BY any(similar_rows.query_start_time) DESC
+    ORDER BY any(similar_rows.query_start_time_microseconds) DESC
     LIMIT {limit:UInt32}
   )
   ORDER BY query_start_time ASC
+`;
+
+/**
+ * Summary of the runs the History tab shows: the same set as SIMILAR_QUERIES
+ * (newest {limit} by hash, last 30 days), optionally only those started inside
+ * the zoomed window. Percentiles use quantiles(), linear interpolation like the
+ * per-bucket latency trend.
+ *
+ * Requires: hash (UInt64), exact (0/1), limit, zoomed (0/1), from_ms, to_ms (Unix ms)
+ */
+export const SIMILAR_QUERIES_STATS = `
+  SELECT
+    count() AS executions,
+    countIf(exception_code != 0) AS errors,
+    avg(query_duration_ms) AS avg_duration_ms,
+    stddevPop(query_duration_ms) AS stddev_duration_ms,
+    avg(cpu_time_us) AS avg_cpu_us,
+    stddevPop(cpu_time_us) AS stddev_cpu_us,
+    avg(memory_usage) AS avg_memory_bytes,
+    stddevPop(memory_usage) AS stddev_memory_bytes,
+    quantiles(0.05, 0.5, 0.95, 0.99)(query_duration_ms) AS duration_q,
+    quantiles(0.05, 0.5, 0.95, 0.99)(cpu_time_us) AS cpu_q,
+    quantiles(0.05, 0.5, 0.95, 0.99)(memory_usage) AS memory_q,
+    quantiles(0.05, 0.5, 0.95, 0.99)(result_rows) AS rows_q
+  FROM (
+    SELECT
+      query_id,
+      any(similar_rows.query_start_time_microseconds) AS started,
+      any(query_duration_ms) AS query_duration_ms,
+      any(${CPU_TIME_US}) AS cpu_time_us,
+      any(memory_usage) AS memory_usage,
+      any(result_rows) AS result_rows,
+      any(exception_code) AS exception_code
+    FROM {{cluster_aware:system.query_log}} AS similar_rows
+    WHERE if({exact:UInt8} = 1, sipHash64(similar_rows.query), similar_rows.normalized_query_hash) = {hash:UInt64}
+      AND type IN ('QueryFinish', 'ExceptionWhileProcessing', 'ExceptionBeforeStart')
+      AND event_date >= today() - 30
+    GROUP BY query_id
+    ORDER BY started DESC
+    LIMIT {limit:UInt32}
+  )
+  WHERE {zoomed:UInt8} = 0
+    -- Millisecond comparison, as the chart places runs by millisecond.
+    OR toUnixTimestamp64Milli(started) BETWEEN {from_ms:Int64} AND {to_ms:Int64}
 `;
 
 /**

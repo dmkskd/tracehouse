@@ -36,7 +36,7 @@ import { QueryHealthSunburst } from '../components/query/QueryHealthSunburst';
 import { useUrlState } from '../hooks/useUrlState';
 import { LINK_TIME_PARAMS, hasLinkTimeParams, linkTimeToCustomRange, readLinkTime } from '../utils/linkCoordinates';
 import { createRequestGate } from '../utils/requestGate';
-import { resolveTrackerTimeRange } from '../utils/trackerTimeRange';
+import { resolveTrackerTimeRange, type ResolvedTrackerTimeRange } from '../utils/trackerTimeRange';
 import { useClusterStore } from '../stores/clusterStore';
 import { defineShareSchema } from '../share/shareSchema';
 
@@ -229,6 +229,7 @@ export const QueryMonitor: React.FC = () => {
   const [historyCoordinatorIds, setHistoryCoordinatorIds] = useState<Set<string>>(new Set());
   const [concurrency, setConcurrency] = useState<QueryConcurrency | null>(null);
   const filterCalls = historyFilter.minCalls != null || historyFilter.maxCalls != null;
+  const [callsWindow, setCallsWindow] = useState<ResolvedTrackerTimeRange | null>(null);
   const activityCandidates = useMemo(
     () => buildQueryActivityRecords(
       { live: runningQueries, recent: queryHistory },
@@ -239,14 +240,15 @@ export const QueryMonitor: React.FC = () => {
     [runningQueries, queryHistory, historyFilter, historySort, filterCalls],
   );
   const latency = useQueryLatencyTrends({
-    queryAnalyzer: activeTab === 'activity' && hasQueryLog ? services?.queryAnalyzer : undefined,
+    queryAnalyzer: activeTab === 'activity' && hasQueryLog && (!filterCalls || callsWindow)
+      ? services?.queryAnalyzer : undefined,
     history: activityCandidates.filter(row => row.activitySource === 'history'),
     runningHashes: activityCandidates.flatMap(row =>
       row.activitySource === 'running' && row.normalized_query_hash ? [row.normalized_query_hash] : []),
     refreshForRunningChanges: filterCalls,
-    timeRange: historyFilter.timeRange,
-    startTime: historyFilter.startTime,
-    endTime: historyFilter.endTime,
+    timeRange: filterCalls && callsWindow ? undefined : historyFilter.timeRange,
+    startTime: filterCalls && callsWindow ? callsWindow.startTime : historyFilter.startTime,
+    endTime: filterCalls && callsWindow ? callsWindow.endTime : historyFilter.endTime,
   });
   const liveTrends = latency.isLoading ? null : latency.trends;
   const activityRecords = useMemo(
@@ -306,15 +308,18 @@ export const QueryMonitor: React.FC = () => {
     historyFetchInFlightRef.current = true;
     setIsLoadingHistory(true); clearError();
     try {
-      const h = await queryApi.fetchQueryHistory(services.queryAnalyzer, historyFilter, historySort);
+      const range = resolveTrackerTimeRange(historyFilter.timeRange, historyFilter.startTime, historyFilter.endTime);
+      const h = await queryApi.fetchQueryHistory(services.queryAnalyzer, historyFilter, historySort, range);
       if (!gate.isLatest(requestId)) return;
       setQueryHistory(h);
+      setCallsWindow(filterCalls ? range : null);
       // Fetch coordinator IDs scoped to the returned query IDs. Rows can be sorted by
       // any field, so the date bound comes from the window, not from the last row.
       const queryIds = h.map(q => q.query_id);
-      const startDate = resolveTrackerTimeRange(historyFilter.timeRange, historyFilter.startTime, historyFilter.endTime)
-        .startTime.slice(0, 10);
-      services.queryAnalyzer.getCoordinatorIds(queryIds, startDate).then(setHistoryCoordinatorIds).catch(() => {});
+      const startDate = range.startTime.slice(0, 10);
+      services.queryAnalyzer.getCoordinatorIds(queryIds, startDate).then(ids => {
+        if (gate.isLatest(requestId)) setHistoryCoordinatorIds(ids);
+      }).catch(() => {});
     }
     catch (e) { if (gate.isLatest(requestId)) setError(e instanceof Error ? e.message : 'Failed'); }
     finally {
@@ -323,7 +328,7 @@ export const QueryMonitor: React.FC = () => {
         setIsLoadingHistory(false);
       }
     }
-  }, [services, isConnected, historyFilter, historySort]);
+  }, [services, isConnected, historyFilter, historySort, filterCalls]);
 
   const handleKillQuery = useCallback(async (qid: string) => {
     if (!services) return;
