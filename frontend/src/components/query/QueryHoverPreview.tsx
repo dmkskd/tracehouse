@@ -521,6 +521,29 @@ export const QueryHoverPreview: React.FC<{
     return () => document.removeEventListener('wheel', onWheel, { capture: true });
   }, [query?.query_id]);
 
+  // The preview is sticky inside the table's scroll container, below the page header,
+  // so its height is capped by the visible space under its top edge.
+  React.useEffect(() => {
+    const element = previewRef.current;
+    if (!element) return;
+    let scroller: HTMLElement | null = element.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) {
+      scroller = scroller.parentElement;
+    }
+    const fit = () => {
+      const visibleBottom = Math.min(window.innerHeight, scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight);
+      const available = visibleBottom - element.getBoundingClientRect().top - 12;
+      element.style.maxHeight = `${Math.max(160, Math.floor(available))}px`;
+    };
+    fit();
+    scroller?.addEventListener('scroll', fit, { passive: true });
+    window.addEventListener('resize', fit);
+    return () => {
+      scroller?.removeEventListener('scroll', fit);
+      window.removeEventListener('resize', fit);
+    };
+  }, [query?.query_id]);
+
   if (!query) {
     return (
       <aside style={{ ...cardStyle, padding: 14, color: 'var(--text-muted)', fontSize: 12 }}>
@@ -538,7 +561,6 @@ export const QueryHoverPreview: React.FC<{
       boxShadow: '0 18px 50px rgba(0,0,0,0.12)',
       overflowY: 'auto',
       overflowX: 'hidden',
-      maxHeight: 'calc(100vh - 36px)',
       overscrollBehavior: 'contain',
     }}
       data-query-hover-preview="true"
