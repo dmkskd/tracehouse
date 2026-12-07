@@ -238,6 +238,43 @@ describe('QueryAnalyzer integration', { tags: ['query-analysis'] }, () => {
     });
   });
 
+  describe('column filters', () => {
+    it('filters by duration and CPU ranges and by part of the user name', async () => {
+      const marker = 'column_filter_probe';
+      await ctx.adapter.executeQuery(q(`SELECT sum(sqrt(number)), '${marker}' FROM numbers(3000000)`));
+      await ctx.adapter.executeQuery(q(`SELECT 1, '${marker}'`));
+      await ctx.client.command({ query: 'SYSTEM FLUSH LOGS' });
+
+      const from = new Date(Date.now() - 3600_000);
+      const window = {
+        start_date: from.toISOString().split('T')[0]!,
+        start_time: from.toISOString(),
+        end_time: new Date(Date.now() + 60_000).toISOString(),
+        limit: 50,
+        query_text: marker,
+      };
+      const all = (await analyzer.getQueryHistory(window)).filter(r => r.query.includes(marker) && !r.query.includes('system.query_log'));
+      const heavy = all.find(r => r.query.includes('numbers(3000000)'))!;
+      const light = all.find(r => r.query.includes('SELECT 1,'))!;
+
+      const cpuAbove = await analyzer.getQueryHistory({ ...window, min_cpu_us: (light.cpu_time_us ?? 0) + 1 });
+      expect(cpuAbove.some(r => r.query_id === heavy.query_id)).toBe(true);
+      expect(cpuAbove.some(r => r.query_id === light.query_id)).toBe(false);
+
+      const cpuBelow = await analyzer.getQueryHistory({ ...window, max_cpu_us: (heavy.cpu_time_us ?? 0) - 1 });
+      expect(cpuBelow.some(r => r.query_id === heavy.query_id)).toBe(false);
+
+      const shortOnes = await analyzer.getQueryHistory({ ...window, max_duration_ms: heavy.query_duration_ms - 1 });
+      expect(shortOnes.some(r => r.query_id === heavy.query_id)).toBe(false);
+
+      const byUserPart = await analyzer.getQueryHistory({ ...window, user_contains: [heavy.user.slice(1, 4).toUpperCase()] });
+      expect(byUserPart.some(r => r.query_id === heavy.query_id)).toBe(true);
+      // The exact user filter does not match a part of the name.
+      const exactPart = await analyzer.getQueryHistory({ ...window, user: [heavy.user.slice(1, 4)] });
+      expect(exactPart.some(r => r.query_id === heavy.query_id)).toBe(false);
+    });
+  });
+
   describe('getQueryLatencyTrends', () => {
     it('returns the duration trend of a pattern listed by getQueryHistory', async () => {
       const marker = 'latency_trend_probe';

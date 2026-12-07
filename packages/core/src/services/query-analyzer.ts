@@ -344,11 +344,19 @@ export interface QueryHistoryOptions {
   start_time: string;
   end_time: string;
   limit?: number;
+  /** Exact user names */
   user?: string | string[];
+  /** Parts of user names, case-insensitive; any may match */
+  user_contains?: string | string[];
   query_id?: string | string[];
   query_text?: string;
   min_duration_ms?: number;
+  max_duration_ms?: number;
   min_memory_bytes?: number;
+  max_memory_bytes?: number;
+  /** Inclusive CPU time bounds (CPU_TIME_US), microseconds */
+  min_cpu_us?: number;
+  max_cpu_us?: number;
   exclude_app_queries?: boolean;
   /** Filter by query kind (SELECT, INSERT, etc.) */
   query_kind?: string | string[];
@@ -497,9 +505,40 @@ export class QueryAnalyzer {
       whereConditions.push(`user IN (${userList})`);
     }
 
+    // Part of a user name (column filter); `user` above stays an exact match.
+    const userParts = filterValues(options.user_contains);
+    if (userParts.length) {
+      const matches = userParts.map((value, index) => {
+        const key = `filter_user_contains_${index}`;
+        params[key] = value;
+        return `positionCaseInsensitive(user, {${key}}) > 0`;
+      });
+      whereConditions.push(matches.length === 1 ? matches[0]! : `(${matches.join(' OR ')})`);
+    }
+
     if (options.min_duration_ms != null) {
       whereConditions.push("query_duration_ms >= {min_duration_ms}");
       params.min_duration_ms = options.min_duration_ms;
+    }
+
+    if (options.max_duration_ms != null) {
+      whereConditions.push("query_duration_ms <= {max_duration_ms}");
+      params.max_duration_ms = options.max_duration_ms;
+    }
+
+    if (options.min_cpu_us != null) {
+      whereConditions.push(`${CPU_TIME_US} >= {min_cpu_us}`);
+      params.min_cpu_us = options.min_cpu_us;
+    }
+
+    if (options.max_cpu_us != null) {
+      whereConditions.push(`${CPU_TIME_US} <= {max_cpu_us}`);
+      params.max_cpu_us = options.max_cpu_us;
+    }
+
+    if (options.max_memory_bytes != null) {
+      whereConditions.push("memory_usage <= {max_memory_bytes}");
+      params.max_memory_bytes = options.max_memory_bytes;
     }
 
     if (options.min_memory_bytes != null) {

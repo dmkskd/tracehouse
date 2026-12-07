@@ -46,6 +46,7 @@ export const QUERY_MONITOR_SHARE_SCHEMA = defineShareSchema({
   qd_end: { type: 'number' },
   timeRange: { type: 'string', default: '1 HOUR' },
   user: { type: 'string[]' },
+  userContains: { type: 'string[]' },
   queryId: { type: 'string[]' },
   queryText: { type: 'string' },
   queryKind: { type: 'string[]' },
@@ -56,7 +57,11 @@ export const QUERY_MONITOR_SHARE_SCHEMA = defineShareSchema({
   tableName: { type: 'string[]' },
   hostname: { type: 'string[]' },
   minDurMs: { type: 'number' },
+  maxDurMs: { type: 'number' },
   minMemB: { type: 'number' },
+  maxMemB: { type: 'number' },
+  minCpuUs: { type: 'number' },
+  maxCpuUs: { type: 'number' },
   limit: { type: 'number', default: 100, persistDefault: true },
   sortField: { type: 'string', default: 'query_start_time' },
   sortDir: { type: 'string', default: 'desc' },
@@ -122,6 +127,7 @@ export const QueryMonitor: React.FC = () => {
       normalizeQueryFilterArrays(patch);
     } else {
       if (urlState.user) patch.user = urlState.user;
+      if (urlState.userContains) patch.userContains = urlState.userContains;
       if (urlState.queryId) patch.queryId = urlState.queryId;
       if (urlState.queryText) patch.queryText = urlState.queryText;
       if (urlState.queryKind) patch.queryKind = urlState.queryKind;
@@ -138,7 +144,11 @@ export const QueryMonitor: React.FC = () => {
       if (urlState.tableName) patch.table = urlState.tableName;
       if (urlState.hostname) patch.hostname = urlState.hostname;
       if (urlState.minDurMs) patch.minDurationMs = urlState.minDurMs;
+      if (urlState.maxDurMs != null) patch.maxDurationMs = urlState.maxDurMs;
       if (urlState.minMemB) patch.minMemoryBytes = urlState.minMemB;
+      if (urlState.maxMemB != null) patch.maxMemoryBytes = urlState.maxMemB;
+      if (urlState.minCpuUs) patch.minCpuUs = urlState.minCpuUs;
+      if (urlState.maxCpuUs != null) patch.maxCpuUs = urlState.maxCpuUs;
       if (urlState.limit && urlState.limit !== 100) patch.limit = urlState.limit;
       // Link time inputs (th_at, th_from, th_to) win over timeRange. They are consumed here,
       // in the first hydration, so they never sit next to the page's own state.
@@ -171,6 +181,7 @@ export const QueryMonitor: React.FC = () => {
     setHistoryFilter(effectiveFilter as any);
     const urlPatch: Record<string, unknown> = {};
     if ('user' in effectiveFilter) urlPatch.user = nonEmptyValues(effectiveFilter.user);
+    if ('userContains' in effectiveFilter) urlPatch.userContains = nonEmptyValues(effectiveFilter.userContains);
     if ('queryId' in effectiveFilter) urlPatch.queryId = nonEmptyValues(effectiveFilter.queryId);
     if ('queryText' in effectiveFilter) urlPatch.queryText = effectiveFilter.queryText || undefined;
     if ('queryKind' in effectiveFilter) urlPatch.queryKind = nonEmptyValues(effectiveFilter.queryKind);
@@ -185,6 +196,10 @@ export const QueryMonitor: React.FC = () => {
     if ('hostname' in effectiveFilter) urlPatch.hostname = nonEmptyValues(effectiveFilter.hostname);
     if ('minDurationMs' in effectiveFilter) urlPatch.minDurMs = effectiveFilter.minDurationMs || undefined;
     if ('minMemoryBytes' in effectiveFilter) urlPatch.minMemB = effectiveFilter.minMemoryBytes || undefined;
+    if ('maxDurationMs' in effectiveFilter) urlPatch.maxDurMs = effectiveFilter.maxDurationMs ?? undefined;
+    if ('maxMemoryBytes' in effectiveFilter) urlPatch.maxMemB = effectiveFilter.maxMemoryBytes ?? undefined;
+    if ('minCpuUs' in effectiveFilter) urlPatch.minCpuUs = effectiveFilter.minCpuUs || undefined;
+    if ('maxCpuUs' in effectiveFilter) urlPatch.maxCpuUs = effectiveFilter.maxCpuUs ?? undefined;
     if ('limit' in effectiveFilter) urlPatch.limit = effectiveFilter.limit;
     if (Object.keys(urlPatch).length > 0) updateUrl(urlPatch as any);
   }, [setHistoryFilter, updateUrl]);

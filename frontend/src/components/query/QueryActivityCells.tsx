@@ -5,7 +5,9 @@
 
 import React from 'react';
 import { queryRowRoleNoun, queryRowRoleShort, type QueryLatencyTrends } from '@tracehouse/core';
-import type { QueryHistorySort, SortField } from '../../stores/queryStore';
+import type { QueryHistoryFilter, QueryHistorySort, SortField } from '../../stores/queryStore';
+import { ColumnFilterButton } from '../common/ColumnFilterButton';
+import type { ColumnFilterSpec } from '../../utils/columnFilterSpecs';
 import { formatBytes, formatNumber } from '../../stores/queryStore';
 import { formatDurationMs, formatMicroseconds } from '../../utils/formatters';
 import { resourcePressureTooltip } from '../../utils/queryHoverMetrics';
@@ -23,6 +25,9 @@ interface SortThProps {
   onSort: (field: SortField) => void;
   align?: 'left' | 'right';
   width?: number;
+  title?: string;
+  /** Rendered after the sort arrow, e.g. the column's filter button. */
+  extra?: React.ReactNode;
 }
 
 const SortTh: React.FC<SortThProps> = ({
@@ -32,14 +37,17 @@ const SortTh: React.FC<SortThProps> = ({
   onSort,
   align = 'left',
   width,
+  title,
+  extra,
 }) => {
   const active = sort.field === field;
   return (
-    <th style={{ ...thStyle, width, textAlign: align, cursor: 'pointer' }} onClick={() => onSort(field)}>
+    <th style={{ ...thStyle, width, textAlign: align, cursor: 'pointer' }} title={title} onClick={() => onSort(field)}>
       {label}{' '}
       <span style={{ color: active ? '#58a6ff' : 'var(--text-muted)', fontSize: 9 }}>
         {active ? (sort.direction === 'asc' ? '▲' : '▼') : '⇅'}
       </span>
+      {extra}
     </th>
   );
 };
@@ -196,10 +204,28 @@ export const QueryActivityHeaderCell: React.FC<{
   column: QueryActivityColumn;
   sort: QueryHistorySort;
   onSort: (field: SortField) => void;
-}> = ({ column, sort, onSort }) => {
+  /** This column's filter, if it has one. */
+  filterSpec?: ColumnFilterSpec<QueryHistoryFilter>;
+  filter: QueryHistoryFilter;
+  onFilterChange: (patch: Partial<QueryHistoryFilter>) => void;
+}> = ({ column, sort, onSort, filterSpec, filter, onFilterChange }) => {
   const sortable = SORT_FIELDS[column.id];
+  const filterButton = filterSpec && (
+    <ColumnFilterButton label={column.label} spec={filterSpec} filter={filter} onFilterChange={onFilterChange} />
+  );
   if (sortable) {
-    return <SortTh field={sortable.field} label={column.label} align={sortable.align} width={column.width} sort={sort} onSort={onSort} />;
+    return (
+      <SortTh
+        field={sortable.field}
+        label={column.label}
+        align={sortable.align}
+        width={column.width}
+        sort={sort}
+        onSort={onSort}
+        title={HEADER_TITLES[column.id]}
+        extra={filterButton}
+      />
+    );
   }
   return (
     <th
@@ -207,6 +233,7 @@ export const QueryActivityHeaderCell: React.FC<{
       title={HEADER_TITLES[column.id]}
     >
       {column.label}
+      {filterButton}
     </th>
   );
 };

@@ -115,6 +115,12 @@ describe('query activity records', () => {
     expect(records.map(record => record.query_id)).toEqual(['query-a', 'query-b']);
   });
 
+  it('matches running users exactly by user and by part of the name by userContains', () => {
+    const live = { live: [running('query-a', { user: 'alice' }), running('query-b', { user: 'alice_admin' })], recent: [] };
+    expect(buildQueryActivityRecords(live, { user: ['alice'] }, 5_000).map(r => r.query_id)).toEqual(['query-a']);
+    expect(buildQueryActivityRecords(live, { userContains: ['ALICE'] }, 5_000).map(r => r.query_id)).toEqual(['query-a', 'query-b']);
+  });
+
   it('combines selected running and terminal statuses', () => {
     const success = completed('success');
     const error = { ...completed('error'), type: 'error', exception: 'boom' };

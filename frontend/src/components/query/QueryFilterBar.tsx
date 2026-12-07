@@ -34,6 +34,9 @@ import {
   useErrorCodeChoices,
   type ErrorCodeSuggestion,
 } from '../common/errorCodeFilterModel';
+import { QUERY_CPU_FILTER, QUERY_DURATION_FILTER, QUERY_MEMORY_FILTER } from './queryActivityColumnFilters';
+import type { TypedColumnFilter } from '../../utils/columnFilterSpecs';
+import type { QueryHistoryFilter } from '../../stores/queryStore';
 
 /* ------------------------------------------------------------------ */
 /*  Public types                                                       */
@@ -44,12 +47,17 @@ export interface QueryFilterState {
   timeRange?: string;
   queryId?: string[];
   user?: string[];
+  userContains?: string[];
   hostname?: string[];
   queryText?: string;
   startTime?: string;
   endTime?: string;
   minDurationMs?: number;
+  maxDurationMs?: number;
   minMemoryBytes?: number;
+  maxMemoryBytes?: number;
+  minCpuUs?: number;
+  maxCpuUs?: number;
   limit?: number;
   excludeAppQueries?: boolean;
   queryKind?: string[];
@@ -105,6 +113,25 @@ const singleValue = (value: string | string[]): string =>
 const multiValue = (value: string | string[]): string[] =>
   Array.isArray(value) ? value : [value];
 
+/**
+ * Filter-bar field backed by a column filter spec, so the chip and the
+ * column filter share parsing and display; bad input changes nothing.
+ */
+function specField(key: string, label: string, placeholder: string, spec: TypedColumnFilter<QueryHistoryFilter>): FilterFieldDef {
+  return {
+    key, label, placeholder,
+    toFilter: v => {
+      const update = spec.parse(singleValue(v));
+      return update.ok ? update.patch : {};
+    },
+    fromFilter: f => spec.text(f) || undefined,
+    clear: () => {
+      const cleared = spec.parse('');
+      return cleared.ok ? cleared.patch : {};
+    },
+  };
+}
+
 const FILTER_FIELDS: FilterFieldDef[] = [
   {
     key: 'user', label: 'User', placeholder: 'e.g. default',
@@ -112,6 +139,13 @@ const FILTER_FIELDS: FilterFieldDef[] = [
     fromFilter: f => f.user,
     clear: () => ({ user: undefined }),
     hasSuggestions: true, suggestionKey: 'user',
+    multi: true,
+  },
+  {
+    key: 'user_contains', label: 'User contains', placeholder: 'part of a user name',
+    toFilter: v => ({ userContains: multiValue(v) }),
+    fromFilter: f => f.userContains,
+    clear: () => ({ userContains: undefined }),
     multi: true,
   },
   {
@@ -135,24 +169,9 @@ const FILTER_FIELDS: FilterFieldDef[] = [
     fromFilter: f => f.queryText,
     clear: () => ({ queryText: undefined }),
   },
-  {
-    key: 'min_duration', label: 'Min Duration (ms)', placeholder: 'e.g. 1000',
-    toFilter: v => {
-      const value = singleValue(v);
-      return { minDurationMs: value ? parseInt(value, 10) : undefined };
-    },
-    fromFilter: f => f.minDurationMs != null ? String(f.minDurationMs) : undefined,
-    clear: () => ({ minDurationMs: undefined }),
-  },
-  {
-    key: 'min_memory', label: 'Min Memory (MB)', placeholder: 'e.g. 100',
-    toFilter: v => {
-      const value = singleValue(v);
-      return { minMemoryBytes: value ? parseInt(value, 10) * 1024 * 1024 : undefined };
-    },
-    fromFilter: f => f.minMemoryBytes ? String(Math.round(f.minMemoryBytes / 1024 / 1024)) : undefined,
-    clear: () => ({ minMemoryBytes: undefined }),
-  },
+  specField('duration', 'Duration', 'e.g. 2s (means >2s), <500ms, >1s <5s', QUERY_DURATION_FILTER),
+  specField('cpu', 'CPU', 'e.g. 100ms (means >100ms), <2s', QUERY_CPU_FILTER),
+  specField('memory', 'Memory', 'e.g. 100MB (means >100MB), <2GB', QUERY_MEMORY_FILTER),
   {
     key: 'query_kind', label: 'Type', placeholder: 'e.g. SELECT, INSERT…',
     toFilter: v => ({ queryKind: multiValue(v) }),
@@ -208,13 +227,15 @@ interface QuickFilterDef {
 const hasOnlyStatus = (filter: QueryFilterState, status: string): boolean =>
   filter.status?.length === 1
   && filter.status[0]?.toLowerCase() === status
-  && filter.minDurationMs == null;
+  && filter.minDurationMs == null
+  && filter.maxDurationMs == null;
 
 const hasOnlyStatuses = (filter: QueryFilterState, statuses: string[]): boolean => {
   const selected = new Set(filter.status?.map(status => status.toLowerCase()) ?? []);
   return selected.size === statuses.length
     && statuses.every(status => selected.has(status))
-    && filter.minDurationMs == null;
+    && filter.minDurationMs == null
+    && filter.maxDurationMs == null;
 };
 
 const QUICK_FILTERS: QuickFilterDef[] = [
@@ -222,34 +243,34 @@ const QUICK_FILTERS: QuickFilterDef[] = [
     key: 'running',
     label: 'Running now',
     description: 'Currently executing',
-    patch: { status: ['running'], minDurationMs: undefined },
+    patch: { status: ['running'], minDurationMs: undefined, maxDurationMs: undefined },
     matches: filter => hasOnlyStatus(filter, 'running'),
   },
   {
     key: 'recent',
     label: 'Recent',
     description: 'Completed in the selected time range',
-    patch: { status: ['success', 'error'], minDurationMs: undefined },
+    patch: { status: ['success', 'error'], minDurationMs: undefined, maxDurationMs: undefined },
     matches: filter => hasOnlyStatuses(filter, ['success', 'error']),
   },
   {
     key: 'failed',
     label: 'Failed queries',
     description: 'Errors in the selected time range',
-    patch: { status: ['error'], minDurationMs: undefined },
+    patch: { status: ['error'], minDurationMs: undefined, maxDurationMs: undefined },
     matches: filter => hasOnlyStatus(filter, 'error'),
   },
   {
     key: 'slow',
     label: 'Slow queries',
     description: 'Duration ≥ 1 second',
-    patch: { status: undefined, minDurationMs: 1_000 },
-    matches: filter => !filter.status?.length && filter.minDurationMs === 1_000,
+    patch: { status: undefined, minDurationMs: 1_000, maxDurationMs: undefined },
+    matches: filter => !filter.status?.length && filter.minDurationMs === 1_000 && filter.maxDurationMs == null,
   },
 ];
 
 const isPresetConstraintField = (field: FilterFieldDef): boolean =>
-  field.key === 'status' || field.key === 'min_duration';
+  field.key === 'status' || field.key === 'duration';
 
 /* ------------------------------------------------------------------ */
 /*  Styles                                                             */
@@ -532,6 +553,7 @@ export const QueryFilterBar: React.FC<QueryFilterBarProps> = ({
       quickFilter: undefined,
       status: undefined,
       minDurationMs: undefined,
+      maxDurationMs: undefined,
     });
   }, [onFilterChange]);
 

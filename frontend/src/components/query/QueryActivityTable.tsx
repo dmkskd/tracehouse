@@ -22,6 +22,7 @@ import { sortQueryActivityRecords, type QueryActivityRecord } from './query-acti
 import { useUserPreferenceStore } from '../../stores/userPreferenceStore';
 import { PreviewToggleButton } from '../common/PreviewToggleButton';
 import { QueryColumnsMenu } from './QueryColumnsMenu';
+import { queryActivityColumnFilters } from './queryActivityColumnFilters';
 import {
   DEFAULT_HIDDEN_QUERY_ACTIVITY_COLUMNS,
   queryActivityTableMinWidth,
@@ -84,6 +85,7 @@ export const QueryActivityTable: React.FC<QueryActivityTableProps> = ({
   const setColumnOrder = useUserPreferenceStore(state => state.setQueryActivityColumnOrder);
   const columnOrder = resolveQueryActivityColumnOrder(savedColumnOrder);
   const visibleColumns = visibleQueryActivityColumns(savedColumnOrder, hiddenColumns);
+  const columnFilters = useMemo(() => queryActivityColumnFilters(queryAnalyzer), [queryAnalyzer]);
   const [compareMode, setCompareMode] = useState(false);
   const tableMinWidth = queryActivityTableMinWidth(visibleColumns, (compareMode ? 32 : 0) + (killQueriesEnabled ? 70 : 0));
   // Snapshot of each selected query, so auto-refresh pushing it out of the list doesn't drop it from the comparison
@@ -268,7 +270,15 @@ export const QueryActivityTable: React.FC<QueryActivityTableProps> = ({
                 <tr>
                   {compareMode && <th style={{ ...thStyle, width: 32, textAlign: 'center' }}></th>}
                   {visibleColumns.map(column => (
-                    <QueryActivityHeaderCell key={column.id} column={column} sort={sort} onSort={handleSort} />
+                    <QueryActivityHeaderCell
+                      key={column.id}
+                      column={column}
+                      sort={sort}
+                      onSort={handleSort}
+                      filterSpec={columnFilters[column.id]}
+                      filter={filter}
+                      onFilterChange={onFilterChange}
+                    />
                   ))}
                   {killQueriesEnabled && <th style={{ ...thStyle, width: 70 }} aria-label="Actions"></th>}
                 </tr>

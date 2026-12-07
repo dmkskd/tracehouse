@@ -33,6 +33,8 @@ export type { MergeEtaInfo } from './merge-eta.js';
 export { deriveHealth, mergeThroughputHealth, worstHealth, isMergeStuck } from './merge-health.js';
 export type { Health, HealthNode, ThroughputMap } from './merge-health.js';
 export { deriveQueryHealth, isQueryStuck } from './query-health.js';
+export { parseNumericFilter, formatNumericFilter, parseTextFilter } from './column-filter.js';
+export type { NumericFilterKind, NumericRange, NumericFilterResult } from './column-filter.js';
 export { percentile, durationPercentiles, latencySpread, latencyConsistency, latencyBucketSeconds, isQueryHash, LATENCY_TREND_BUCKETS } from './latency.js';
 export type { LatencyPercentiles, LatencyConsistency } from './latency.js';
 export { peakSustainedCores } from './xray-peaks.js';

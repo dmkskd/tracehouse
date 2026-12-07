@@ -97,10 +97,15 @@ function matchesLiveFilter(record: QueryActivityRecord, filter: QueryHistoryFilt
     if (!matchesId) return false;
   }
   if (!matchesAnyExact(query.user, filter.user)) return false;
+  if (!matchesAnyContains(query.user, filter.userContains)) return false;
   if (!matchesAnyContains(query.hostname ?? '', filter.hostname)) return false;
   if (filter.queryText && !query.query.toLowerCase().includes(filter.queryText.toLowerCase())) return false;
   if (filter.minDurationMs != null && record.query_duration_ms < filter.minDurationMs) return false;
+  if (filter.maxDurationMs != null && record.query_duration_ms > filter.maxDurationMs) return false;
   if (filter.minMemoryBytes != null && query.memory_usage < filter.minMemoryBytes) return false;
+  if (filter.maxMemoryBytes != null && query.memory_usage > filter.maxMemoryBytes) return false;
+  // Running rows carry no CPU time, so a CPU filter can never match them.
+  if (filter.minCpuUs != null || filter.maxCpuUs != null) return false;
   if (!matchesAnyExact(query.query_kind, filter.queryKind)) return false;
   if (filter.excludeAppQueries && query.query.includes(APP_SOURCE_PREFIX)) return false;
   const statuses = normalized(filter.status);

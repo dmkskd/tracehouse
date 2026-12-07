@@ -31,11 +31,19 @@ export interface QueryHistoryFilter {
   timeRange?: string;
   startTime?: string;
   endTime?: string;
+  /** Exact user names (filter-bar chips, ?user= links) */
   user?: string[];
+  /** Parts of user names, case-insensitive (User column filter) */
+  userContains?: string[];
   queryId?: string[];
   queryText?: string;
+  /** Inclusive bounds; the column filters and filter bar set them from text like ">1s <5s". */
   minDurationMs?: number;
+  maxDurationMs?: number;
   minMemoryBytes?: number;
+  maxMemoryBytes?: number;
+  minCpuUs?: number;
+  maxCpuUs?: number;
   hostname?: string[];
   limit?: number;
   excludeAppQueries?: boolean;
@@ -320,10 +328,15 @@ export const queryApi = {
       end_time: endTime,
       limit: filter.limit ?? 100,
       user: filter.user,
+      user_contains: filter.userContains,
       query_id: filter.queryId,
       query_text: filter.queryText,
       min_duration_ms: filter.minDurationMs,
+      max_duration_ms: filter.maxDurationMs,
       min_memory_bytes: filter.minMemoryBytes,
+      max_memory_bytes: filter.maxMemoryBytes,
+      min_cpu_us: filter.minCpuUs,
+      max_cpu_us: filter.maxCpuUs,
       exclude_app_queries: filter.excludeAppQueries,
       query_kind: filter.queryKind,
       status: filter.status,
