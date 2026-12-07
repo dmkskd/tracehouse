@@ -1,7 +1,7 @@
 import type { EnvironmentDetector } from './environment-detector.js';
 import type { IClickHouseAdapter } from '../adapters/types.js';
-import type { QueryMetrics, QueryHistoryItem } from '../types/query.js';
-import { RUNNING_QUERIES, QUERY_DETAIL, QUERY_THREAD_BREAKDOWN, PROFILE_EVENT_DESCRIPTIONS, SUB_QUERIES, BATCH_SUB_QUERIES, COORDINATOR_IDS, RUNNING_COORDINATOR_IDS, QUERY_LOG_FLUSH_INTERVAL, DISTRIBUTED_TOPOLOGY_EXECUTIONS, DISTRIBUTED_TOPOLOGY_EXECUTIONS_BY_QUERY_IDS, DISTRIBUTED_TOPOLOGY_CLUSTER_HOSTS, DISTRIBUTED_TOPOLOGY_PROCESSORS, withProcessorPlanStepCapability, DISTRIBUTED_TOPOLOGY_TEXT_LOGS, DISTRIBUTED_TOPOLOGY_ASYNC_INSERT_LOGS, buildColumnCommentsSQL, QUERY_PIPELINE_STALL, QUERY_BLOCKED_STACKS } from '../queries/query-queries.js';
+import type { QueryMetrics, QueryHistoryItem, QueryLatencyTrend, QueryLatencyTrends } from '../types/query.js';
+import { RUNNING_QUERIES, QUERY_DETAIL, QUERY_THREAD_BREAKDOWN, PROFILE_EVENT_DESCRIPTIONS, SUB_QUERIES, BATCH_SUB_QUERIES, COORDINATOR_IDS, RUNNING_COORDINATOR_IDS, QUERY_LOG_FLUSH_INTERVAL, DISTRIBUTED_TOPOLOGY_EXECUTIONS, DISTRIBUTED_TOPOLOGY_EXECUTIONS_BY_QUERY_IDS, DISTRIBUTED_TOPOLOGY_CLUSTER_HOSTS, DISTRIBUTED_TOPOLOGY_PROCESSORS, withProcessorPlanStepCapability, DISTRIBUTED_TOPOLOGY_TEXT_LOGS, DISTRIBUTED_TOPOLOGY_ASYNC_INSERT_LOGS, buildColumnCommentsSQL, QUERY_PIPELINE_STALL, QUERY_BLOCKED_STACKS, QUERY_LATENCY_TRENDS, SIMILAR_QUERIES, withProcessesNormalizedQueryHashCapability } from '../queries/query-queries.js';
 import { mapPipelineStallRow, type PipelineStallRow } from '../utils/pipeline-stall.js';
 import { mapBlockedStackRow, type BlockedStackRow } from '../utils/blocked-stacks.js';
 
@@ -43,7 +43,9 @@ import {
 } from '../queries/builder.js';
 import type { QueryParameter } from '../queries/builder.js';
 import { TAB_QUERIES, TAB_INTERNAL, APP_SOURCE_PREFIX, sourceTag } from '../queries/source-tags.js';
-import { mapQueryMetrics, mapQueryHistoryItem } from '../mappers/query-mappers.js';
+import { mapQueryMetrics, mapQueryHistoryItem, mapQueryLatencyTrend } from '../mappers/query-mappers.js';
+import { CPU_TIME_US } from '../queries/profile-events-expressions.js';
+import { isQueryHash, latencyBucketSeconds } from '../utils/latency.js';
 import { normalizeTimestamp } from '../mappers/timestamp.js';
 import { shortenHostname } from '../mappers/helpers.js';
 import {
@@ -203,6 +205,8 @@ export interface SubQueryInfo {
    * its per-node composition when topology inference is unavailable.
    */
   profileEvents?: Record<string, number>;
+  /** CPU time computed by ClickHouse (CPU_TIME_US); feeds the time breakdown. */
+  cpu_time_us: number;
 }
 
 export type SubQueriesByInitialQueryId = Map<string, SubQueryInfo[]>;
@@ -215,7 +219,6 @@ function subQueryProfileEvents(row: Record<string, unknown>): Record<string, num
   const events: Record<string, number> = {};
   const pairs: [string, unknown][] = [
     ['RealTimeMicroseconds', row.real_time_us],
-    ['OSCPUVirtualTimeMicroseconds', row.cpu_time_us],
     ['OSIOWaitMicroseconds', row.io_wait_us],
     ['OSCPUWaitMicroseconds', row.cpu_wait_us],
     ['NetworkReceiveElapsedMicroseconds', row.net_recv_wait_us],
@@ -292,6 +295,7 @@ function mapDistributedExecutionRow(row: Record<string, unknown>): DistributedQu
     settings: parseSettings(row.Settings),
     queryPreview: String(row.query_preview ?? ''),
     profileEvents: parseProfileEvents(row.ProfileEvents),
+    cpuTimeUs: Number(row.cpu_time_us ?? 0),
   };
 }
 
@@ -401,14 +405,19 @@ export class QueryAnalyzer {
   ) {
     this.envDetector = envDetector ?? null;
   }
-  async getRunningQueries(limit?: number): Promise<QueryMetrics[]> {
+  /**
+   * @param options.normalizedQueryHash monitoring capability
+   *   'processes_normalized_query_hash'; when false the hash reads as ''.
+   */
+  async getRunningQueries(limit?: number, options: { normalizedQueryHash?: boolean } = {}): Promise<QueryMetrics[]> {
     try {
       const normalizedLimit = limit == null
         ? null
         : Math.max(1, Math.floor(limit));
+      const baseSql = withProcessesNormalizedQueryHashCapability(RUNNING_QUERIES, options.normalizedQueryHash === true);
       const sql = normalizedLimit == null
-        ? RUNNING_QUERIES
-        : `${RUNNING_QUERIES}\n  LIMIT ${normalizedLimit}`;
+        ? baseSql
+        : `${baseSql}\n  LIMIT ${normalizedLimit}`;
       const rows = await this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_QUERIES, 'runningQueries')));
       // RUNNING_QUERIES returns `elapsed` but QueryMetrics expects `elapsed_seconds`
       const metrics = rows.map(r => mapQueryMetrics({ ...r, elapsed_seconds: (r as Record<string, unknown>).elapsed }));
@@ -598,7 +607,7 @@ export class QueryAnalyzer {
         exception_code,
         user,
         client_hostname,
-        ProfileEvents['OSCPUVirtualTimeMicroseconds'] AS cpu_time_us,
+        ${CPU_TIME_US} AS cpu_time_us,
         ProfileEvents['NetworkSendBytes'] AS network_send_bytes,
         ProfileEvents['NetworkReceiveBytes'] AS network_receive_bytes,
         ProfileEvents['ReadBufferFromFileDescriptorReadBytes'] AS disk_read_bytes,
@@ -620,7 +629,8 @@ export class QueryAnalyzer {
         initial_address,
         hostName() AS hostname,
         databases,
-        tables
+        tables,
+        toString(normalized_query_hash) AS normalized_query_hash
       FROM {{cluster_aware:system.query_log}}
       WHERE ${whereConditions.join('\n    AND ')}
       ORDER BY ${historyOrderBy(options.order_by, options.order_dir)}
@@ -758,6 +768,7 @@ export class QueryAnalyzer {
         selected_ranges: Number(r.selected_ranges) || 0,
         thread_count: Number(r.thread_count) || 0,
         profileEvents: subQueryProfileEvents(r as Record<string, unknown>),
+        cpu_time_us: Number(r.cpu_time_us) || 0,
         query_preview: String(r.query_preview || ''),
         exception_code: Number(r.exception_code) || 0,
         exception: String(r.exception || ''),
@@ -981,6 +992,7 @@ export class QueryAnalyzer {
         selected_marks_total: Number(r.selected_marks_total) || 0,
         selected_ranges: Number(r.selected_ranges) || 0,
         thread_count: Number(r.thread_count) || 0,
+        cpu_time_us: Number(r.cpu_time_us) || 0,
         query_preview: String(r.query_preview || ''),
         exception_code: Number(r.exception_code) || 0,
         exception: String(r.exception || ''),
@@ -1036,48 +1048,52 @@ export class QueryAnalyzer {
     // Both hash types are UInt64 in ClickHouse — validate as numeric to prevent
     // SQL injection. The hash comes from query_log data shown in the UI, but
     // it flows through user-controlled URL/message params so we must sanitize.
-    if (!/^\d+$/.test(hash)) {
+    if (!isQueryHash(hash)) {
       throw new QueryAnalysisError(`Invalid hash value: expected numeric UInt64, got '${hash}'`);
     }
-    const whereClause = hashMode === 'exact'
-      ? `sipHash64(query) = ${hash}`
-      : `normalized_query_hash = ${hash}`;
-    // 30-day window is intentional — similar-query analysis looks at recent history.
-    // GROUP BY query_id deduplicates rows when clusterAllReplicas returns
-    // identical data from multiple replicas within a shard.
-    const sql = `
-      SELECT * FROM (
-        SELECT
-          query_id,
-          toString(any(similar_rows.query_start_time), 'UTC') AS query_start_time,
-          any(query_duration_ms) AS query_duration_ms,
-          any(read_rows) AS read_rows,
-          any(read_bytes) AS read_bytes,
-          any(result_rows) AS result_rows,
-          any(memory_usage) AS memory_usage,
-          any(toUInt64(ProfileEvents['UserTimeMicroseconds']) + toUInt64(ProfileEvents['SystemTimeMicroseconds'])) AS cpu_time_us,
-          any(user) AS user,
-          any(hostName()) AS client_hostname,
-          any(exception_code) AS exception_code,
-          any(exception) AS exception,
-          any(Settings) AS Settings,
-          any(query) AS query,
-          any(query_kind) AS query_kind
-        FROM {{cluster_aware:system.query_log}} AS similar_rows
-        WHERE ${whereClause}
-          AND type IN ('QueryFinish', 'ExceptionWhileProcessing', 'ExceptionBeforeStart')
-          AND event_date >= today() - 30
-        GROUP BY query_id
-        ORDER BY any(similar_rows.query_start_time) DESC
-        LIMIT ${limit}
-      )
-      ORDER BY query_start_time ASC
-    `;
+    const sql = buildQuery(SIMILAR_QUERIES, { hash, exact: hashMode === 'exact' ? 1 : 0, limit });
     try {
       const rows = await this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_QUERIES, 'similarQueries')));
       return rows.map(row => ({ ...row, query_start_time: normalizeTimestamp(row.query_start_time) })) as unknown as SimilarQuery[];
     } catch (error) {
       throw new QueryAnalysisError('Failed to get similar queries', error as Error);
+    }
+  }
+
+  /**
+   * Duration trend (p50/p95/p99 per bucket and over the range) for each
+   * normalized query pattern, in one scan of query_log. Used by the query list.
+   */
+  async getQueryLatencyTrends(
+    normalizedQueryHashes: string[],
+    startTime: string,
+    endTime: string,
+  ): Promise<QueryLatencyTrends> {
+    const bucketSeconds = latencyBucketSeconds(startTime, endTime);
+    const result: QueryLatencyTrends = { start_time: startTime, end_time: endTime, bucket_seconds: bucketSeconds, trends: {} };
+    const invalid = normalizedQueryHashes.filter(hash => !isQueryHash(hash));
+    if (invalid.length > 0) {
+      throw new QueryAnalysisError(`Invalid hash value: expected numeric UInt64, got '${invalid[0]}'`);
+    }
+    const hashes = [...new Set(normalizedQueryHashes)];
+    if (hashes.length === 0) return result;
+
+    const sql = buildQuery(QUERY_LATENCY_TRENDS, {
+      start_date: utcDateTime(startTime),
+      start_time: utcDateTime(startTime),
+      end_time: utcDateTime(endTime),
+      bucket_seconds: bucketSeconds,
+      normalized_query_hashes: hashes.join(','),
+    });
+    try {
+      const rows = await this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_QUERIES, 'queryLatencyTrends')));
+      for (const row of rows) {
+        const trend: QueryLatencyTrend = mapQueryLatencyTrend(row);
+        result.trends[trend.normalized_query_hash] = trend;
+      }
+      return result;
+    } catch (error) {
+      throw new QueryAnalysisError('Failed to get query latency trends', error as Error);
     }
   }
 

@@ -86,6 +86,8 @@ export interface DistributedQueryExecutionInput {
   settings?: Record<string, string | number | boolean | undefined>;
   queryPreview?: string;
   profileEvents?: ProfileEventsMap;
+  /** CPU time computed by ClickHouse (CPU_TIME_US); feeds the time breakdown. */
+  cpuTimeUs?: number;
 }
 
 export interface ClusterHostInput {
@@ -328,6 +330,8 @@ export interface DistributedTopologyNode {
   queryPreview?: string;
   settings: Record<string, string | number | boolean | undefined>;
   profileEvents: ProfileEventsMap;
+  /** CPU time computed by ClickHouse (CPU_TIME_US); feeds the time breakdown. */
+  cpuTimeUs: number;
   tables: string[];
   evidence: TopologyEvidence[];
 }
@@ -981,6 +985,7 @@ function buildNode(
     queryPreview: execution.queryPreview,
     settings: execution.settings ?? {},
     profileEvents: execution.profileEvents ?? {},
+    cpuTimeUs: num(execution.cpuTimeUs),
     tables: execution.tables ?? [],
     evidence,
   };

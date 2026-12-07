@@ -342,6 +342,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
           // evidence that does not include thread_ids.
           threads: matchingSubQuery?.thread_count,
           profileEvents: node.profileEvents,
+          cpuTimeUs: node.cpuTimeUs,
           failure: failureReport.detailOf(node.queryId, node.hostname),
           offsetUs: Math.max(0, nodeStartUs > 0 ? nodeStartUs - coordStartUs : 0),
           durationUs,
@@ -378,6 +379,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
           // counters SUB_QUERIES carries so the composition survives when
           // topology inference finds nothing.
           profileEvents: node?.profileEvents ?? sq.profileEvents,
+          cpuTimeUs: node?.cpuTimeUs ?? sq.cpu_time_us,
           failure: failureReport.detailOf(sq.query_id, sq.hostname),
           offsetUs: Math.max(0, nodeStartUs - coordStartUs),
           durationUs: nodeDurationUs,
@@ -456,9 +458,10 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
     : [];
   // The coordinator's own counters live on its topology node, not on the
   // coordinator summary row that drives the header.
-  const coordinatorProfileEvents = topology.nodes.find(
+  const coordinatorNode = topology.nodes.find(
     node => node.role === 'coordinator' && node.queryId === coordinator.query_id,
-  )?.profileEvents;
+  );
+  const coordinatorProfileEvents = coordinatorNode?.profileEvents;
 
   const processorCompatibility = inferredTopology
     ? topology.processorProfileCompatibility
@@ -578,6 +581,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
         readRows={coordinator.read_rows}
         threads={coordinator.thread_count}
         profileEvents={coordinatorProfileEvents}
+        cpuTimeUs={coordinatorNode?.cpuTimeUs}
         failure={failureReport.detailOf(coordinator.query_id, coordinator.hostname)}
         isActive={activeQueryId === coordinator.query_id}
         onClick={() => onNavigate(coordinator.query_id)}
@@ -623,6 +627,7 @@ export const DistributedQueryTopology: React.FC<DistributedQueryTopologyProps> =
             readRows={row.readRows}
             threads={row.threads}
             profileEvents={row.profileEvents}
+            cpuTimeUs={row.cpuTimeUs}
             failure={row.failure}
             isActive={activeQueryId === row.queryId}
             onClick={() => onNavigate(row.queryId)}
@@ -914,6 +919,8 @@ const TopologyBar: React.FC<{
   threads?: number;
   /** Raw ProfileEvents for this node, used to paint the bar's composition. */
   profileEvents?: Record<string, number | string | undefined>;
+  /** CPU time computed by ClickHouse for this node. */
+  cpuTimeUs?: number;
   failure: DistributedFailureDetail;
   /** The coordinator's cluster coordinate; other rows carry theirs as the label. */
   coordinate?: string;
@@ -925,7 +932,7 @@ const TopologyBar: React.FC<{
   labelWidth: number;
   metricWidth: number;
 }> = ({
-  queryId, label, hostname, leftPct, widthPct, color, durationMs, memoryUsage, readRows, threads, profileEvents,
+  queryId, label, hostname, leftPct, widthPct, color, durationMs, memoryUsage, readRows, threads, profileEvents, cpuTimeUs,
   failure, coordinate, isActive, isCoordinator, roleLabel, indentLevel = 0, onClick, labelWidth, metricWidth, hostColor,
 }) => {
   const fmtMs = formatDurationMs;
@@ -935,8 +942,8 @@ const TopologyBar: React.FC<{
   // as a sequence of phases ("CPU, then queue, then parked") when the parts are
   // a composition with no order. The bar keeps meaning one thing: elapsed time.
   const breakdown = useMemo(
-    () => computeTimeBreakdown(profileEvents, { wallClockMs: durationMs }),
-    [profileEvents, durationMs],
+    () => computeTimeBreakdown(profileEvents, { wallClockMs: durationMs, cpuUs: cpuTimeUs }),
+    [profileEvents, durationMs, cpuTimeUs],
   );
 
   // Same panel as the Overview bar: the composition needs a legend and named

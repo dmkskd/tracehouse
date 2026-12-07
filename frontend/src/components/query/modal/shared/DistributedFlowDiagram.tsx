@@ -310,6 +310,7 @@ export const DistributedFlowDiagram: React.FC<DistributedFlowDiagramProps> = ({
           anchor={hovered!.rect}
           node={hoveredNode}
           profileEvents={profileEventsByNodeId.get(hoveredNode.id)}
+          cpuTimeUs={topology.nodes.find(node => node.id === hoveredNode.id)?.cpuTimeUs}
           failure={hoveredNode.isFolded ? undefined : failureDetailOf?.(hoveredNode.queryId, hoveredNode.hostname)}
         />
       )}
@@ -676,11 +677,12 @@ const NodePopover: React.FC<{
   anchor: DOMRect;
   node: DistributedFlowNode;
   profileEvents?: Record<string, number | string | undefined>;
+  cpuTimeUs?: number;
   failure?: DistributedFailureDetail;
-}> = ({ anchor, node, profileEvents, failure }) => {
+}> = ({ anchor, node, profileEvents, cpuTimeUs, failure }) => {
   const breakdown = useMemo(
-    () => computeTimeBreakdown(profileEvents, { wallClockMs: node.metrics.durationMs }),
-    [profileEvents, node.metrics.durationMs],
+    () => computeTimeBreakdown(profileEvents, { wallClockMs: node.metrics.durationMs, cpuUs: cpuTimeUs }),
+    [profileEvents, cpuTimeUs, node.metrics.durationMs],
   );
 
   // The cube already carries duration, memory and rows beside it, so the panel

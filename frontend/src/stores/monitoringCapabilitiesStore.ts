@@ -98,6 +98,7 @@ const EMPTY_FLAGS: MonitoringFlags = {
   hasSystemParts: false,
   hasSystemDatabases: false,
   hasSystemProcesses: false,
+  hasProcessesNormalizedQueryHash: false,
 };
 
 /** Close the open stage and record the probe's wall time. */

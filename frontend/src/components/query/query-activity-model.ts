@@ -66,6 +66,7 @@ function liveRecord(query: RunningQuery, now: number): QueryActivityRecord {
     is_initial_query: query.is_initial_query,
     initial_query_id: query.initial_query_id,
     hostname: query.hostname,
+    normalized_query_hash: query.normalized_query_hash,
     activityKey: queryActivityKey(query),
     activitySource: 'running',
     liveQuery: query,

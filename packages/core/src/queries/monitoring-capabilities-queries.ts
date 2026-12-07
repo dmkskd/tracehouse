@@ -79,6 +79,19 @@ ORDER BY name
 `;
 
 /**
+ * Optional system.processes columns. normalized_query_hash links a running
+ * query to the history of its normalized query (latency trend in the query list).
+ */
+export const PROBE_PROCESSES_COLUMNS = `
+SELECT name
+FROM system.columns
+WHERE database = 'system'
+  AND table = 'processes'
+  AND name IN ('normalized_query_hash')
+ORDER BY name
+`;
+
+/**
  * ProfileEvent columns the X-Ray reads out of system.query_metric_log.
  *
  * The table may exist without every counter we need: the ProfileEvent set grows

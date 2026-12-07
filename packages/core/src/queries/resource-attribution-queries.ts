@@ -3,6 +3,7 @@ import { APP_SOURCE_LIKE } from './source-tags.js';
 import { buildXRayWindowSamplesSQL } from './xray-window-queries.js';
 import { selectQueryXRaySource } from '../types/xray-source.js';
 import type { ResourceAttributionRequest, ResourceAttributionGroupKey } from '../types/resource-attribution.js';
+import { CPU_TIME_US } from './profile-events-expressions.js';
 
 export interface ResourceAggregationSQLRequest extends ResourceAttributionRequest {
   startMs: number;
@@ -41,7 +42,7 @@ export function buildResourceAttributionSQL(options: ResourceAggregationSQLReque
     if(empty(tables),'none','recorded') AS table_state, hostName() AS hostname, query_id AS local_id,
     toUnixTimestamp64Milli(toDateTime64(query_start_time_microseconds,3)) AS op_start_ms,
     op_start_ms + greatest(toInt64(query_duration_ms),1) AS op_end_ms, greatest(toFloat64(query_duration_ms),1) AS duration_ms,
-    toFloat64(ProfileEvents['OSCPUVirtualTimeMicroseconds']) AS cpu_us,
+    toFloat64(${CPU_TIME_US}) AS cpu_us,
     toFloat64(ProfileEvents['NetworkSendBytes'] + ProfileEvents['NetworkReceiveBytes']) AS net_bytes,
     toFloat64(ProfileEvents['OSReadBytes'] + ProfileEvents['OSWriteBytes']) AS disk_bytes,
     toFloat64(memory_usage) AS peak_memory, toUInt32(exception_code) AS failure_code,
@@ -55,7 +56,7 @@ export function buildResourceAttributionSQL(options: ResourceAggregationSQLReque
     [database || '.' || table] AS tables, 'recorded' AS table_state, hostName() AS hostname, database || '.' || table || '/' || part_name AS local_id,
     toUnixTimestamp64Milli(toDateTime64(event_time_microseconds,3)) AS op_end_ms,
     op_end_ms - greatest(toInt64(duration_ms),1) AS op_start_ms, greatest(toFloat64(duration_ms),1) AS duration_ms,
-    toFloat64(ProfileEvents['OSCPUVirtualTimeMicroseconds']) AS cpu_us,
+    toFloat64(${CPU_TIME_US}) AS cpu_us,
     toFloat64(ProfileEvents['NetworkSendBytes'] + ProfileEvents['NetworkReceiveBytes']) AS net_bytes,
     toFloat64(ProfileEvents['OSReadBytes'] + ProfileEvents['OSWriteBytes']) AS disk_bytes,
     toFloat64(peak_memory_usage) AS peak_memory, toUInt32(error) AS failure_code,
@@ -68,7 +69,7 @@ export function buildResourceAttributionSQL(options: ResourceAggregationSQLReque
   const runningQueries = `SELECT 'query' AS kind, upper(toString(query_kind)) AS activity, CAST([],'Array(String)') AS tables,
     'running' AS table_state, hostName() AS hostname, query_id AS local_id,
     now_ms-toInt64(elapsed*1000) AS op_start_ms, now_ms AS op_end_ms, greatest(elapsed*1000,1) AS duration_ms,
-    toFloat64(ProfileEvents['UserTimeMicroseconds']+ProfileEvents['SystemTimeMicroseconds']) AS cpu_us,
+    toFloat64(${CPU_TIME_US}) AS cpu_us,
     toFloat64(ProfileEvents['NetworkSendBytes']+ProfileEvents['NetworkReceiveBytes']) AS net_bytes,
     toFloat64(ProfileEvents['OSReadBytes']+ProfileEvents['OSWriteBytes']) AS disk_bytes, toFloat64(memory_usage) AS peak_memory,
     toUInt32(0) AS failure_code, substring(query,1,500) AS label, user, toUInt8(1) AS is_running,'' AS source_event_type,'' AS source_event_time_us

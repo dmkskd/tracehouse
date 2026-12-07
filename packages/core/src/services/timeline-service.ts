@@ -56,6 +56,7 @@ import {
   CPU_SPIKE_TIMESERIES,
   CLUSTER_CPU_TIMESERIES,
 } from '../queries/timeline-queries.js';
+import { CPU_TIME_US } from '../queries/profile-events-expressions.js';
 
 export class TimelineServiceError extends Error {
   constructor(message: string, public readonly cause?: Error) {
@@ -197,13 +198,13 @@ export class TimelineService {
     // Queries use query_log columns; merges/mutations use part_log columns.
     const QUERY_ORDER: Record<string, string> = {
       memory: 'memory_usage',
-      cpu: "ProfileEvents['OSCPUVirtualTimeMicroseconds']",
+      cpu: CPU_TIME_US,
       network: "ProfileEvents['NetworkSendBytes'] + ProfileEvents['NetworkReceiveBytes']",
       disk: 'read_bytes + written_bytes',
     };
     const MERGE_ORDER: Record<string, string> = {
       memory: 'peak_memory_usage',
-      cpu: "ProfileEvents['OSCPUVirtualTimeMicroseconds']",
+      cpu: CPU_TIME_US,
       network: "ProfileEvents['NetworkSendBytes'] + ProfileEvents['NetworkReceiveBytes']",
       disk: "ProfileEvents['OSReadBytes'] + ProfileEvents['OSWriteBytes']",
     };

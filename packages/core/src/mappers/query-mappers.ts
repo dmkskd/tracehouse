@@ -1,7 +1,8 @@
-import type { QueryMetrics, QueryHistoryItem } from '../types/query.js';
+import type { QueryMetrics, QueryHistoryItem, QueryLatencyTrend, QueryLatencyBucket } from '../types/query.js';
 import { normalizeTimestamp } from './timestamp.js';
 import { type RawRow, toInt, toStr, toFloat, shortenHostname } from './helpers.js';
 import { calculatePruning } from '../services/pruning.js';
+import { latencySpread } from '../utils/latency.js';
 
 export function mapQueryMetrics(row: RawRow): QueryMetrics {
   return {
@@ -18,6 +19,8 @@ export function mapQueryMetrics(row: RawRow): QueryMetrics {
     is_initial_query: row.is_initial_query != null ? toInt(row.is_initial_query) : undefined,
     initial_query_id: row.initial_query_id != null ? toStr(row.initial_query_id) : undefined,
     hostname: row.hostname != null ? shortenHostname(row.hostname) : undefined,
+    // '' when the server has no system.processes.normalized_query_hash.
+    normalized_query_hash: row.normalized_query_hash ? toStr(row.normalized_query_hash) : undefined,
   };
 }
 
@@ -87,5 +90,28 @@ export function mapQueryHistoryItem(row: RawRow): QueryHistoryItem {
     databases: Array.isArray(row.databases) ? (row.databases as string[]).filter(Boolean) : undefined,
     tables: Array.isArray(row.tables) ? (row.tables as string[]).filter(Boolean) : undefined,
     columns: Array.isArray(row.columns) ? (row.columns as string[]).filter(Boolean) : undefined,
+    normalized_query_hash: row.normalized_query_hash != null ? toStr(row.normalized_query_hash) : undefined,
+  };
+}
+
+/** [p50, p95, p99] from quantiles(0.5, 0.95, 0.99). */
+function quantileTriple(val: unknown): { p50_ms: number; p95_ms: number; p99_ms: number } {
+  const arr = Array.isArray(val) ? val : [];
+  return { p50_ms: toFloat(arr[0]), p95_ms: toFloat(arr[1]), p99_ms: toFloat(arr[2]) };
+}
+
+/** Maps a QUERY_LATENCY_TRENDS row; buckets arrive as [bucket_start, calls, [p50, p95, p99]] tuples. */
+export function mapQueryLatencyTrend(row: RawRow): QueryLatencyTrend {
+  const overall = quantileTriple(row.percentiles_ms);
+  const buckets: QueryLatencyBucket[] = (Array.isArray(row.buckets) ? row.buckets : []).map((bucket: unknown) => {
+    const tuple = Array.isArray(bucket) ? bucket : [];
+    return { start: toInt(tuple[0]), calls: toInt(tuple[1]), ...quantileTriple(tuple[2]) };
+  });
+  return {
+    normalized_query_hash: toStr(row.normalized_query_hash),
+    calls: toInt(row.calls),
+    ...overall,
+    spread: latencySpread(overall),
+    buckets,
   };
 }

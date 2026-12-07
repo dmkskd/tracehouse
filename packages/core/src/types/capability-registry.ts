@@ -331,6 +331,12 @@ export const CAPABILITY_REGISTRY: CapabilityRegistryEntry[] = [
     ],
   },
   {
+    capabilityId: 'processes_normalized_query_hash',
+    consumers: [
+      { screen: 'Query Tracker', tab: 'Queries', route: '/query-monitor', enables: 'Calls and latency trend for running queries', importance: 'optional' },
+    ],
+  },
+  {
     capabilityId: 'tracehouse_processes_history',
     experimental: true,
     consumers: [

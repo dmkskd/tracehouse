@@ -6,6 +6,8 @@
  * and system.parts for row/part counts.
  */
 
+import { CPU_TIME_US } from './profile-events-expressions.js';
+
 /** List databases that contain MergeTree-family tables. */
 export const MERGETREE_DATABASES = `
 SELECT DISTINCT database AS db
@@ -70,7 +72,7 @@ FROM (
         sum(ProfileEvents['SelectedMarksTotal']) AS total_marks_available,
         sum(ProfileEvents['FilteringMarksWithPrimaryKeyMicroseconds']) AS total_pk_filter_us,
         avg(query_duration_ms) AS avg_duration_ms,
-        sum(ProfileEvents['OSCPUVirtualTimeMicroseconds']) AS total_cpu_us,
+        sum(${CPU_TIME_US}) AS total_cpu_us,
         avg(memory_usage) AS avg_memory_bytes
     FROM {{cluster_aware:system.query_log}}
     ARRAY JOIN tables AS full_table_name
@@ -139,7 +141,7 @@ SELECT
     avg(read_rows) AS avg_rows_read,
     sum(ProfileEvents['SelectedMarks']) AS total_marks_scanned,
     sum(ProfileEvents['SelectedMarksTotal']) AS total_marks_available,
-    sum(ProfileEvents['OSCPUVirtualTimeMicroseconds']) AS total_cpu_us,
+    sum(${CPU_TIME_US}) AS total_cpu_us,
     avg(memory_usage) AS avg_memory_bytes,
     quantile(0.50)(memory_usage) AS p50_memory_bytes,
     quantile(0.95)(memory_usage) AS p95_memory_bytes,
@@ -174,7 +176,7 @@ SELECT
     toString(query_start_time_microseconds, 'UTC') AS query_start_time_utc,
     query_duration_ms,
     memory_usage,
-    ProfileEvents['OSCPUVirtualTimeMicroseconds'] AS cpu_us,
+    ${CPU_TIME_US} AS cpu_us,
     ProfileEvents['NetworkSendBytes'] AS net_send,
     ProfileEvents['NetworkReceiveBytes'] AS net_recv,
     ProfileEvents['ReadBufferFromFileDescriptorReadBytes'] AS disk_read,

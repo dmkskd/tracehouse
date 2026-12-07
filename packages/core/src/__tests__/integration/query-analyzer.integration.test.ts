@@ -5,7 +5,7 @@
  * then validates QueryAnalyzer methods return correct results.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { startClickHouse, stopClickHouse, type TestClickHouseContext } from './setup/clickhouse-container.js';
 import { QueryAnalyzer } from '../../services/query-analyzer.js';
 import { MonitoringCapabilitiesService } from '../../services/monitoring-capabilities.js';
@@ -101,6 +101,31 @@ describe('QueryAnalyzer integration', { tags: ['query-analysis'] }, () => {
         expect(q).toHaveProperty('memory_usage');
       }
     });
+
+    it('returns normalized_query_hash for a running query when the capability is available', async () => {
+      const capabilities = await new MonitoringCapabilitiesService(ctx.adapter).probe();
+      const hasHash = capabilities.capabilities.find(c => c.id === 'processes_normalized_query_hash')?.available === true;
+
+      const marker = 'running_hash_probe';
+      const running = ctx.adapter.executeQuery(q(
+        `SELECT sleepEachRow(0.5), '${marker}' FROM numbers(6) SETTINGS max_block_size = 1`,
+      ));
+      try {
+        await vi.waitFor(async () => {
+          const rows = await analyzer.getRunningQueries(undefined, { normalizedQueryHash: hasHash });
+          const probe = rows.find(r => r.query.includes(marker) && !r.query.includes('system.processes'));
+          expect(probe).toBeDefined();
+          if (hasHash) expect(probe!.normalized_query_hash).toMatch(/^\d+$/);
+          else expect(probe!.normalized_query_hash).toBeUndefined();
+        }, { timeout: 2500, interval: 100 });
+
+        // Without the capability the same SQL still runs and leaves the hash out.
+        const withoutHash = await analyzer.getRunningQueries(undefined, { normalizedQueryHash: false });
+        expect(withoutHash.every(r => r.normalized_query_hash === undefined)).toBe(true);
+      } finally {
+        await running;
+      }
+    });
   });
 
   describe('getQueryHistory', () => {
@@ -185,6 +210,71 @@ describe('QueryAnalyzer integration', { tags: ['query-analysis'] }, () => {
 
       expect(latest.some(row => row.query.includes('sleep(0.3)'))).toBe(false);
       expect(slowest[0]?.query).toContain('sleep(0.3)');
+    });
+  });
+
+  describe('getQueryLatencyTrends', () => {
+    it('returns the duration trend of a pattern listed by getQueryHistory', async () => {
+      const marker = 'latency_trend_probe';
+      for (let i = 0; i < 5; i++) {
+        await ctx.adapter.executeQuery(q(`SELECT sum(id), '${marker}' FROM qa_test.data WHERE id > ${i}`));
+      }
+      await ctx.client.command({ query: 'SYSTEM FLUSH LOGS' });
+
+      const end = new Date(Date.now() + 60_000);
+      const start = new Date(end.getTime() - 3600_000);
+      const history = await analyzer.getQueryHistory({
+        start_date: start.toISOString().split('T')[0]!,
+        start_time: start.toISOString(),
+        end_time: end.toISOString(),
+        query_text: marker,
+        limit: 10,
+      });
+      const hash = history.find(h => h.query.includes('WHERE id >'))?.normalized_query_hash;
+      expect(hash).toMatch(/^\d+$/);
+
+      const result = await analyzer.getQueryLatencyTrends([hash!], start.toISOString(), end.toISOString());
+      const trend = result.trends[hash!];
+      expect(result.bucket_seconds).toBe(60);
+      expect(trend.calls).toBe(5);
+      expect(trend.buckets.reduce((sum, b) => sum + b.calls, 0)).toBe(5);
+      expect(trend.p50_ms).toBeLessThanOrEqual(trend.p95_ms);
+      expect(trend.p95_ms).toBeLessThanOrEqual(trend.p99_ms);
+
+      const durations = history.filter(h => h.query.includes('WHERE id >')).map(h => h.query_duration_ms).sort((a, b) => a - b);
+      expect(trend.p99_ms).toBeLessThanOrEqual(durations[durations.length - 1]!);
+      expect(trend.p50_ms).toBeGreaterThanOrEqual(durations[0]!);
+    });
+  });
+
+  describe('CPU time', () => {
+    it('is the same in the query list and the History tab, matched by normalized or exact hash', async () => {
+      const marker = 'cpu_time_probe';
+      await ctx.adapter.executeQuery(q(`SELECT sum(sqrt(number)), '${marker}' FROM numbers(2000000)`));
+      await ctx.client.command({ query: 'SYSTEM FLUSH LOGS' });
+
+      const end = new Date(Date.now() + 60_000);
+      const start = new Date(end.getTime() - 3600_000);
+      const history = await analyzer.getQueryHistory({
+        start_date: start.toISOString().split('T')[0]!,
+        start_time: start.toISOString(),
+        end_time: end.toISOString(),
+        query_text: marker,
+        limit: 10,
+      });
+      const row = history.find(h => h.query.includes('sqrt(number)'))!;
+      expect(row.cpu_time_us).toBeGreaterThan(0);
+
+      const [hashRow] = await ctx.adapter.executeQuery<{ exact_hash: string }>(q(
+        `SELECT toString(sipHash64(query)) AS exact_hash FROM system.query_log
+         WHERE query_id = '${row.query_id}' AND type = 'QueryFinish' LIMIT 1`,
+      ));
+      const normalized = await analyzer.getSimilarQueries(row.normalized_query_hash!, 50, 'normalized');
+      const exact = await analyzer.getSimilarQueries(hashRow!.exact_hash, 50, 'exact');
+      for (const similar of [normalized, exact]) {
+        const match = similar.find(s => s.query_id === row.query_id);
+        expect(Number(match?.cpu_time_us)).toBe(row.cpu_time_us);
+      }
     });
   });
 

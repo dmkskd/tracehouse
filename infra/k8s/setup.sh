@@ -103,6 +103,29 @@ install_cert_manager() {
     
     log_info "Waiting for cert-manager to be ready..."
     kubectl wait --for=condition=Available deployment --all -n cert-manager --timeout=180s
+
+    # Deployments report Available before cainjector writes the CA into the webhook
+    # config; until then cert-manager resources fail with "x509: certificate signed by
+    # unknown authority". Retry a server-side dry run until the webhook accepts it.
+    log_info "Waiting for cert-manager webhook to accept requests..."
+    local attempt output
+    for attempt in $(seq 1 60); do
+        if output=$(kubectl apply --dry-run=server -f - 2>&1 <<EOF
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: webhook-readiness-check
+  namespace: cert-manager
+spec:
+  selfSigned: {}
+EOF
+        ); then
+            return 0
+        fi
+        sleep 2
+    done
+    log_error "cert-manager webhook not ready after 120s: $output"
+    return 1
 }
 
 # Install ClickHouse Operator

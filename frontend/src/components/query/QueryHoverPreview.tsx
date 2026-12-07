@@ -1,5 +1,6 @@
 import React from 'react';
-import type { SubQueryInfo } from '@tracehouse/core';
+import type { QueryLatencyTrends, SubQueryInfo } from '@tracehouse/core';
+import { LatencyTrendSection } from './LatencyTrend';
 import type { QueryHistoryItem } from '../../stores/queryStore';
 import { formatBytes, formatNumber } from '../../stores/queryStore';
 import { formatDurationMs } from '../../utils/formatters';
@@ -155,7 +156,18 @@ const MetricCell: React.FC<{ value: string; label: string }> = ({ value, label }
   </div>
 );
 
-const QuerySummaryCard: React.FC<{ query: QueryHistoryItem; coordinatorIds?: Set<string> }> = ({ query, coordinatorIds }) => {
+export interface QueryPreviewLatency {
+  isRunning: boolean;
+  trends: QueryLatencyTrends | null;
+  isLoading: boolean;
+  error: Error | null;
+}
+
+const QuerySummaryCard: React.FC<{
+  query: QueryHistoryItem;
+  coordinatorIds?: Set<string>;
+  latency?: QueryPreviewLatency;
+}> = ({ query, coordinatorIds, latency }) => {
   const kColor = kindColor(query.query_kind);
   const tables = query.tables ?? [];
   const databases = query.databases ?? [];
@@ -203,6 +215,11 @@ const QuerySummaryCard: React.FC<{ query: QueryHistoryItem; coordinatorIds?: Set
         <MetricCell value={formatNumber(query.read_rows)} label="Rows" />
         <MetricCell value={formatBytes(query.read_bytes)} label="Bytes" />
       </div>
+      {latency && (
+        <div style={{ ...cardBodyStyle, borderTop: '1px solid var(--border-primary)' }}>
+          <LatencyTrendSection query={query} {...latency} />
+        </div>
+      )}
     </section>
   );
 };
@@ -451,7 +468,8 @@ export const QueryHoverPreview: React.FC<{
   childQueries?: SubQueryInfo[];
   isLoadingChildQueries?: boolean;
   childQueryError?: Error | null;
-}> = ({ query, coordinatorIds, childQueries, isLoadingChildQueries, childQueryError }) => {
+  latency?: QueryPreviewLatency;
+}> = ({ query, coordinatorIds, childQueries, isLoadingChildQueries, childQueryError, latency }) => {
   const previewRef = React.useRef<HTMLElement | null>(null);
 
   React.useEffect(() => {
@@ -524,7 +542,7 @@ export const QueryHoverPreview: React.FC<{
         </div>
       </div>
       <div style={{ display: 'grid', gap: 9, padding: 10 }}>
-        <QuerySummaryCard query={query} coordinatorIds={coordinatorIds} />
+        <QuerySummaryCard query={query} coordinatorIds={coordinatorIds} latency={latency} />
         <ShapeLegendCard query={query} coordinatorIds={coordinatorIds} />
         <ScanEfficiencyCard query={query} />
         <ColumnsCard query={query} />

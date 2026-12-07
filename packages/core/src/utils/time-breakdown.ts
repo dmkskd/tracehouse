@@ -114,6 +114,12 @@ export interface TimeBreakdownOptions {
    * ProfileEvents.
    */
   wallClockMs?: number;
+  /**
+   * CPU time in microseconds, as computed by ClickHouse (CPU_TIME_US in
+   * queries/profile-events-expressions.ts). Taken from the query rather than
+   * the ProfileEvents map so every view reports the same CPU.
+   */
+  cpuUs?: number;
 }
 
 // One label per segment, used verbatim in both the legend and the tooltip.
@@ -138,7 +144,7 @@ const LABELS: Record<TimeBreakdownKey, string> = {
  * checkable against system.query_log by hand.
  */
 export const TIME_BREAKDOWN_EVENTS: Record<TimeBreakdownKey, string> = {
-  cpu: 'OSCPUVirtualTimeMicroseconds',
+  cpu: 'OSCPUVirtualTimeMicroseconds (User + System time when 0)',
   disk_wait: 'OSIOWaitMicroseconds',
   cpu_wait: 'OSCPUWaitMicroseconds',
   network_wait: 'Network{Receive,Send}ElapsedMicroseconds',
@@ -178,10 +184,7 @@ export function computeTimeBreakdown(
 ): TimeBreakdown {
   if (!profileEvents) return EMPTY;
 
-  // OSCPUVirtualTimeMicroseconds is the direct measure; User+System is the
-  // fallback for versions/deployments where it is not populated.
-  const cpu = ev(profileEvents, 'OSCPUVirtualTimeMicroseconds')
-    || (ev(profileEvents, 'UserTimeMicroseconds') + ev(profileEvents, 'SystemTimeMicroseconds'));
+  const cpu = Math.max(0, options.cpuUs ?? 0);
   const diskWait = ev(profileEvents, 'OSIOWaitMicroseconds');
   const cpuWait = ev(profileEvents, 'OSCPUWaitMicroseconds');
   const networkWait = ev(profileEvents, 'NetworkReceiveElapsedMicroseconds')

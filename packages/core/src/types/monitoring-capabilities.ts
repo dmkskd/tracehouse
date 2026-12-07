@@ -114,6 +114,8 @@ export interface MonitoringFlags {
   hasSystemDatabases: boolean;
   /** system.processes accessible (running query list) */
   hasSystemProcesses: boolean;
+  /** system.processes.normalized_query_hash exists (latency trend for running queries) */
+  hasProcessesNormalizedQueryHash: boolean;
 }
 
 /** Derive flags from capabilities array */
@@ -154,5 +156,6 @@ export function deriveMonitoringFlags(capabilities: MonitoringCapability[], serv
     hasSystemParts: has('system_parts'),
     hasSystemDatabases: has('system_databases'),
     hasSystemProcesses: has('system_processes'),
+    hasProcessesNormalizedQueryHash: has('processes_normalized_query_hash'),
   };
 }

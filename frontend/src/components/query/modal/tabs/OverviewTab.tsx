@@ -19,7 +19,7 @@ import {
   querySqlText,
 } from "../../../../utils/querySqlText";
 import { SqlHighlight } from "../../../common/SqlHighlight";
-import { percentile } from "../shared/chartConstants";
+import { percentile } from "@tracehouse/core";
 
 type OverviewTargetTab =
   | "sql"

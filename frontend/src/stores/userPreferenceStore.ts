@@ -10,6 +10,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { QueryXRaySourcePreference } from '@tracehouse/core';
 import { buildConfig } from '../buildConfig';
+import { DEFAULT_HIDDEN_QUERY_ACTIVITY_COLUMNS } from '../components/query/queryActivityColumns';
 
 export type ViewMode = '3d' | '2d';
 
@@ -64,6 +65,12 @@ interface UserPreferenceState {
   toggleObjectMinimap: () => void;
   objectDiagramLines: ObjectDiagramLines;
   toggleObjectDiagramLine: (name: keyof ObjectDiagramLines) => void;
+  /** Query list columns hidden by the Columns menu. */
+  queryActivityHiddenColumns: string[];
+  setQueryActivityHiddenColumns: (hidden: string[]) => void;
+  /** Query list column order set by the Columns menu; empty = default order. */
+  queryActivityColumnOrder: string[];
+  setQueryActivityColumnOrder: (order: string[]) => void;
 }
 
 export const useUserPreferenceStore = create<UserPreferenceState>()(
@@ -103,6 +110,10 @@ export const useUserPreferenceStore = create<UserPreferenceState>()(
       toggleObjectMinimap: () => set(state => ({ objectMinimap: !state.objectMinimap })),
       objectDiagramLines: OBJECT_DIAGRAM_LINE_DEFAULTS,
       toggleObjectDiagramLine: (name) => set(state => ({ objectDiagramLines: { ...state.objectDiagramLines, [name]: !state.objectDiagramLines[name] } })),
+      queryActivityHiddenColumns: DEFAULT_HIDDEN_QUERY_ACTIVITY_COLUMNS,
+      setQueryActivityHiddenColumns: (hidden) => set({ queryActivityHiddenColumns: hidden }),
+      queryActivityColumnOrder: [],
+      setQueryActivityColumnOrder: (order) => set({ queryActivityColumnOrder: order }),
     }),
     {
       name: 'tracehouse-view-preference',

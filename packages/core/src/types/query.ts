@@ -15,6 +15,8 @@ export interface QueryMetrics {
   initial_query_id?: string;
   /** The ClickHouse server hostname that executed this query */
   hostname?: string;
+  /** system.processes.normalized_query_hash as a decimal string */
+  normalized_query_hash?: string;
 }
 export interface QueryHistoryItem {
   query_id: string;
@@ -68,4 +70,36 @@ export interface QueryHistoryItem {
   tables?: string[];
   /** Columns touched by this query (from system.query_log.columns Array(String)) */
   columns?: string[];
+  /** system.query_log.normalized_query_hash as a decimal string (UInt64 exceeds Number precision) */
+  normalized_query_hash?: string;
+}
+
+/** One time bucket of a query pattern's duration trend. */
+export interface QueryLatencyBucket {
+  /** Bucket start, Unix seconds */
+  start: number;
+  calls: number;
+  p50_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+}
+
+/** Duration trend of one normalized query pattern over the selected range. */
+export interface QueryLatencyTrend {
+  normalized_query_hash: string;
+  calls: number;
+  p50_ms: number;
+  p95_ms: number;
+  p99_ms: number;
+  /** p95 / p50; null when p50 is 0 */
+  spread: number | null;
+  buckets: QueryLatencyBucket[];
+}
+
+export interface QueryLatencyTrends {
+  start_time: string;
+  end_time: string;
+  bucket_seconds: number;
+  /** Keyed by normalized_query_hash */
+  trends: Record<string, QueryLatencyTrend>;
 }

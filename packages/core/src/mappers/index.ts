@@ -3,6 +3,6 @@ export { toInt, toStr, toFloat, toBool, toStrArray, shortenHostname, truncateHos
 export { mapDatabaseInfo, mapTableInfo, mapColumnSchema, mapPartInfo, mapPartDetailInfo, mapPartColumnInfo } from './database-mappers.js';
 export { mapMergeInfo, mapMergeHistoryRecord, mapMutationInfo, mapMutationHistoryRecord, mapBackgroundPoolMetrics, mapMergeTextLog } from './merge-mappers.js';
 export { mapServerMetrics } from './metrics-mappers.js';
-export { mapQueryMetrics, mapQueryHistoryItem } from './query-mappers.js';
+export { mapQueryMetrics, mapQueryHistoryItem, mapQueryLatencyTrend } from './query-mappers.js';
 export { mapMergeEvent, parseMergedFrom } from './lineage-mappers.js';
 export { mapReplicaInfo, mapReplicaPartStats, mapShardPartitionDist, mapQueueEntry, mapZkPathStats, mapKeeperConnection, mapZkChildNode, mapDistributionQueueEntry } from './replication-mappers.js';

@@ -6,6 +6,7 @@
  */
 
 import { create } from 'zustand';
+import { useMonitoringCapabilitiesStore } from './monitoringCapabilitiesStore';
 import type {
   QueryMetrics,
   QueryHistoryItem,
@@ -262,7 +263,9 @@ export class QueryWebSocket {
   private async fetchQueries(): Promise<void> {
     const store = useQueryStore.getState();
     try {
-      const queries = await this.queryAnalyzer.getRunningQueries(this.resultLimit);
+      const queries = await this.queryAnalyzer.getRunningQueries(this.resultLimit, {
+        normalizedQueryHash: useMonitoringCapabilitiesStore.getState().flags.hasProcessesNormalizedQueryHash,
+      });
       store.setRunningQueries(queries);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Failed to fetch queries';
@@ -282,7 +285,9 @@ export const queryApi = {
    * Fetch running queries
    */
   async fetchRunningQueries(service: QueryAnalyzer, limit?: number): Promise<RunningQuery[]> {
-    return service.getRunningQueries(limit);
+    return service.getRunningQueries(limit, {
+      normalizedQueryHash: useMonitoringCapabilitiesStore.getState().flags.hasProcessesNormalizedQueryHash,
+    });
   },
 
   /**

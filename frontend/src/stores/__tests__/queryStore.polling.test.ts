@@ -51,7 +51,7 @@ describe('QueryWebSocket polling adapter', () => {
     );
 
     poller.connect();
-    await vi.waitFor(() => expect(getRunningQueries).toHaveBeenCalledWith(100));
+    await vi.waitFor(() => expect(getRunningQueries).toHaveBeenCalledWith(100, { normalizedQueryHash: false }));
     poller.disconnect();
   });
 });

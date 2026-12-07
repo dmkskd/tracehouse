@@ -2,13 +2,14 @@ import { spinAnimation } from '../../../../styles/animations';
 import { parseAbsoluteTimestamp } from '@tracehouse/core';
 import React, { useState } from 'react';
 import type { SimilarQuery, LiteralDiff } from '@tracehouse/core';
-import { extractLiterals, diffLiterals, formatLiteral } from '@tracehouse/core';
+import { extractLiterals, diffLiterals, formatLiteral, percentile, durationPercentiles } from '@tracehouse/core';
 import { QueryComparisonPanel } from '../../QueryComparisonPanel';
 import type { ComparableQuery } from '../../QueryComparisonPanel';
 import { formatBytes } from '../../../../stores/databaseStore';
 import { formatDurationMs, formatMicroseconds } from '../../../../utils/formatters';
 import { QueryKindDot } from '../shared/QueryKindDot';
-import { METRIC_COLORS, percentile, type ChartMetric } from '../shared/chartConstants';
+import { METRIC_COLORS, type ChartMetric } from '../shared/chartConstants';
+import { LatencyPercentilesText } from '../../LatencyTrend';
 
 const HoverFocusHalo: React.FC<{ cx: number; cy: number; color: string }> = ({ cx, cy, color }) => (
   <circle
@@ -425,11 +426,7 @@ export const HistoryTab: React.FC<{
         <div style={{ background: 'var(--bg-code)', padding: '8px 12px', borderRadius: 6 }} title="p50 / p95 / p99 percentiles">
           <span style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase' }}>p50 / p95 / p99</span>
           <div style={{ fontSize: 13, fontFamily: 'monospace', color: 'var(--text-primary)', marginTop: 4 }}>
-            {fmtMs(percentile([...durations].sort((a, b) => a - b), 50))}
-            <span style={{ color: 'var(--text-muted)' }}> / </span>
-            <span style={{ color: '#f59e0b' }}>{fmtMs(percentile([...durations].sort((a, b) => a - b), 95))}</span>
-            <span style={{ color: 'var(--text-muted)' }}> / </span>
-            <span style={{ color: 'var(--color-error)' }}>{fmtMs(percentile([...durations].sort((a, b) => a - b), 99))}</span>
+            <LatencyPercentilesText percentiles={durationPercentiles(durations)} />
           </div>
         </div>
         <div style={{ background: 'var(--bg-code)', padding: '8px 12px', borderRadius: 6 }}>

@@ -7,11 +7,10 @@ describe('computeTimeBreakdown', { tags: ['observability'] }, () => {
   it('composes named segments plus a residual against RealTimeMicroseconds', () => {
     const b = computeTimeBreakdown({
       RealTimeMicroseconds: 100 * S,
-      OSCPUVirtualTimeMicroseconds: 20 * S,
       OSIOWaitMicroseconds: 10 * S,
       OSCPUWaitMicroseconds: 5 * S,
       NetworkReceiveElapsedMicroseconds: 15 * S,
-    });
+    }, { cpuUs: 20 * S });
 
     expect(b.available).toBe(true);
     expect(b.normalized).toBe(false);
@@ -38,13 +37,13 @@ describe('computeTimeBreakdown', { tags: ['observability'] }, () => {
     expect(b.segments.find(s => s.key === 'network_wait')?.share).toBeCloseTo(0.5, 6);
   });
 
-  it('falls back to User+System when OSCPUVirtualTime is absent', () => {
+  it('takes CPU from the query (CPU_TIME_US), not from the ProfileEvents map', () => {
     const b = computeTimeBreakdown({
       RealTimeMicroseconds: 10 * S,
       UserTimeMicroseconds: 6 * S,
       SystemTimeMicroseconds: 2 * S,
-    });
-    expect(b.segments.find(s => s.key === 'cpu')?.share).toBeCloseTo(0.8, 6);
+    }, { cpuUs: 4 * S });
+    expect(b.segments.find(s => s.key === 'cpu')?.share).toBeCloseTo(0.4, 6);
   });
 
   it('normalizes and drops the residual when counters overlap past real time', () => {
@@ -52,9 +51,8 @@ describe('computeTimeBreakdown', { tags: ['observability'] }, () => {
     // RealTimeMicroseconds. Scale to fit rather than overflowing the bar.
     const b = computeTimeBreakdown({
       RealTimeMicroseconds: 10 * S,
-      OSCPUVirtualTimeMicroseconds: 8 * S,
       NetworkReceiveElapsedMicroseconds: 12 * S,
-    });
+    }, { cpuUs: 8 * S });
 
     expect(b.normalized).toBe(true);
     expect(b.totalUs).toBe(20 * S);
@@ -66,10 +64,9 @@ describe('computeTimeBreakdown', { tags: ['observability'] }, () => {
   it('orders widest first but always puts the residual last', () => {
     const b = computeTimeBreakdown({
       RealTimeMicroseconds: 100 * S,
-      OSCPUVirtualTimeMicroseconds: 5 * S,
       NetworkReceiveElapsedMicroseconds: 30 * S,
       OSCPUWaitMicroseconds: 10 * S,
-    });
+    }, { cpuUs: 5 * S });
     expect(b.segments.map(s => s.key)).toEqual([
       'network_wait', 'cpu_wait', 'cpu', 'unaccounted',
     ]);
@@ -80,15 +77,13 @@ describe('computeTimeBreakdown', { tags: ['observability'] }, () => {
     // procfs/taskstats, so absence must not be rendered as "no disk wait".
     const absent = computeTimeBreakdown({
       RealTimeMicroseconds: 10 * S,
-      OSCPUVirtualTimeMicroseconds: 5 * S,
-    });
+    }, { cpuUs: 5 * S });
     expect(absent.diskWaitReported).toBe(false);
 
     const reported = computeTimeBreakdown({
       RealTimeMicroseconds: 10 * S,
-      OSCPUVirtualTimeMicroseconds: 5 * S,
       OSIOWaitMicroseconds: 0,
-    });
+    }, { cpuUs: 5 * S });
     expect(reported.diskWaitReported).toBe(true);
   });
 
@@ -104,9 +99,8 @@ describe('computeTimeBreakdown', { tags: ['observability'] }, () => {
 
   it('composes from named counters when RealTimeMicroseconds is missing', () => {
     const b = computeTimeBreakdown({
-      OSCPUVirtualTimeMicroseconds: 3 * S,
       NetworkReceiveElapsedMicroseconds: 1 * S,
-    });
+    }, { cpuUs: 3 * S });
     expect(b.available).toBe(true);
     expect(b.totalUs).toBe(4 * S);
     expect(b.segments.find(s => s.key === 'cpu')?.share).toBeCloseTo(0.75, 6);
@@ -116,10 +110,9 @@ describe('computeTimeBreakdown', { tags: ['observability'] }, () => {
   it('ignores negative and non-numeric counter values', () => {
     const b = computeTimeBreakdown({
       RealTimeMicroseconds: 10 * S,
-      OSCPUVirtualTimeMicroseconds: -5 * S,
       OSIOWaitMicroseconds: 'nonsense',
       OSCPUWaitMicroseconds: 2 * S,
-    });
+    }, { cpuUs: -5 * S });
     expect(b.segments.some(s => s.key === 'cpu')).toBe(false);
     expect(b.segments.some(s => s.key === 'disk_wait')).toBe(false);
     expect(b.segments.find(s => s.key === 'cpu_wait')?.share).toBeCloseTo(0.2, 6);
@@ -128,9 +121,9 @@ describe('computeTimeBreakdown', { tags: ['observability'] }, () => {
   it('accepts string counter values, as the HTTP interface returns them', () => {
     const b = computeTimeBreakdown({
       RealTimeMicroseconds: String(10 * S),
-      OSCPUVirtualTimeMicroseconds: String(4 * S),
+      OSCPUWaitMicroseconds: String(4 * S),
     });
-    expect(b.segments.find(s => s.key === 'cpu')?.share).toBeCloseTo(0.4, 6);
+    expect(b.segments.find(s => s.key === 'cpu_wait')?.share).toBeCloseTo(0.4, 6);
   });
 });
 
@@ -138,16 +131,14 @@ describe('connection handler correction', { tags: ['observability'] }, () => {
   it('discounts one wall-clock of handler thread from the denominator', () => {
     // Real coordinator shape: 2 threads, both alive the full 11.75s, but one is
     // TCPHandler doing 0.03s of work. Leaving it in halves every share.
-    const pe = {
-      RealTimeMicroseconds: 23.5 * S,
-      OSCPUVirtualTimeMicroseconds: 2.01 * S,
-    };
+    const pe = { RealTimeMicroseconds: 23.5 * S };
+    const cpuUs = 2.01 * S;
 
-    const raw = computeTimeBreakdown(pe);
+    const raw = computeTimeBreakdown(pe, { cpuUs });
     expect(raw.segments.find(s => s.key === 'cpu')?.share).toBeCloseTo(0.0855, 3);
     expect(raw.handlerThreadExcluded).toBe(false);
 
-    const corrected = computeTimeBreakdown(pe, { wallClockMs: 11_750 });
+    const corrected = computeTimeBreakdown(pe, { wallClockMs: 11_750, cpuUs });
     expect(corrected.handlerThreadExcluded).toBe(true);
     expect(corrected.totalUs).toBeCloseTo(11.75 * S, 0);
     expect(corrected.segments.find(s => s.key === 'cpu')?.share).toBeCloseTo(0.171, 3);
@@ -160,8 +151,7 @@ describe('connection handler correction', { tags: ['observability'] }, () => {
     // When the subtraction does not fit, leave the denominator alone.
     const b = computeTimeBreakdown({
       RealTimeMicroseconds: 10 * S,
-      OSCPUVirtualTimeMicroseconds: 9 * S,
-    }, { wallClockMs: 10_000 });
+    }, { wallClockMs: 10_000, cpuUs: 9 * S });
 
     expect(b.handlerThreadExcluded).toBe(false);
     expect(b.totalUs).toBe(10 * S);
@@ -174,9 +164,8 @@ describe('connection handler correction', { tags: ['observability'] }, () => {
     // must not turn that into a clean 100% with no warning.
     const b = computeTimeBreakdown({
       RealTimeMicroseconds: 55 * S,
-      OSCPUVirtualTimeMicroseconds: 30 * S,
       OSCPUWaitMicroseconds: 72 * S,
-    }, { wallClockMs: 21_600 });
+    }, { wallClockMs: 21_600, cpuUs: 30 * S });
 
     expect(b.handlerThreadExcluded).toBe(false);
     expect(b.normalized).toBe(true);
@@ -184,10 +173,11 @@ describe('connection handler correction', { tags: ['observability'] }, () => {
   });
 
   it('ignores a missing or nonsensical wall clock', () => {
-    const pe = { RealTimeMicroseconds: 20 * S, OSCPUVirtualTimeMicroseconds: 5 * S };
-    expect(computeTimeBreakdown(pe).handlerThreadExcluded).toBe(false);
-    expect(computeTimeBreakdown(pe, { wallClockMs: 0 }).handlerThreadExcluded).toBe(false);
-    expect(computeTimeBreakdown(pe, { wallClockMs: -5 }).handlerThreadExcluded).toBe(false);
+    const pe = { RealTimeMicroseconds: 20 * S };
+    const cpuUs = 5 * S;
+    expect(computeTimeBreakdown(pe, { cpuUs }).handlerThreadExcluded).toBe(false);
+    expect(computeTimeBreakdown(pe, { wallClockMs: 0, cpuUs }).handlerThreadExcluded).toBe(false);
+    expect(computeTimeBreakdown(pe, { wallClockMs: -5, cpuUs }).handlerThreadExcluded).toBe(false);
   });
 });
 
@@ -195,20 +185,18 @@ describe('dominantSegment / waitShare', { tags: ['observability'] }, () => {
   it('reports the widest non-residual segment as dominant', () => {
     const b = computeTimeBreakdown({
       RealTimeMicroseconds: 100 * S,
-      OSCPUVirtualTimeMicroseconds: 5 * S,
       NetworkReceiveElapsedMicroseconds: 30 * S,
-    });
+    }, { cpuUs: 5 * S });
     expect(dominantSegment(b)?.key).toBe('network_wait');
   });
 
   it('sums waiting but excludes CPU and the residual', () => {
     const b = computeTimeBreakdown({
       RealTimeMicroseconds: 100 * S,
-      OSCPUVirtualTimeMicroseconds: 20 * S,
       OSIOWaitMicroseconds: 10 * S,
       OSCPUWaitMicroseconds: 5 * S,
       NetworkReceiveElapsedMicroseconds: 15 * S,
-    });
+    }, { cpuUs: 20 * S });
     expect(waitShare(b)).toBeCloseTo(0.3, 6);
   });
 
@@ -226,9 +214,8 @@ describe('threadTimeContext', { tags: ['observability'] }, () => {
   it('reports the denominator against the wall clock', () => {
     const b = computeTimeBreakdown({
       RealTimeMicroseconds: 334_556,
-      OSCPUVirtualTimeMicroseconds: 60_000,
       NetworkReceiveElapsedMicroseconds: 3_610,
-    }, { wallClockMs: 49 });
+    }, { wallClockMs: 49, cpuUs: 60_000 });
     const ctx = threadTimeContext(b, { wallClockMs: 49, threads: 23 });
     expect(ctx?.threads).toBe(23);
     expect(ctx?.wallClockMs).toBe(49);
@@ -239,7 +226,7 @@ describe('threadTimeContext', { tags: ['observability'] }, () => {
   });
 
   it('omits what the caller does not know rather than reporting zero', () => {
-    const b = computeTimeBreakdown({ RealTimeMicroseconds: 10 * S, OSCPUVirtualTimeMicroseconds: 4 * S });
+    const b = computeTimeBreakdown({ RealTimeMicroseconds: 10 * S,}, { cpuUs: 4 * S });
     const ctx = threadTimeContext(b);
     expect(ctx?.threadTimeUs).toBe(10 * S);
     expect(ctx?.wallClockMs).toBeUndefined();

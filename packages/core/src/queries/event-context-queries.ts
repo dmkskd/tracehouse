@@ -1,4 +1,5 @@
 import { APP_SOURCE_LIKE } from './source-tags.js';
+import { CPU_TIME_US } from './profile-events-expressions.js';
 
 /**
  * Terminal query-log rows whose execution interval contains the event time.
@@ -35,7 +36,7 @@ FROM (
     query_start_time_microseconds,
     query_duration_ms,
     memory_usage,
-    ProfileEvents['OSCPUVirtualTimeMicroseconds'] AS cpu_us,
+    ${CPU_TIME_US} AS cpu_us,
     read_rows,
     read_bytes,
     written_rows,

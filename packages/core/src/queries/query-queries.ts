@@ -6,8 +6,26 @@
  */
 
 import { escapeValue, eventDateBoundForParameter } from './builder.js';
+import { CPU_TIME_US } from './profile-events-expressions.js';
 
-/** Get currently running queries from system.processes. */
+/** Running-query hash expression; see withProcessesNormalizedQueryHashCapability. */
+const PROCESSES_NORMALIZED_QUERY_HASH_EXPRESSION = 'toString(normalized_query_hash) AS normalized_query_hash';
+
+/**
+ * system.processes.normalized_query_hash is optional (capability
+ * 'processes_normalized_query_hash'); without it the column reads as ''.
+ */
+export function withProcessesNormalizedQueryHashCapability(sql: string, supported: boolean): string {
+  return sql.replace(
+    PROCESSES_NORMALIZED_QUERY_HASH_EXPRESSION,
+    supported ? PROCESSES_NORMALIZED_QUERY_HASH_EXPRESSION : "'' AS normalized_query_hash",
+  );
+}
+
+/**
+ * Get currently running queries from system.processes. Pass through
+ * withProcessesNormalizedQueryHashCapability before running.
+ */
 export const RUNNING_QUERIES = `
   SELECT
     query_id,
@@ -22,7 +40,8 @@ export const RUNNING_QUERIES = `
     IF(total_rows_approx > 0, read_rows / total_rows_approx, 0) AS progress,
     is_initial_query,
     initial_query_id,
-    hostName() AS hostname
+    hostName() AS hostname,
+    ${PROCESSES_NORMALIZED_QUERY_HASH_EXPRESSION}
   FROM {{cluster_aware:system.processes}}
   WHERE is_cancelled = 0
   ORDER BY elapsed DESC
@@ -107,7 +126,7 @@ export function buildQueryHistorySQL(options: QueryHistorySQLOptions = {}): stri
     query_kind,
     databases,
     tables,
-    ProfileEvents['OSCPUVirtualTimeMicroseconds'] AS cpu_time_us,
+    ${CPU_TIME_US} AS cpu_time_us,
     ProfileEvents['NetworkSendBytes'] AS network_send_bytes,
     ProfileEvents['NetworkReceiveBytes'] AS network_receive_bytes,
     ProfileEvents['ReadBufferFromFileDescriptorReadBytes'] AS disk_read_bytes,
@@ -166,7 +185,7 @@ export const SUB_QUERIES = `
     -- back to solid bars whenever topology inference fails and this query is
     -- the only source — the bars would silently lose their explanation.
     ProfileEvents['RealTimeMicroseconds'] AS real_time_us,
-    ProfileEvents['OSCPUVirtualTimeMicroseconds'] AS cpu_time_us,
+    ${CPU_TIME_US} AS cpu_time_us,
     ProfileEvents['OSIOWaitMicroseconds'] AS io_wait_us,
     ProfileEvents['OSCPUWaitMicroseconds'] AS cpu_wait_us,
     ProfileEvents['NetworkReceiveElapsedMicroseconds'] AS net_recv_wait_us,
@@ -211,7 +230,8 @@ export const DISTRIBUTED_TOPOLOGY_EXECUTIONS = `
     tables,
     if(length(formatted_query) > 0, formatted_query, query) AS query_preview,
     Settings,
-    ProfileEvents
+    ProfileEvents,
+    ${CPU_TIME_US} AS cpu_time_us
   FROM {{cluster_aware:system.query_log}}
   WHERE (initial_query_id = {initial_query_id} OR query_id = {initial_query_id})
     AND type IN ('QueryFinish', 'ExceptionWhileProcessing', 'ExceptionBeforeStart')
@@ -247,7 +267,8 @@ export const DISTRIBUTED_TOPOLOGY_EXECUTIONS_BY_QUERY_IDS = `
     tables,
     if(length(formatted_query) > 0, formatted_query, query) AS query_preview,
     Settings,
-    ProfileEvents
+    ProfileEvents,
+    ${CPU_TIME_US} AS cpu_time_us
   FROM {{cluster_aware:system.query_log}}
   WHERE query_id IN ({{query_id_list}})
     AND type IN ('QueryFinish', 'ExceptionWhileProcessing', 'ExceptionBeforeStart')
@@ -388,6 +409,7 @@ export const BATCH_SUB_QUERIES = `
     selected_marks_total,
     selected_ranges,
     thread_count,
+    cpu_time_us,
     query_preview,
     exception_code,
     exception,
@@ -415,6 +437,7 @@ export const BATCH_SUB_QUERIES = `
         ProfileEvents['SelectedMarksTotal'] AS selected_marks_total,
         ProfileEvents['SelectedRanges'] AS selected_ranges,
         length(thread_ids) AS thread_count,
+        ${CPU_TIME_US} AS cpu_time_us,
         if(length(formatted_query) > 0, formatted_query, query) AS query_preview,
         exception_code,
         exception,
@@ -587,31 +610,77 @@ export const QUERY_LOG_FLUSH_INTERVAL = `
 `;
 
 /**
- * Find similar queries by normalized_query_hash.
- * Useful for finding patterns and comparing performance across similar queries.
+ * Executions of one query for the History tab: by normalized_query_hash, or
+ * with exact = 1 by sipHash64(query). Last 30 days, newest {limit}, returned
+ * oldest first. GROUP BY query_id drops the duplicate rows clusterAllReplicas
+ * returns from replicas of the same shard.
  *
- * NOTE: This template is currently unused — getSimilarQueries() in
- * query-analyzer.ts builds its own inline SQL with richer columns.
- * Kept for reference; consider removing if confirmed dead code.
- *
- * Requires: normalized_query_hash, limit params
+ * Requires: hash (UInt64), exact (0/1), limit params
  */
 export const SIMILAR_QUERIES = `
+  SELECT * FROM (
+    SELECT
+      query_id,
+      toString(any(similar_rows.query_start_time), 'UTC') AS query_start_time,
+      any(query_duration_ms) AS query_duration_ms,
+      any(read_rows) AS read_rows,
+      any(read_bytes) AS read_bytes,
+      any(result_rows) AS result_rows,
+      any(memory_usage) AS memory_usage,
+      any(${CPU_TIME_US}) AS cpu_time_us,
+      any(user) AS user,
+      any(hostName()) AS client_hostname,
+      any(exception_code) AS exception_code,
+      any(exception) AS exception,
+      any(Settings) AS Settings,
+      any(query) AS query,
+      any(query_kind) AS query_kind
+    FROM {{cluster_aware:system.query_log}} AS similar_rows
+    WHERE if({exact:UInt8} = 1, sipHash64(similar_rows.query), similar_rows.normalized_query_hash) = {hash:UInt64}
+      AND type IN ('QueryFinish', 'ExceptionWhileProcessing', 'ExceptionBeforeStart')
+      AND event_date >= today() - 30
+    GROUP BY query_id
+    ORDER BY any(similar_rows.query_start_time) DESC
+    LIMIT {limit:UInt32}
+  )
+  ORDER BY query_start_time ASC
+`;
+
+/**
+ * Duration trend per query pattern for the query list: p50/p95/p99 per time
+ * bucket plus over the whole range, for the patterns shown on the current page.
+ *
+ * Successful executions only (type = 'QueryFinish'): failures end early or late
+ * and would hide how long the pattern normally takes.
+ * The per-bucket quantile states are merged for the whole-range percentiles,
+ * so both come from one scan.
+ *
+ * Requires: start_date, start_time, end_time, bucket_seconds,
+ * normalized_query_hashes (comma-separated UInt64 values)
+ */
+export const QUERY_LATENCY_TRENDS = `
   SELECT
-    query_id,
-    toString(query_start_time, 'UTC') AS query_start_time,
-    query_duration_ms,
-    read_rows,
-    read_bytes,
-    memory_usage,
-    user,
-    exception_code
-  FROM {{cluster_aware:system.query_log}}
-  WHERE normalized_query_hash = {normalized_query_hash}
-    AND type IN ('QueryFinish', 'ExceptionWhileProcessing')
-    AND event_date >= today() - 30
-  ORDER BY event_time DESC
-  LIMIT {limit}
+    toString(normalized_query_hash) AS normalized_query_hash,
+    sum(bucket_calls) AS calls,
+    quantilesMerge(0.5, 0.95, 0.99)(duration_state) AS percentiles_ms,
+    arraySort(b -> b.1, groupArray((bucket_start, bucket_calls, finalizeAggregation(duration_state)))) AS buckets
+  FROM (
+    SELECT
+      normalized_query_hash,
+      toUnixTimestamp(toStartOfInterval(event_time, toIntervalSecond({bucket_seconds:UInt32}))) AS bucket_start,
+      count() AS bucket_calls,
+      quantilesState(0.5, 0.95, 0.99)(query_duration_ms) AS duration_state
+    FROM {{cluster_aware:system.query_log}}
+    WHERE event_date >= ${eventDateBoundForParameter('start_date')}
+      AND event_time >= {start_time}
+      AND event_time <= {end_time}
+      AND type = 'QueryFinish'
+      AND normalized_query_hash IN (
+        SELECT toUInt64(arrayJoin(splitByChar(',', {normalized_query_hashes:String})))
+      )
+    GROUP BY normalized_query_hash, bucket_start
+  )
+  GROUP BY normalized_query_hash
 `;
 
 /**
@@ -682,7 +751,7 @@ export const QUERY_THREAD_BREAKDOWN = `
     toString(event_time_microseconds, 'UTC') AS event_time_microseconds,
     toString(query_start_time_microseconds, 'UTC') AS query_start_time_microseconds,
     toString(initial_query_start_time_microseconds, 'UTC') AS initial_query_start_time_microseconds,
-    ProfileEvents['OSCPUVirtualTimeMicroseconds'] AS cpu_time_us,
+    ${CPU_TIME_US} AS cpu_time_us,
     ProfileEvents['UserTimeMicroseconds'] AS user_time_us,
     ProfileEvents['SystemTimeMicroseconds'] AS system_time_us,
     ProfileEvents['OSIOWaitMicroseconds'] AS io_wait_us,

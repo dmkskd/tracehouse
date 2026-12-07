@@ -21,6 +21,7 @@ import {
   PROBE_TRACEHOUSE_SAMPLING_TABLES,
   PROBE_SYSTEM_TABLE_ACCESS_TABLES,
   PROBE_METRIC_LOG_REPLICATION_COLUMNS,
+  PROBE_PROCESSES_COLUMNS,
   PROBE_QUERY_METRIC_LOG_COLUMNS,
   PROBE_PROCESSORS_PROFILE_LOG_SCHEMA,
   PROBE_ACCESS_SHOW_PRIVILEGES,
@@ -301,6 +302,7 @@ export class MonitoringCapabilitiesService {
       metricLogReplicationColumns,
       queryMetricLogColumns,
       processorProfileSchema,
+      processesColumns,
     ] = await Promise.all([
       this.probeCapabilitySnapshot(),
       this.probeLogTables(),
@@ -310,6 +312,7 @@ export class MonitoringCapabilitiesService {
       this.probeMetricLogReplicationColumns(),
       this.probeQueryMetricLogColumns(),
       this.probeProcessorProfileSchema(),
+      this.probeProcessesColumns(),
     ]);
     const version = snapshot.version;
     const systemTableAccess = snapshot.systemTables;
@@ -453,6 +456,18 @@ export class MonitoringCapabilitiesService {
             .filter(column => !metricLogReplicationColumns.has(column))
             .join(', ')}`,
       source: 'system.metric_log.ProfileEvent_Replicated*',
+    });
+    const hasProcessesNormalizedQueryHash = processesColumns.has('normalized_query_hash');
+    capabilities.push({
+      id: 'processes_normalized_query_hash',
+      label: 'Running Query Hash',
+      description: 'system.processes.normalized_query_hash, used to show the latency trend of running queries.',
+      available: hasProcessesNormalizedQueryHash,
+      category: 'introspection',
+      detail: hasProcessesNormalizedQueryHash
+        ? 'normalized_query_hash available'
+        : 'normalized_query_hash column not available',
+      source: 'system.processes.normalized_query_hash',
     });
     // X-Ray alternate source: the table alone is not enough, the counters the
     // X-Ray reads must exist too. See PROBE_QUERY_METRIC_LOG_COLUMNS.
@@ -991,6 +1006,25 @@ export class MonitoringCapabilitiesService {
     } catch (error) {
       console.error(
         '[MonitoringCapabilitiesService] probeQueryMetricLogColumns error:',
+        error,
+      );
+    }
+    return result;
+  }
+
+  private async probeProcessesColumns(): Promise<Set<string>> {
+    const result = new Set<string>();
+    try {
+      const rows = await this.adapter.executeQuery<{ name: string }>(
+        tagQuery(
+          PROBE_PROCESSES_COLUMNS,
+          sourceTag(TAB_INTERNAL, 'processesColumns'),
+        ),
+      );
+      for (const row of rows) result.add(String(row.name));
+    } catch (error) {
+      console.error(
+        '[MonitoringCapabilitiesService] probeProcessesColumns error:',
         error,
       );
     }

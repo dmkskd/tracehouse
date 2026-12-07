@@ -13,6 +13,7 @@ export const TIMELINE_ACTIVITY_LIMIT = 100;
 const SEC_TO_MS = 1000;
 
 import { APP_SOURCE_LIKE } from './source-tags.js';
+import { CPU_TIME_US } from './profile-events-expressions.js';
 
 /** Default metric_log sampling interval (ms) — used when the actual gap is missing or out of range. */
 const DEFAULT_INTERVAL_MS = 1000;
@@ -327,7 +328,7 @@ export const ACTIVE_QUERIES = `
     tables,
     toString(query_start_time, 'UTC') AS qst,
     toString(query_start_time + toIntervalMillisecond(query_duration_ms), 'UTC') AS qet,
-    ProfileEvents['OSCPUVirtualTimeMicroseconds'] AS cpu_us,
+    ${CPU_TIME_US} AS cpu_us,
     ProfileEvents['NetworkSendBytes'] AS net_send,
     ProfileEvents['NetworkReceiveBytes'] AS net_recv,
     read_bytes AS disk_read,
@@ -365,7 +366,7 @@ export const ACTIVE_QUERIES_TRACKED = `
     tables,
     toString(query_start_time, 'UTC') AS qst,
     toString(query_start_time + toIntervalMillisecond(query_duration_ms), 'UTC') AS qet,
-    ProfileEvents['OSCPUVirtualTimeMicroseconds'] AS cpu_us,
+    ${CPU_TIME_US} AS cpu_us,
     ProfileEvents['NetworkSendBytes'] AS net_send,
     ProfileEvents['NetworkReceiveBytes'] AS net_recv,
     read_bytes AS disk_read,
@@ -445,7 +446,7 @@ export const ACTIVE_MERGES_DETAIL = `
 export const ACTIVE_MERGES_PROFILE = `
   SELECT
     part_name,
-    ProfileEvents['OSCPUVirtualTimeMicroseconds'] AS cpu_us,
+    ${CPU_TIME_US} AS cpu_us,
     ProfileEvents['NetworkSendBytes'] AS net_send,
     ProfileEvents['NetworkReceiveBytes'] AS net_recv,
     ProfileEvents['OSReadBytes'] AS disk_read,
@@ -497,7 +498,7 @@ export const ACTIVE_MUTATIONS_DETAIL = `
 export const ACTIVE_MUTATIONS_PROFILE = `
   SELECT
     part_name,
-    ProfileEvents['OSCPUVirtualTimeMicroseconds'] AS cpu_us,
+    ${CPU_TIME_US} AS cpu_us,
     ProfileEvents['NetworkSendBytes'] AS net_send,
     ProfileEvents['NetworkReceiveBytes'] AS net_recv,
     ProfileEvents['OSReadBytes'] AS disk_read,
@@ -526,7 +527,7 @@ export const RUNNING_QUERIES_TIMELINE = `
     toUInt64(elapsed * ${SEC_TO_MS}) AS query_duration_ms,
     query_kind,
     toString(now() - toIntervalSecond(toUInt32(elapsed)), 'UTC') AS qst,
-    ProfileEvents['UserTimeMicroseconds'] + ProfileEvents['SystemTimeMicroseconds'] AS cpu_us,
+    ${CPU_TIME_US} AS cpu_us,
     ProfileEvents['NetworkSendBytes'] AS net_send,
     ProfileEvents['NetworkReceiveBytes'] AS net_recv,
     ProfileEvents['OSReadBytes'] AS disk_read,
