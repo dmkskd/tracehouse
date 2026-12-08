@@ -1324,17 +1324,16 @@ export interface ResourceArena3DProps {
   };
   queries: RunningQueryInfo[];
   merges: ActiveMergeInfo[];
-  cpuUsage: number;
-  memoryPct: number;
+  /** null when unavailable for the selected servers; shown as -- */
+  cpuUsage: number | null;
+  memoryPct: number | null;
   onQueryClick?: (queryId: string) => void;
   /** Compact mode for split-by-host view — shorter height, no legend */
   compact?: boolean;
-  /** Whether split view is available (multi-host cluster) */
-  splitAvailable?: boolean;
   /** Whether split view is active */
   splitActive?: boolean;
-  /** Toggle split view */
-  onSplitToggle?: () => void;
+  /** Server picker and layout controls, rendered at the start of the header */
+  headerControls?: React.ReactNode;
   /** Finished queries/merges, to backfill the timeline and finalize entries seen live */
   history?: RecentActivity | null;
   /**
@@ -1356,7 +1355,7 @@ const hdrVal: React.CSSProperties = { marginLeft: 6, fontWeight: 700 };
 
 export const ResourceArena3D: React.FC<ResourceArena3DProps> = ({
   queries, merges, cpuUsage, memoryPct, compact,
-  splitAvailable, splitActive, onSplitToggle, history, onOperationsFinished, height = 520, hosts = [], eventState,
+  splitActive, headerControls, history, onOperationsFinished, height = 520, hosts = [], eventState,
 }) => {
   const [hovered, setHovered] = useState<BlockEntry | null>(null);
   const [selected, setSelected] = useState<BlockEntry | null>(null);
@@ -1717,26 +1716,7 @@ export const ResourceArena3D: React.FC<ResourceArena3DProps> = ({
         background: 'linear-gradient(180deg, rgba(12,12,20,0.9) 0%, transparent 100%)',
       }}>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-          {splitAvailable && onSplitToggle && (
-            <button
-              onClick={onSplitToggle}
-              title="Split 3D arena by server"
-              style={{
-                display: 'flex', alignItems: 'center', gap: 4,
-                fontSize: 9, fontFamily: 'monospace', fontWeight: 600, letterSpacing: 1,
-                color: splitActive ? '#60a5fa' : 'rgba(255,255,255,0.45)',
-                background: splitActive ? 'rgba(96,165,250,0.12)' : 'transparent',
-                border: 'none', borderRadius: 3, padding: '2px 6px',
-                cursor: 'pointer', transition: 'all 0.15s',
-              }}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10">
-                <rect x="0" y="0" width="10" height="4" rx="1" fill="currentColor" />
-                <rect x="0" y="6" width="10" height="4" rx="1" fill="currentColor" />
-              </svg>
-              SPLIT
-            </button>
-          )}
+          {headerControls}
           <span style={hdrLabel}>
             QUERIES <span style={{ ...hdrVal, color: queries.length > 0 ? '#3B82F6' : 'rgba(255,255,255,0.15)' }}>{queries.length}</span>
           </span>
@@ -1752,11 +1732,11 @@ export const ResourceArena3D: React.FC<ResourceArena3DProps> = ({
             buttonStyle={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#cbd5e1', background: eventsVisible ? 'rgba(96,165,250,.12)' : 'transparent', border: 0, borderLeft: '1px solid rgba(255,255,255,.15)', borderRadius: '0 4px 4px 0', padding: '4px 7px', fontFamily: 'monospace', fontSize: 11, cursor: 'pointer' }} />
         </div>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-          <span style={{ ...hdrLabel, color: `rgba(59,130,246,${0.5 + Math.min(1, cpuUsage / 100) * 0.5})` }}>
-            CPU {cpuUsage.toFixed(1)}%
+          <span style={{ ...hdrLabel, color: `rgba(59,130,246,${0.5 + Math.min(1, (cpuUsage ?? 0) / 100) * 0.5})` }}>
+            CPU {cpuUsage === null ? '--' : `${cpuUsage.toFixed(1)}%`}
           </span>
-          <span style={{ ...hdrLabel, color: `rgba(139,92,246,${0.5 + (memoryPct / 100) * 0.5})` }}>
-            MEM {memoryPct.toFixed(1)}%
+          <span style={{ ...hdrLabel, color: `rgba(139,92,246,${0.5 + ((memoryPct ?? 0) / 100) * 0.5})` }}>
+            MEM {memoryPct === null ? '--' : `${memoryPct.toFixed(1)}%`}
           </span>
           <Link
             to="/timetravel"

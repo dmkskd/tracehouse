@@ -16,6 +16,7 @@ import type {
   QpsPoint,
   DeepDiveWidgets,
   RecentActivity,
+  HostResourceUsage,
 } from '../types/overview.js';
 import { DEFAULT_ALERT_THRESHOLDS } from '../types/overview.js';
 import {
@@ -35,6 +36,7 @@ import {
   GET_SERVER_INFO,
   GET_CLUSTER_RESOURCE_CAPACITY,
   GET_CLUSTER_ASYNC_METRICS,
+  GET_CLUSTER_HOST_RESOURCES,
   GET_REJECTED_QUERIES_COUNT,
   GET_QPS_HISTORY,
   GET_MAX_CONCURRENT_QUERIES,
@@ -290,6 +292,7 @@ export class OverviewService {
         qpsHistory,
         maxConcurrent,
         ioRates,
+        hostResources,
       ] = await Promise.all([
         this.getServerInfo(),
         this.getRunningQueries(),
@@ -307,6 +310,7 @@ export class OverviewService {
         this.getQpsHistory(),
         this.getMaxConcurrentQueries(),
         this.getRecentIORates(),
+        this.getHostResources(),
       ]);
 
       // Calculate resource attribution — pass cluster-wide totals from serverInfo
@@ -343,6 +347,7 @@ export class OverviewService {
       return {
         serverInfo,
         resourceAttribution,
+        hostResources,
         runningQueries,
         activeMerges,
         replication,
@@ -871,6 +876,23 @@ export class OverviewService {
     } catch (error) {
       console.error('[OverviewService] getRecentIORates error:', error);
       return { readBytesPerSec: 0, writeBytesPerSec: 0 };
+    }
+  }
+
+  async getHostResources(): Promise<HostResourceUsage[]> {
+    try {
+      const rows = await this.adapter.executeQuery<{ hostname: string; cpu_pct: number; rss: number; ram: number }>(
+        tagQuery(GET_CLUSTER_HOST_RESOURCES, sourceTag(TAB_OVERVIEW, 'hostResources'))
+      );
+      return rows.map(r => ({
+        hostname: String(r.hostname),
+        cpuPct: Number(r.cpu_pct) || 0,
+        rss: Number(r.rss) || 0,
+        ram: Number(r.ram) || 0,
+      }));
+    } catch (error) {
+      console.error('[OverviewService] getHostResources error:', error);
+      return [];
     }
   }
 

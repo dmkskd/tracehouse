@@ -140,6 +140,16 @@ export interface QueryConcurrency {
   qpsHistory: QpsPoint[];
 }
 
+export interface HostResourceUsage {
+  hostname: string;
+  /** CPU usage, 0-100, from normalized OS user + system time. */
+  cpuPct: number;
+  /** Resident memory in bytes. */
+  rss: number;
+  /** Effective RAM in bytes (cgroup-aware). */
+  ram: number;
+}
+
 export interface OverviewData {
   serverInfo: {
     hostname: string;
@@ -159,6 +169,8 @@ export interface OverviewData {
     clusterHosts?: string[];
   };
   resourceAttribution: ResourceAttribution;
+  /** Per-host CPU and memory. Empty when the host breakdown query fails. */
+  hostResources?: HostResourceUsage[];
   runningQueries: RunningQueryInfo[];
   activeMerges: ActiveMergeInfo[];
   replication: ReplicationSummary;

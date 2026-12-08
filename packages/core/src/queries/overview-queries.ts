@@ -460,6 +460,33 @@ WHERE metric IN ('NumberOfCPUCores', 'CGroupMaxCPU', 'OSMemoryTotal', 'CGroupMem
 GROUP BY hostname
 `;
 
+/**
+ * Per-host CPU and memory for the arena server picker.
+ * cpu_pct uses the same normalized OS times as the cluster total;
+ * ram is the cgroup limit when set and below host RAM.
+ */
+export const GET_CLUSTER_HOST_RESOURCES = `
+SELECT
+    hostname,
+    least(100, (user_norm + system_norm) * 100) AS cpu_pct,
+    rss,
+    if(cgroup_mem > 0 AND cgroup_mem < 1e18 AND cgroup_mem <= host_mem, cgroup_mem, host_mem) AS ram
+FROM (
+    SELECT
+        hostName() AS hostname,
+        anyIf(value, metric = 'OSUserTimeNormalized') AS user_norm,
+        anyIf(value, metric = 'OSSystemTimeNormalized') AS system_norm,
+        anyIf(value, metric = 'MemoryResident') AS rss,
+        anyIf(value, metric = 'OSMemoryTotal') AS host_mem,
+        greatest(anyIf(value, metric = 'CGroupMemoryTotal'), anyIf(value, metric = 'CGroupMemoryLimit')) AS cgroup_mem
+    FROM {{cluster_aware:system.asynchronous_metrics}}
+    WHERE metric IN ('OSUserTimeNormalized', 'OSSystemTimeNormalized', 'MemoryResident',
+                     'OSMemoryTotal', 'CGroupMemoryTotal', 'CGroupMemoryLimit')
+    GROUP BY hostname
+)
+ORDER BY hostname
+`;
+
 // =============================================================================
 // QUERY MONITOR — single combined query for the stat cards
 // =============================================================================

@@ -471,13 +471,14 @@ function SwimTooltip({ entry, mousePos, containerWidth, containerHeight }: {
 export interface ResourceArenaSwimlaneProps {
   queries: RunningQueryInfo[];
   merges: ActiveMergeInfo[];
-  cpuUsage: number;
-  memoryPct: number;
+  /** null when unavailable for the selected servers; shown as -- */
+  cpuUsage: number | null;
+  memoryPct: number | null;
   onQueryClick?: (queryId: string) => void;
   compact?: boolean;
-  splitAvailable?: boolean;
   splitActive?: boolean;
-  onSplitToggle?: () => void;
+  /** Server picker and layout controls, rendered at the start of the header */
+  headerControls?: React.ReactNode;
   /** Finished queries/merges, to backfill the timeline and finalize entries seen live */
   history?: RecentActivity | null;
   /**
@@ -495,7 +496,7 @@ const hdrVal: React.CSSProperties = { marginLeft: 6, fontWeight: 700 };
 
 export const ResourceArenaSwimlane: React.FC<ResourceArenaSwimlaneProps> = ({
   queries, merges, cpuUsage, memoryPct, compact,
-  splitAvailable, splitActive, onSplitToggle, history, onOperationsFinished,
+  splitActive, headerControls, history, onOperationsFinished,
 }) => {
   const [hovered, setHovered] = useState<SwimEntry | null>(null);
   const [selected, setSelected] = useState<SwimEntry | null>(null);
@@ -783,22 +784,7 @@ export const ResourceArenaSwimlane: React.FC<ResourceArenaSwimlaneProps> = ({
         background: 'linear-gradient(180deg, rgba(12,12,20,0.95) 0%, rgba(12,12,20,0.7) 80%, transparent 100%)',
       }}>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-          {splitAvailable && onSplitToggle && (
-            <button
-              onClick={(e) => { e.stopPropagation(); onSplitToggle(); }}
-              title="Split arena by server"
-              style={{
-                display: 'flex', alignItems: 'center', gap: 4,
-                fontSize: 9, fontFamily: 'monospace', fontWeight: 600, letterSpacing: 1,
-                color: splitActive ? '#60a5fa' : 'rgba(255,255,255,0.45)',
-                background: splitActive ? 'rgba(96,165,250,0.12)' : 'transparent',
-                border: 'none', borderRadius: 3, padding: '2px 6px',
-                cursor: 'pointer',
-              }}
-            >
-              SPLIT
-            </button>
-          )}
+          {headerControls && <div onClick={e => e.stopPropagation()}>{headerControls}</div>}
           <span style={hdrLabel}>
             QUERIES <span style={{ ...hdrVal, color: queries.length > 0 ? '#3B82F6' : 'rgba(255,255,255,0.15)' }}>{queries.length}</span>
           </span>
@@ -809,11 +795,11 @@ export const ResourceArenaSwimlane: React.FC<ResourceArenaSwimlaneProps> = ({
           )}
         </div>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-          <span style={{ ...hdrLabel, color: `rgba(59,130,246,${0.5 + Math.min(1, cpuUsage / 100) * 0.5})` }}>
-            CPU {cpuUsage.toFixed(1)}%
+          <span style={{ ...hdrLabel, color: `rgba(59,130,246,${0.5 + Math.min(1, (cpuUsage ?? 0) / 100) * 0.5})` }}>
+            CPU {cpuUsage === null ? '--' : `${cpuUsage.toFixed(1)}%`}
           </span>
-          <span style={{ ...hdrLabel, color: `rgba(139,92,246,${0.5 + (memoryPct / 100) * 0.5})` }}>
-            MEM {memoryPct.toFixed(1)}%
+          <span style={{ ...hdrLabel, color: `rgba(139,92,246,${0.5 + ((memoryPct ?? 0) / 100) * 0.5})` }}>
+            MEM {memoryPct === null ? '--' : `${memoryPct.toFixed(1)}%`}
           </span>
         </div>
       </div>

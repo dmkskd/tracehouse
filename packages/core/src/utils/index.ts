@@ -114,3 +114,4 @@ export {
   distributedErrorMessage, receivedFromHosts,
 } from './distributed-failure.js';
 export type { DistributedFailureDetail, DistributedFailureInput, DistributedFailureReport, DistributedFailureStatus } from './distributed-failure.js';
+export { filterByArenaHosts, filterActivityByArenaHosts, summarizeArenaHostResources } from './arena-host-filter.js';

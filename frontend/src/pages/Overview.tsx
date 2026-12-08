@@ -38,6 +38,8 @@ import {
   ResourceArenaSwimlane,
 } from '../components/overview';
 import type { ClusterHistoricalMetricsPoint, RunningQueryInfo, ActiveMergeInfo } from '@tracehouse/core';
+import { filterByArenaHosts, filterActivityByArenaHosts, summarizeArenaHostResources } from '@tracehouse/core';
+import { ArenaServerControls } from '../components/overview/ArenaServerControls';
 import type { ChartDataPoint, TrendMetricType, MetricStats } from '../stores/timeSeriesStore';
 import { TruncatedHost } from '../components/common/TruncatedHost';
 import { ObservabilitySunburst, DetailSidebar, OBSERVABILITY_DATA, mergeAvailability } from '../components/observability-map';
@@ -59,6 +61,7 @@ export const OVERVIEW_SHARE_SCHEMA = defineShareSchema({
   overview_host: { type: 'string' },
   overview_split: { type: 'boolean', default: false, persistDefault: true },
   overview_arena_split: { type: 'boolean', default: false, persistDefault: true },
+  overview_arena_hosts: { type: 'string[]' },
   overview_range: { type: 'number', default: 15, persistDefault: true },
   overview_map_search: { type: 'string' },
   overview_map_node: { type: 'string' },
@@ -89,6 +92,7 @@ const NoConnection: React.FC<{ onConnect: () => void }> = ({ onConnect }) => (
 // Stable empty arrays to avoid creating new references on every render
 const EMPTY_QUERIES: RunningQueryInfo[] = [];
 const EMPTY_MERGES: ActiveMergeInfo[] = [];
+const EMPTY_HOSTS: string[] = [];
 
 export const Overview: React.FC = () => {
   const location = useAppLocation();
@@ -151,6 +155,8 @@ export const Overview: React.FC = () => {
   const setSplitView = (enabled: boolean) => updateSharedState({ overview_split: enabled });
   const arenaSplitView = sharedState.overview_arena_split ?? false;
   const setArenaSplitView = (enabled: boolean) => updateSharedState({ overview_arena_split: enabled });
+  const arenaSelectedHosts = sharedState.overview_arena_hosts ?? EMPTY_HOSTS;
+  const setArenaSelectedHosts = (hosts: string[]) => updateSharedState({ overview_arena_hosts: hosts.length > 0 ? hosts : undefined });
   const preferredViewMode = useUserPreferenceStore(s => s.preferredViewMode);
 
   // Cluster hostnames from server info (reliable - always returns all nodes)
@@ -502,6 +508,34 @@ export const Overview: React.FC = () => {
   const clusterMemPct = ra && ra.memory.totalRAM > 0
     ? (ra.memory.totalRSS / ra.memory.totalRAM) * 100 : 0;
 
+  // Resource arena server picker: hosts that left the cluster drop out of the selection.
+  const arenaPicked = useMemo(
+    () => arenaSelectedHosts.filter(host => arenaHosts.includes(host)),
+    [arenaSelectedHosts, arenaHosts],
+  );
+  const arenaQueries = useMemo(
+    () => filterByArenaHosts(liveData?.runningQueries ?? EMPTY_QUERIES, arenaPicked),
+    [liveData?.runningQueries, arenaPicked],
+  );
+  const arenaMerges = useMemo(
+    () => filterByArenaHosts(liveData?.activeMerges ?? EMPTY_MERGES, arenaPicked),
+    [liveData?.activeMerges, arenaPicked],
+  );
+  const arenaActivity = useMemo(() => filterActivityByArenaHosts(arenaHistory, arenaPicked), [arenaHistory, arenaPicked]);
+  // With servers picked, CPU/MEM come only from those hosts; null (shown as --) when any is missing.
+  const arenaPickedResources = arenaPicked.length > 0
+    ? summarizeArenaHostResources(liveData?.hostResources ?? [], arenaPicked) : null;
+  const arenaCpuPct = arenaPicked.length > 0
+    ? arenaPickedResources?.cpuPct ?? null
+    : (isCluster ? clusterCpuPct : (metrics?.cpu_usage ?? 0));
+  const arenaMemPct = arenaPicked.length > 0
+    ? arenaPickedResources?.memoryPct ?? null
+    : (isCluster ? clusterMemPct : memoryPercentage);
+  const arenaControls = (
+    <ArenaServerControls hosts={arenaHosts} selectedHosts={arenaPicked} onSelectedHostsChange={setArenaSelectedHosts}
+      perServerView={arenaSplitView} onPerServerViewChange={setArenaSplitView} />
+  );
+
   // Sparkline data: cluster-wide from attribution history when in cluster mode,
   // otherwise single-node from metricsHistory
   const sparkCpu = useMemo(() =>
@@ -674,33 +708,31 @@ export const Overview: React.FC = () => {
           {preferredViewMode === '3d' ? (
             <div ref={arenaAnchorRef}>
             <ResourceArena3D
-              key={`3d-${activeProfileId}-${servicesGenRef.current}`}
+              key={`3d-${activeProfileId}-${servicesGenRef.current}-${arenaPicked.join(',')}`}
               height={getArenaHeight(arenaAvailableHeight)}
-              hosts={arenaHosts}
-              queries={liveData?.runningQueries ?? EMPTY_QUERIES}
-              merges={liveData?.activeMerges ?? EMPTY_MERGES}
-              cpuUsage={isCluster ? clusterCpuPct : (metrics?.cpu_usage ?? 0)}
-              memoryPct={isCluster ? clusterMemPct : memoryPercentage}
+              hosts={arenaPicked.length > 0 ? arenaPicked : arenaHosts}
+              queries={arenaQueries}
+              merges={arenaMerges}
+              cpuUsage={arenaCpuPct}
+              memoryPct={arenaMemPct}
               onQueryClick={toggleExpandedQuery}
-              splitAvailable={arenaHosts.length > 1}
               splitActive={arenaSplitView}
-              onSplitToggle={() => setArenaSplitView(!arenaSplitView)}
-              history={arenaHistory}
+              headerControls={arenaControls}
+              history={arenaActivity}
               onOperationsFinished={refreshArenaHistory}
             />
             </div>
           ) : (
             <ResourceArenaSwimlane
-              key={`swim-${activeProfileId}-${servicesGenRef.current}`}
-              queries={liveData?.runningQueries ?? EMPTY_QUERIES}
-              merges={liveData?.activeMerges ?? EMPTY_MERGES}
-              cpuUsage={isCluster ? clusterCpuPct : (metrics?.cpu_usage ?? 0)}
-              memoryPct={isCluster ? clusterMemPct : memoryPercentage}
+              key={`swim-${activeProfileId}-${servicesGenRef.current}-${arenaPicked.join(',')}`}
+              queries={arenaQueries}
+              merges={arenaMerges}
+              cpuUsage={arenaCpuPct}
+              memoryPct={arenaMemPct}
               onQueryClick={toggleExpandedQuery}
-              splitAvailable={arenaHosts.length > 1}
               splitActive={arenaSplitView}
-              onSplitToggle={() => setArenaSplitView(!arenaSplitView)}
-              history={arenaHistory}
+              headerControls={arenaControls}
+              history={arenaActivity}
               onOperationsFinished={refreshArenaHistory}
             />
           )}

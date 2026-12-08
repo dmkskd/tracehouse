@@ -45,4 +45,17 @@ describe('OverviewService live lookups', () => {
     expect(await service.getActiveMerge('default', 'no_such_table', 'all_1_2_1')).toBeNull();
     expect(await service.getActiveMerge('default', 'no_such_table', 'all_1_2_1', 'some-host')).toBeNull();
   });
+
+  it('returns per-host CPU and memory for the arena server picker', async () => {
+    const [{ hostname }] = await ctx.client.query({ query: 'SELECT hostName() AS hostname', format: 'JSONEachRow' })
+      .then(r => r.json<{ hostname: string }>());
+    const rows = await service.getHostResources();
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].hostname).toBe(hostname);
+    expect(rows[0].cpuPct).toBeGreaterThanOrEqual(0);
+    expect(rows[0].cpuPct).toBeLessThanOrEqual(100);
+    expect(rows[0].rss).toBeGreaterThan(0);
+    expect(rows[0].ram).toBeGreaterThanOrEqual(rows[0].rss);
+  });
 });
