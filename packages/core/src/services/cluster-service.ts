@@ -15,7 +15,7 @@
  */
 
 import type { IClickHouseAdapter } from '../adapters/types.js';
-import { tagQuery } from '../queries/builder.js';
+import { escapeValue, tagQuery } from '../queries/builder.js';
 import { TAB_CLUSTER, sourceTag } from '../queries/source-tags.js';
 
 export interface AvailableCluster {
@@ -210,9 +210,9 @@ export class ClusterService {
     }
 
     let result = sql.replace(CLUSTER_AWARE_RE, (_match, tableRef: string) => {
-      return `clusterAllReplicas('${clusterName}', ${tableRef})`;
+      return `clusterAllReplicas('${escapeValue(clusterName)}', ${tableRef})`;
     });
-    result = result.replace(CLUSTER_NAME_RE, `'${clusterName}'`);
+    result = result.replace(CLUSTER_NAME_RE, () => `'${escapeValue(clusterName)}'`);
 
     return result;
   }

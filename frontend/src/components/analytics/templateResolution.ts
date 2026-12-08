@@ -47,7 +47,7 @@ export class InvalidCustomTimeRangeError extends Error {
 
 function utcDateTimeLiteral(iso: string): string {
   const value = iso.slice(0, 19).replace('T', ' ');
-  return `toDateTime('${value}', 'UTC')`;
+  return `toDateTime('${escapeValue(value)}', 'UTC')`;
 }
 
 /**
@@ -88,8 +88,7 @@ export function resolveDrillParams(sql: string, drillParams: Record<string, stri
     (_match, column: string, fallback: string) => {
       const value = drillParams[column];
       if (value !== undefined) {
-        const escaped = escapeValue(value);
-        return `${column} = '${escaped}'`;
+        return `${column} = '${escapeValue(value)}'`;
       }
       return fallback.trim();
     }
@@ -99,8 +98,7 @@ export function resolveDrillParams(sql: string, drillParams: Record<string, stri
     (_match, column: string, fallback: string) => {
       const value = drillParams[column];
       if (value !== undefined) {
-        const escaped = escapeValue(value);
-        return `'${escaped}'`;
+        return `'${escapeValue(value)}'`;
       }
       return fallback.trim();
     }

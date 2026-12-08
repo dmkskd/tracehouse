@@ -96,6 +96,7 @@ export class TraceService {
           lines = await this.adapter.executeRawQuery(explainQuery, database);
         } else {
           // Fallback for adapters without executeRawQuery
+          // nosemgrep: clickhouse-tainted-param-to-executequery -- EXPLAIN of the SQL the user typed, by design; explainType is a closed union
           const rows = await this.adapter.executeQuery(explainQuery);
           lines = rows.map(r => {
             const row = r as Record<string, unknown>;
@@ -115,6 +116,7 @@ export class TraceService {
             if (this.adapter.executeRawQuery) {
               jsonLines = await this.adapter.executeRawQuery(jsonQuery, database);
             } else {
+              // nosemgrep: clickhouse-tainted-param-to-executequery -- EXPLAIN of the SQL the user typed, by design; explainType is a closed union
               const jsonRows = await this.adapter.executeQuery(jsonQuery);
               jsonLines = jsonRows.map(r => {
                 const row = r as Record<string, unknown>;

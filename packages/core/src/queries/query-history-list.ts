@@ -187,9 +187,9 @@ export function buildQueryHistoryListSQL(options: QueryHistoryOptions): string {
       // Running queries come from system.processes, never query_log.
       whereConditions.push('0');
     } else if (terminalTypes.length === 1) {
-      whereConditions.push(`type = '${terminalTypes[0]}'`);
+      whereConditions.push(`type = '${escapeValue(terminalTypes[0])}'`);
     } else if (terminalTypes.length < 3) {
-      whereConditions.push(`type IN (${terminalTypes.map(type => `'${type}'`).join(', ')})`);
+      whereConditions.push(`type IN (${terminalTypes.map(type => `'${escapeValue(type)}'`).join(', ')})`);
     }
   }
 

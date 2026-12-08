@@ -119,8 +119,8 @@ export class TimelineService {
     const hostnameFilter = hostnames.length === 0
       ? ''
       : hostnames.length === 1
-        ? `AND hostname() = '${hostnames[0]}'`
-        : `AND hostname() IN (${hostnames.map(host => `'${host}'`).join(', ')})`;
+        ? `AND hostname() = '${escapeValue(hostnames[0])}'`
+        : `AND hostname() IN (${hostnames.map(host => `'${escapeValue(host)}'`).join(', ')})`;
 
     const template = {
       memory: NAVIGATOR_MEMORY_TIMESERIES,
@@ -243,8 +243,8 @@ export class TimelineService {
     const withHost = (sql: string): string => {
       if (hostnames.length === 0) return sql;
       const filter = hostnames.length === 1
-        ? `AND hostname() = '${hostnames[0]}'`
-        : `AND hostname() IN (${hostnames.map(host => `'${host}'`).join(', ')})`;
+        ? `AND hostname() = '${escapeValue(hostnames[0])}'`
+        : `AND hostname() IN (${hostnames.map(host => `'${escapeValue(host)}'`).join(', ')})`;
       
       // Find the deepest-nested WHERE clause by tracking parenthesis depth.
       // Insert the filter after the conditions of that WHERE clause.
@@ -1256,6 +1256,7 @@ export class TimelineService {
     try {
       const sql = xform(buildQuery(RUNNING_QUERIES_TIMELINE, { ...filterParams, activity_limit: activityLimit })
         .replaceAll('{query_order_by}', queryOrderBy));
+      // nosemgrep: clickhouse-tainted-param-to-executequery -- queryOrderBy is looked up from the fixed QUERY_ORDER map
       const rows = await this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_TIME_TRAVEL, 'runningQueries')));
       const now = new Date();
       const queries: QuerySeries[] = [];

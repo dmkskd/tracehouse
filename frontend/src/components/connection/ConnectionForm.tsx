@@ -520,6 +520,7 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({ onClose, onSucce
               </div>
               <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '6px' }}>
                 {clusterName
+                  // nosemgrep: clickhouse-unescaped-sql-literal-interpolation -- UI help text
                   ? `Queries fan out across all replicas via clusterAllReplicas('${clusterName}', ...)`
                   : 'Queries run on this node only — no cluster fan-out'}
               </p>

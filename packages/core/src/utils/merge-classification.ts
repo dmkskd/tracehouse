@@ -31,6 +31,7 @@
  *   for correlation if CH adds part_log coverage in the future.
  */
 
+import { escapeValue } from '../queries/builder.js';
 /** Canonical merge category used throughout the app. */
 export type MergeCategory =
   | 'Regular'
@@ -114,7 +115,7 @@ export function partLogCategoryExpression(deduplicatingTable: string): string {
   const reason = 'toString(merge_reason)';
   const cases = Object.entries(MERGE_REASON_MAP)
     .filter(([, category]) => category !== 'Regular')
-    .map(([raw, category]) => `${reason} = '${raw}', '${MERGE_CATEGORIES[category].label}'`);
+    .map(([raw, category]) => `${reason} = '${escapeValue(raw)}', '${MERGE_CATEGORIES[category].label}'`);
   return `multiIf(
     event_type = 'MovePart', '${MERGE_CATEGORIES.TTLMove.label}',
     startsWith(part_name, 'patch-'), '${MERGE_CATEGORIES.LightweightUpdate.label}',
@@ -145,7 +146,7 @@ const DEDUP_ENGINES = new Set([
 
 /** SQL counterpart to isDeduplicatingEngine for history enrichment and sorting. */
 export function deduplicatingEngineCondition(engineColumn: string): string {
-  const engines = [...DEDUP_ENGINES].map(engine => `'${engine}'`).join(', ');
+  const engines = [...DEDUP_ENGINES].map(engine => `'${escapeValue(engine)}'`).join(', ');
   return `replaceRegexpOne(ifNull(${engineColumn}, ''), '^(Replicated|Shared)', '') IN (${engines})`;
 }
 

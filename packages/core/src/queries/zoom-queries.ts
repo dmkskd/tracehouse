@@ -1,5 +1,7 @@
 /** Merge zoom sampling remains independent of Query X-Ray source selection. */
 
+import { escapeValue } from './builder.js';
+
 /**
  * Fetch raw merge samples for all merges active in a time window.
  *
@@ -28,6 +30,6 @@ function buildZoomHostFilter(hostname?: string | readonly string[]): string {
     .map(host => host.replace(/[^a-zA-Z0-9._\-]/g, ''))
     .filter((host, index, values) => host.length > 0 && values.indexOf(host) === index);
   if (hosts.length === 0) return '';
-  if (hosts.length === 1) return `AND hostName() = '${hosts[0]}'`;
-  return `AND hostName() IN (${hosts.map(host => `'${host}'`).join(', ')})`;
+  if (hosts.length === 1) return `AND hostName() = '${escapeValue(hosts[0])}'`;
+  return `AND hostName() IN (${hosts.map(host => `'${escapeValue(host)}'`).join(', ')})`;
 }

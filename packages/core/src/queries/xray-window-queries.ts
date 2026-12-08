@@ -71,7 +71,7 @@ export function buildXRayWindowSamplesSQL(selection: SelectQueryXRaySourceInput,
       ${opts.localExecutions ? 'p.query_id' : 'if(empty(p.initial_query_id), p.query_id, p.initial_query_id)'} AS query_id,
       p.query_id AS sample_query_id, hostName() AS hostname,
       sample_time, sample_time AS query_start, memory_usage,
-      ${Object.entries(counters).map(([alias, event]) => `ProfileEvents['${event}'] AS ${alias}`).join(',\n      ')},
+      ${Object.entries(counters).map(([alias, event]) => `ProfileEvents['${escapeValue(event)}'] AS ${alias}`).join(',\n      ')},
       read_bytes, written_bytes
     FROM {{cluster_aware:tracehouse.processes_history}} AS p
     WHERE sample_time >= ${opts.start} - INTERVAL 1 MINUTE

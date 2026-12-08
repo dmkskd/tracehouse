@@ -187,7 +187,7 @@ export function eventDateBound(eventDate?: string, fallbackDays = 7): string {
     // Extract YYYY-MM-DD from ISO string or ClickHouse datetime
     const dateStr = eventDate.slice(0, 10);
     if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-      return conservativeEventDateBound(`'${dateStr}'`);
+      return conservativeEventDateBound(`'${escapeValue(dateStr)}'`);
     }
   }
   return `today() - ${fallbackDays}`;

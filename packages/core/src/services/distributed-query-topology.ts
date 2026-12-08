@@ -1063,6 +1063,7 @@ function buildClusterAllReplicasMarker(
     {
       source: 'query_log',
       message: cluster
+        // nosemgrep: clickhouse-unescaped-sql-literal-interpolation -- diagnostic message text
         ? `root query uses clusterAllReplicas('${cluster}', ...)`
         : 'root query uses clusterAllReplicas(...)',
     },

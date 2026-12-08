@@ -206,7 +206,6 @@ export class DatabaseExplorer {
 
     if (scalarCols.length === 0) return new Map();
 
-    const escapedPart = escapeValue(partName);
     // Build one SELECT with min/max for each column, cast to String.
     // Include count() so we can detect an empty result set — when _part matches
     // no rows (e.g. the part was merged away), ClickHouse min() returns epoch
@@ -220,7 +219,7 @@ export class DatabaseExplorer {
     }).join(',\n    ');
 
     const sql = tagQuery(
-      `SELECT count() AS _cnt, ${selects} FROM \`${escapeIdentifier(database)}\`.\`${escapeIdentifier(table)}\` WHERE _part = '${escapedPart}'`,
+      `SELECT count() AS _cnt, ${selects} FROM \`${escapeIdentifier(database)}\`.\`${escapeIdentifier(table)}\` WHERE _part = '${escapeValue(partName)}'`,
       sourceTag(TAB_DATABASES, 'partColumnMinMax'),
     );
 

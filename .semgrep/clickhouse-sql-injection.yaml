@@ -38,9 +38,11 @@ rules:
   # the syntactic shape of the bug regardless of which helper is used, so it
   # also flags sites with no escaping at all.
   # ---------------------------------------------------------------------------
+  # ERROR: at zero findings; known false-positive shapes are excluded below
+  # and the rest carry a `// nosemgrep: <rule> -- reason` marker.
   - id: clickhouse-unescaped-sql-literal-interpolation
     languages: [typescript, javascript]
-    severity: WARNING
+    severity: ERROR
     message: >-
       Value interpolated into a SQL string literal without escapeValue().
       If this value can originate from ClickHouse data (query_id, database,
@@ -51,9 +53,18 @@ rules:
         - "*.test.ts"
         - "*.test.tsx"
         - "__tests__/"
-    # Skips escapeValue() calls and SCREAMING_CASE compile-time constants
-    # (regex literals, datasource placeholders), which are not user data.
-    pattern-regex: "'\\$\\{(?!escapeValue\\()(?![A-Z][A-Z0-9_]*\\})[^}]*\\}'"
+        # Integration-test fixture DDL/queries over a throwaway test database.
+        - "/packages/core/src/queries/object-metadata-fixture-queries.ts"
+    patterns:
+      # Skips escapeValue() calls and SCREAMING_CASE compile-time constants,
+      # including member access on them (MERGE_CATEGORIES.TTLMove.label,
+      # MERGE_CATEGORIES[category].label), which are not user data.
+      - pattern-regex: "'\\$\\{(?!escapeValue\\()(?![A-Z][A-Z0-9_]*(?:\\.[A-Za-z0-9_]+|\\[[A-Za-z0-9_]+\\])*\\})[^}]*\\}'"
+      # Log and error message text is never sent as SQL.
+      - pattern-not-regex: "(?:console\\.[a-z]+|new [A-Za-z]*Error)\\(`[^`\\n]*"
+      # "-- @meta:"-style directive lines are dashboard metadata read by the
+      # @meta parser, inside a SQL comment.
+      - pattern-not-regex: "--\\s*@[a-z_]+:[^\\n]*"
 
   # ---------------------------------------------------------------------------
   # 3. Identifier interpolated into a backtick-quoted name.
@@ -83,12 +94,13 @@ rules:
   # Intra-file only on the OSS engine, but it covers the common shape where a
   # service method builds SQL from its own arguments and executes it.
   # ---------------------------------------------------------------------------
-  # WARNING, not ERROR: sources are broad (any string parameter), so this has
-  # known false positives — e.g. InteractiveQueryService.run(), which passes
-  # user-authored SQL through by design. Review these, don't gate on them.
+  # ERROR: at zero findings. Sources are broad (any string parameter), so
+  # verified false positives — InteractiveQueryService.run() passing
+  # user-authored SQL by design, values escaped inside .map() callbacks the
+  # engine cannot follow — carry a `// nosemgrep: <rule> -- reason` marker.
   - id: clickhouse-tainted-param-to-executequery
     languages: [typescript, javascript]
-    severity: WARNING
+    severity: ERROR
     mode: taint
     message: >-
       Untrusted value flows into executeQuery() without passing through
@@ -111,7 +123,10 @@ rules:
           - focus-metavariable: $X
     pattern-sanitizers:
       - pattern: escapeValue(...)
+      - pattern: escapeIdentifier(...)
       - pattern: buildQuery(...)
+      # Emits a date literal only for input matching ^\d{4}-\d{2}-\d{2}$.
+      - pattern: eventDateBound(...)
       - pattern: Number(...)
       - pattern: parseInt(...)
     pattern-sinks:

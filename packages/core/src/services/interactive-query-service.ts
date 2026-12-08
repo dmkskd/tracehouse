@@ -21,6 +21,7 @@ export class InteractiveQueryService {
     // Use the server's DateTime type / Grafana time-field metadata, never a
     // datetime-looking string heuristic. Authored SQL and calendar Dates remain
     // unchanged. Other services retain their explicit producer migration paths.
+    // nosemgrep: clickhouse-tainted-param-to-executequery -- runs SQL the user authored, by design; ClickHouse permissions apply
     return this.adapter.executeQuery<T>(tagQuery(sql, source), {
       utcDateTimeOutput: true,
       ...(options?.queryId ? { queryId: options.queryId } : {}),

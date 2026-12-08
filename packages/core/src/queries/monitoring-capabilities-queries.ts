@@ -6,6 +6,7 @@
  */
 
 import { QUERY_METRIC_LOG_PROFILE_EVENT_COLUMNS } from './query-metric-log-queries.js';
+import { escapeValue } from './builder.js';
 
 /**
  * Probe which system log tables exist and have data.
@@ -117,7 +118,7 @@ SELECT name
 FROM system.columns
 WHERE database = 'system'
   AND table = 'query_metric_log'
-  AND name IN (${QUERY_METRIC_LOG_PROFILE_EVENT_COLUMNS.map(c => `'${c}'`).join(', ')})
+  AND name IN (${QUERY_METRIC_LOG_PROFILE_EVENT_COLUMNS.map(c => `'${escapeValue(c)}'`).join(', ')})
 ORDER BY name
 `;
 
@@ -329,7 +330,7 @@ SELECT
     SELECT arraySort(groupUniqArray(name))
     FROM {{cluster_aware:system.tables}}
     WHERE database = 'system'
-      AND name IN (${PROBE_SYSTEM_TABLE_ACCESS_TABLES.map(table => `'${table}'`).join(', ')}, 'zookeeper')
+      AND name IN (${PROBE_SYSTEM_TABLE_ACCESS_TABLES.map(table => `'${escapeValue(table)}'`).join(', ')}, 'zookeeper')
   ) AS system_tables
 `;
 

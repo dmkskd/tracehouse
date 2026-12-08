@@ -63,4 +63,5 @@ export { buildXRayWindowSamplesSQL, type XRayWindowOptions } from './xray-window
 export { buildSelectedXRayOverlaySQL, type XRayOverlayMetric } from './xray-overlay-queries.js';
 export * from './link-resolution-queries.js';
 export * from './access-queries.js';
+export { EXPLORE_DISTRIBUTION_QUEUE_ERRORS, EXPLORE_REPLICATION_QUEUE_ERRORS } from './replication-queries.js';
 export { accessFixtureQueries } from './access-fixture-queries.js';

@@ -941,6 +941,7 @@ export class MonitoringCapabilitiesService {
           // grant on any single column. `WHERE 0` skips the read on every
           // replica. `LIMIT 0` does not: system storages such as parts_columns
           // enumerate every part first (tens of seconds on a busy cluster).
+          // nosemgrep: clickhouse-tainted-param-to-executequery -- table names come from the fixed LOG_TABLE_META / PROBE_SYSTEM_TABLE_ACCESS_TABLES lists
           await this.adapter.executeQuery(tagQuery(
             `SELECT * FROM {{cluster_aware:${table}}} WHERE 0`,
             sourceTag(TAB_INTERNAL, 'tableReadAccess'),

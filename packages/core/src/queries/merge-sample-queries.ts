@@ -75,12 +75,10 @@ export function buildMergeSamplesSQL(opts: {
   hostname?: string;
 }): string {
   const { database, table, resultPartName, hostname } = opts;
-  const escDb = escapeValue(database);
-  const escTable = escapeValue(table);
 
   const whereClause = resultPartName
-    ? `database = '${escDb}' AND table = '${escTable}' AND result_part_name = '${escapeValue(resultPartName)}'`
-    : `database = '${escDb}' AND table = '${escTable}'`;
+    ? `database = '${escapeValue(database)}' AND table = '${escapeValue(table)}' AND result_part_name = '${escapeValue(resultPartName)}'`
+    : `database = '${escapeValue(database)}' AND table = '${escapeValue(table)}'`;
 
   // Window must partition by hostname so that delta calculations don't mix
   // samples from different nodes (each node runs its own merge independently).

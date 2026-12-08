@@ -610,9 +610,15 @@ fmt:
     cd frontend && npm run lint -- --fix
 
 # Run security scan (npm audit + cargo audit + local semgrep rules). Registry rules: security-scan-deep
+# Prints a "What to do" summary at the end; the full output is also saved to test-reports/security-scan.txt
 [group('test')]
 security-scan:
     #!/usr/bin/env bash
+    REPORT=test-reports/security-scan.txt
+    mkdir -p test-reports
+    WORK=$(mktemp -d)
+    trap 'rm -rf "$WORK"' EXIT
+    {
     EXIT=0
     echo "=== npm audit ==="
     # Gates on critical only. The full report still prints at every severity —
@@ -653,7 +659,26 @@ security-scan:
         echo "Registry rules are not run here — they take ~3 min and never gate."
         echo "Run them with: just security-scan-deep"
     fi
+
+    # Same audits as JSON for the summary. Non-zero exits here mean "findings",
+    # already counted by the gating runs above.
+    echo ""
+    npm audit --json > "$WORK/npm.json"
+    npm audit --omit=dev --json > "$WORK/npm-prod.json"
+    npm audit fix --dry-run --json > "$WORK/npm-fix-plan.json"
+    if command -v cargo-audit &>/dev/null; then
+        (cd infra/binary && cargo audit --json --no-fetch) > "$WORK/cargo.json"
+    fi
+    python3 scripts/security-scan-summary.py \
+        --npm-json "$WORK/npm.json" --npm-prod-json "$WORK/npm-prod.json" \
+        --npm-fix-plan-json "$WORK/npm-fix-plan.json" \
+        --cargo-json "$WORK/cargo.json" --cargo-dir infra/binary
     exit $EXIT
+    } 2>&1 | tee "$REPORT"
+    STATUS=${PIPESTATUS[0]}
+    echo ""
+    echo "Report saved to $REPORT"
+    exit $STATUS
 
 # Split out of security-scan so the everyday command stays fast; run in CI or before a release.
 # Registry semgrep pass (~3 min, advisory only, never gates)

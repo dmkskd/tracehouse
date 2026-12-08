@@ -832,10 +832,8 @@ const MergeDetailInner: React.FC<{
           {etaInfo && (
             <button
               onClick={() => {
-                const db = escapeValue(record.database);
-                const tbl = escapeValue(record.table);
                 const sql = [
-                  `-- Merge performance analysis for ${db}.${tbl}`,
+                  `-- Merge performance analysis for ${record.database}.${record.table}`,
                   `-- Throughput stats by size bucket and algorithm`,
                   `SELECT`,
                   `    merge_algorithm,`,
@@ -861,8 +859,8 @@ const MergeDetailInner: React.FC<{
                   `    formatReadableSize(avg(peak_memory_usage)) AS avg_peak_memory,`,
                   `    round(avg(length(merged_from)), 1) AS avg_source_parts`,
                   `FROM {{cluster_aware:system.part_log}}`,
-                  `WHERE database = '${db}'`,
-                  `    AND table = '${tbl}'`,
+                  `WHERE database = '${escapeValue(record.database)}'`,
+                  `    AND table = '${escapeValue(record.table)}'`,
                   `    AND event_type = 'MergeParts'`,
                   `    AND duration_ms > 100`,
                   `    AND size_in_bytes > 0`,

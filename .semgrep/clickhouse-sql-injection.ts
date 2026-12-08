@@ -44,3 +44,26 @@ export function constantsAreFine(): string {
   // ok: clickhouse-unescaped-sql-literal-interpolation
   return `SELECT extractAllGroups(query, '${APP_RE_COMPONENT}')[1][1] AS component`;
 }
+
+declare const MERGE_CATEGORIES: Record<string, { label: string }>;
+export function constantMembersAreFine(category: string): string {
+  // ok: clickhouse-unescaped-sql-literal-interpolation
+  return `multiIf(x, '${MERGE_CATEGORIES.TTLMove.label}', '${MERGE_CATEGORIES[category].label}')`;
+}
+
+export function memberOfAVariableIsNot(row: { name: string }): string {
+  // ruleid: clickhouse-unescaped-sql-literal-interpolation
+  return `WHERE name = '${row.name}'`;
+}
+
+export function messagesAreFine(cluster: string): void {
+  // ok: clickhouse-unescaped-sql-literal-interpolation
+  console.log(`[ClusterDetect] Cluster '${cluster}' detected`);
+  // ok: clickhouse-unescaped-sql-literal-interpolation
+  throw new Error(`Invalid hash value: got '${cluster}'`);
+}
+
+export function directiveHeaderIsFine(title: string): string {
+  // ok: clickhouse-unescaped-sql-literal-interpolation
+  return `-- @meta: title='${title}' group='Merge Analytics'`;
+}

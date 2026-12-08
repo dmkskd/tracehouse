@@ -482,6 +482,7 @@ export class QueryAnalyzer {
         WHERE ${conditions}
         GROUP BY database, table
       `;
+      // nosemgrep: clickhouse-tainted-param-to-executequery -- database and table are escapeValue()d in the map above
       const rows = await this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_QUERIES, 'tableColumns')));
       for (const r of rows) {
         const row = r as Record<string, unknown>;
@@ -926,6 +927,7 @@ export class QueryAnalyzer {
       ORDER BY name
     `;
     try {
+      // nosemgrep: clickhouse-tainted-param-to-executequery -- every setting name is escapeValue()d in the map above
       const rows = await this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_QUERIES, 'settingsDefaults')));
       return rows as unknown as SettingDefault[];
     } catch (error) {
@@ -1162,15 +1164,13 @@ export class QueryAnalyzer {
     eventDates?: string[],
   ): Promise<ProfileEventComparison[]> {
     // We inject query IDs directly since buildQuery quotes them and we need string comparison
-    const escapedId1 = escapeValue(queryId1);
-    const escapedId2 = escapeValue(queryId2);
 
     // Compute the earliest date bound across both queries (with 30-day fallback)
     const dateBound = this.earliestDateBound(eventDates, 30);
     const sql = `
       WITH
-        query_id = '${escapedId1}' AS first,
-        query_id = '${escapedId2}' AS second
+        query_id = '${escapeValue(queryId1)}' AS first,
+        query_id = '${escapeValue(queryId2)}' AS second
       SELECT
         PE.1 AS metric,
         sumIf(PE.2, first) AS v1,
@@ -1188,6 +1188,7 @@ export class QueryAnalyzer {
     `;
 
     try {
+      // nosemgrep: clickhouse-tainted-param-to-executequery -- query ids are escapeValue()d inline; dateBound comes from eventDateBound()
       const rows = await this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_QUERIES, 'profileCompare')));
       return rows.map(r => {
         const row = r as Record<string, unknown>;
@@ -1237,6 +1238,7 @@ export class QueryAnalyzer {
     `;
 
     try {
+      // nosemgrep: clickhouse-tainted-param-to-executequery -- every query_id is escapeValue()d in the map above; dateBound comes from eventDateBound()
       const rows = await this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_QUERIES, 'profileCompareMulti')));
       return rows.map(r => {
         const row = r as Record<string, unknown>;

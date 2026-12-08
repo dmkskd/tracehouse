@@ -12,7 +12,7 @@ import { useClickHouseServices } from '../providers/ClickHouseProvider';
 import { useConnectionStore } from '../stores/connectionStore';
 import { useClusterStore } from '../stores/clusterStore';
 import { useGlobalLastUpdatedStore } from '../stores/refreshSettingsStore';
-import { tagQuery, sourceTag, buildQuery, TAB_REPLICATION } from '@tracehouse/core';
+import { tagQuery, sourceTag, buildQuery, TAB_REPLICATION, EXPLORE_DISTRIBUTION_QUEUE_ERRORS, EXPLORE_REPLICATION_QUEUE_ERRORS } from '@tracehouse/core';
 import {
   GET_REPLICATION_DETAIL,
   GET_REPLICATION_QUEUE,
@@ -228,8 +228,8 @@ export const Replication: React.FC = () => {
   const buildAnalyticsLink = (database: string, table: string, source: 'replication' | 'distribution') => {
     const distTable = table.replace(/_local$/, '');
     const sql = source === 'distribution'
-      ? `SELECT hostname() AS node, database, table, is_blocked, error_count, data_files, broken_data_files, last_exception\nFROM clusterAllReplicas('{cluster}', system.distribution_queue)\nWHERE database = '${database}' AND table = '${distTable}'\nORDER BY error_count DESC`
-      : `SELECT hostname() AS node, database, table, type, create_time, num_tries, num_postponed, postpone_reason, last_exception, last_attempt_time\nFROM clusterAllReplicas('{cluster}', system.replication_queue)\nWHERE database = '${database}' AND table = '${table}' AND last_exception != ''\nORDER BY num_tries DESC\nLIMIT 100`;
+      ? buildQuery(EXPLORE_DISTRIBUTION_QUEUE_ERRORS, { database, table: distTable })
+      : buildQuery(EXPLORE_REPLICATION_QUEUE_ERRORS, { database, table });
     const params = new URLSearchParams({ tab: 'misc', sql: encodeSql(sql), from: 'replication' });
     return `/analytics?${params.toString()}`;
   };

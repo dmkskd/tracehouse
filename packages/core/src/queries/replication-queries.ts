@@ -80,3 +80,18 @@ WHERE engine = 'Distributed'
   AND engine_full LIKE concat('%', {database}, '%', {table}, '%')
 LIMIT 1
 `;
+
+/** Analytics starting query: distribution queue errors for one Distributed table.
+ *  {cluster} is left for Analytics to resolve. */
+export const EXPLORE_DISTRIBUTION_QUEUE_ERRORS = `SELECT hostname() AS node, database, table, is_blocked, error_count, data_files, broken_data_files, last_exception
+FROM clusterAllReplicas('{cluster}', system.distribution_queue)
+WHERE database = {database} AND table = {table}
+ORDER BY error_count DESC`;
+
+/** Analytics starting query: failing replication queue entries for one table.
+ *  {cluster} is left for Analytics to resolve. */
+export const EXPLORE_REPLICATION_QUEUE_ERRORS = `SELECT hostname() AS node, database, table, type, create_time, num_tries, num_postponed, postpone_reason, last_exception, last_attempt_time
+FROM clusterAllReplicas('{cluster}', system.replication_queue)
+WHERE database = {database} AND table = {table} AND last_exception != ''
+ORDER BY num_tries DESC
+LIMIT 100`;

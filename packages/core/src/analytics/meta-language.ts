@@ -922,7 +922,7 @@ export function parseQueryMetadata(sql: string, type: QueryType = 'preset'): Que
  * matchQuotedDirective().
  */
 export function buildDirectiveHeader(name: string, description: string, group?: string): string {
-  // nosemgrep: clickhouse-incomplete-quote-escaping
+  // nosemgrep: clickhouse-incomplete-quote-escaping, clickhouse-unescaped-sql-literal-interpolation
   const desc = description ? ` description='${description.replace(/'/g, "\\'")}'` : '';
   const g = group?.trim() || 'Custom';
   // nosemgrep: clickhouse-incomplete-quote-escaping

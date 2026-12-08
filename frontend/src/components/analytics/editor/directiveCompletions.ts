@@ -248,6 +248,7 @@ export function createDirectiveCompletionSource(refs: DirectiveCompletionRefs) {
                 detail: q.group,
                 type: 'text' as const,
                 // Auto-wrap in quotes, closing the quote on apply
+                // nosemgrep: clickhouse-unescaped-sql-literal-interpolation -- editor completion text for a directive, edited by the user
                 apply: isQuoted ? `${q.name}'` : `'${q.name}'`,
               })),
               validFor: /^[^']*$/,
