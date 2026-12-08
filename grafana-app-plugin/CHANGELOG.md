@@ -5,6 +5,25 @@ All notable changes to the TraceHouse Grafana plugin will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.1] - 2026-12-08
+
+### New features
+
+- **Queries:** Latency trend column, column sorting, filters and a columns menu.
+- **Merges:** Column filters and a columns menu.
+- **Overview:** Operational events shown in the 3D arena.
+
+### Improvements
+
+- **Query Details:** Redesigned History latency chart.
+- **Queries:** Richer hover preview.
+- **Overview:** Consistent Aggregated / By Server controls and more camera controls.
+- **Object Browser:** Experimental isometric view, minimap, drag-to-pan and database focus.
+
+### Bug fixes
+
+- **Security:** Hardened value escaping in generated and drill-down SQL.
+
 ## [0.23.0] - 2026-11-25
 
 ### New features
