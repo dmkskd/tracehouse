@@ -30,6 +30,7 @@ import waitBreakdown from './waitBreakdown';
 import events from './events';
 import workloadBreakdown from './workloadBreakdown';
 import access from './access';
+import partLifecycle from './partLifecycle';
 
 export const RAW_QUERIES: string[] = [
   ...overview,
@@ -56,4 +57,5 @@ export const RAW_QUERIES: string[] = [
   ...events,
   ...workloadBreakdown,
   ...access,
+  ...partLifecycle,
 ];

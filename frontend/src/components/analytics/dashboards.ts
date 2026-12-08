@@ -423,6 +423,31 @@ const BUILTIN_DASHBOARDS: Dashboard[] = [
     ],
   },
   {
+    id: 'part-lifecycle',
+    title: 'Part Lifecycle',
+    description: 'Parts from insert to merge to select, per table',
+    group: 'ClickHouse',
+    category: 'Storage',
+    columns: 1,
+    filters: [
+      {
+        param: 'tbl',
+        label: 'Table',
+        query: "SELECT concat(database, '.', name) AS tbl FROM system.tables WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema') AND engine LIKE '%MergeTree%' ORDER BY tbl",
+      },
+    ],
+    panels: [
+      { queryName: 'Part Lifecycle#Part Lifecycle by Table', section: 'Status', requiredCapability: 'part_log' },
+      { queryName: 'Part Lifecycle#New Parts by Table', section: 'Ingest', requiredCapability: 'part_log' },
+      { queryName: 'Part Lifecycle#Insert Pressure by Table', requiredCapability: 'query_log' },
+      { queryName: 'Part Lifecycle#Inserted Parts vs Merged Parts', section: 'Merge', requiredCapability: 'part_log' },
+      { queryName: 'Part Lifecycle#Merge Outcomes', requiredCapability: 'part_log' },
+      { queryName: 'Part Lifecycle#Failing Merges by Target Part', requiredCapability: 'part_log' },
+      { queryName: 'Part Lifecycle#Partitions by Merge Level', section: 'Active Parts' },
+      { queryName: 'Part Lifecycle#Parts Read per SELECT by Table', section: 'Read', requiredCapability: 'query_log' },
+    ],
+  },
+  {
     id: 'access',
     title: 'Access',
     description: 'Refused queries, who used which table, and privileged users and roles. Names open the object browser.',
