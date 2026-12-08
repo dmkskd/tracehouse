@@ -59,6 +59,7 @@ GRANT SELECT ON system.distributed_ddl_queue TO read_only;
 GRANT SELECT ON system.errors TO read_only;
 GRANT SELECT ON system.events TO read_only;
 GRANT SELECT ON system.merges TO read_only;
+GRANT SELECT ON system.merge_tree_settings TO read_only;
 GRANT SELECT ON system.metric_log TO read_only;
 GRANT SELECT ON system.metrics TO read_only;
 GRANT SELECT ON system.mutations TO read_only;

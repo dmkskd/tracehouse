@@ -1,8 +1,8 @@
 export interface DashboardPanel {
   /** Query reference - namespaced as 'Group#Query Name', or bare 'Query Name' for backward compat */
   queryName: string;
-  /** Optional monitoring capability required to execute this panel. */
-  requiredCapability?: string;
+  /** Optional monitoring capability, or capabilities, required to execute this panel. */
+  requiredCapability?: string | string[];
   /** If set, this panel starts a new collapsible section with this title.
    *  All subsequent panels until the next section belong to this section. */
   section?: string;
@@ -48,3 +48,25 @@ export interface Dashboard {
   queries?: string[];
 }
 
+
+/** Capability ids a panel requires, as a list. */
+export function panelRequiredCapabilities(panel: DashboardPanel): string[] {
+  const required = panel.requiredCapability;
+  if (!required) return [];
+  return Array.isArray(required) ? required : [required];
+}
+
+/**
+ * The capability to report for a panel: the first required capability that
+ * is unavailable, else the first one probed. Undefined when none was probed.
+ */
+export function findPanelCapability<C extends { id: string; available: boolean }>(
+  panel: DashboardPanel,
+  capabilities: readonly C[] | undefined,
+): C | undefined {
+  if (!capabilities) return undefined;
+  const found = panelRequiredCapabilities(panel)
+    .map(id => capabilities.find(capability => capability.id === id))
+    .filter((capability): capability is C => capability !== undefined);
+  return found.find(capability => !capability.available) ?? found[0];
+}

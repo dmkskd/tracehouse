@@ -268,6 +268,12 @@ export const CAPABILITY_REGISTRY: CapabilityRegistryEntry[] = [
     ],
   },
   {
+    capabilityId: 'system_merge_tree_settings',
+    consumers: [
+      { screen: 'Part Lifecycle', tab: 'Analytics', route: '/analytics', enables: 'parts_to_delay_insert and parts_to_throw_insert limits per table', importance: 'required' },
+    ],
+  },
+  {
     capabilityId: 'system_databases',
     consumers: [
       { screen: 'Database Explorer', tab: 'Explorer', route: '/database', enables: 'Database listing and metadata', importance: 'required' },

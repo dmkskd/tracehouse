@@ -2,6 +2,7 @@ import { parseQueryMetadata } from './meta-language.js';
 import type { Dashboard, DashboardFilter, DashboardPanel } from './dashboard-types.js';
 
 export type { Dashboard, DashboardFilter, DashboardPanel, DashboardGroup } from './dashboard-types.js';
+export { panelRequiredCapabilities, findPanelCapability } from './dashboard-types.js';
 
 type ImportedDashboard = Omit<Dashboard, 'builtin'>;
 
@@ -37,7 +38,9 @@ function parseDashboard(value: unknown, titleOverride?: string | null): Imported
     return {
       queryName: panel.queryName,
       ...(Boolean(panel.section) && { section: String(panel.section) }),
-      ...(Boolean(panel.requiredCapability) && { requiredCapability: String(panel.requiredCapability) }),
+      ...(Array.isArray(panel.requiredCapability)
+        ? panel.requiredCapability.length > 0 && { requiredCapability: panel.requiredCapability.map(String) }
+        : Boolean(panel.requiredCapability) && { requiredCapability: String(panel.requiredCapability) }),
     };
   });
   let filters: DashboardFilter[] | undefined;

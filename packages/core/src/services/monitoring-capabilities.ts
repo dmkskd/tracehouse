@@ -764,6 +764,11 @@ export class MonitoringCapabilitiesService {
         description: 'Server-level configuration values. Enables server config inspection (e.g. max_server_memory_usage).',
         category: 'introspection',
       },
+      merge_tree_settings: {
+        label: 'MergeTree Settings',
+        description: 'Server defaults of MergeTree settings, such as parts_to_delay_insert and parts_to_throw_insert. Enables part limits in the Part Lifecycle dashboard.',
+        category: 'introspection',
+      },
       parts_columns: {
         label: 'Part Columns',
         description: 'Per-column storage within data parts. Enables column-level size and compression analysis.',

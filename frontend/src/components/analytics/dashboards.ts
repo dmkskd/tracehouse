@@ -26,6 +26,7 @@ import { parseQueryMetadata, resolveQueryRef } from './metaLanguage';
 // ─── Types ───
 
 import type { Dashboard, DashboardPanel, DashboardGroup } from '@tracehouse/core/analytics/dashboard-import';
+import { panelRequiredCapabilities } from '@tracehouse/core/analytics/dashboard-import';
 export type { Dashboard, DashboardPanel, DashboardFilter, DashboardGroup } from '@tracehouse/core/analytics/dashboard-import';
 export { importDashboardJson, inspectDashboardImport, listEmbeddedSql } from '@tracehouse/core/analytics/dashboard-import';
 
@@ -51,7 +52,7 @@ export function dashboardMatchesSearch(dashboard: Dashboard, search: string): bo
     dashboard.source,
     dashboard.builtin ? 'built-in builtin' : 'custom',
     ...dashboard.panels.flatMap(panel => [panel.queryName, panel.section]),
-    ...dashboard.panels.map(panel => panel.requiredCapability),
+    ...dashboard.panels.flatMap(panel => panelRequiredCapabilities(panel)),
     ...(dashboard.filters ?? []).flatMap(filter => [filter.label, filter.param]),
   ]
     .filter((value): value is string => Boolean(value))
@@ -437,13 +438,13 @@ const BUILTIN_DASHBOARDS: Dashboard[] = [
       },
     ],
     panels: [
-      { queryName: 'Part Lifecycle#Part Lifecycle by Table', section: 'Status', requiredCapability: 'part_log' },
+      { queryName: 'Part Lifecycle#Part Lifecycle by Table', section: 'Status', requiredCapability: ['part_log', 'system_merge_tree_settings'] },
       { queryName: 'Part Lifecycle#New Parts by Table', section: 'Ingest', requiredCapability: 'part_log' },
       { queryName: 'Part Lifecycle#Insert Pressure by Table', requiredCapability: 'query_log' },
       { queryName: 'Part Lifecycle#Inserted Parts vs Merged Parts', section: 'Merge', requiredCapability: 'part_log' },
       { queryName: 'Part Lifecycle#Merge Outcomes', requiredCapability: 'part_log' },
       { queryName: 'Part Lifecycle#Failing Merges by Target Part', requiredCapability: 'part_log' },
-      { queryName: 'Part Lifecycle#Partitions by Merge Level', section: 'Active Parts' },
+      { queryName: 'Part Lifecycle#Partitions by Merge Level', section: 'Active Parts', requiredCapability: 'system_merge_tree_settings' },
       { queryName: 'Part Lifecycle#Parts Read per SELECT by Table', section: 'Read', requiredCapability: 'query_log' },
     ],
   },

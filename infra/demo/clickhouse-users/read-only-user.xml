@@ -43,6 +43,7 @@
         <query>GRANT SELECT ON system.filesystem_cache_log</query>
         <query>GRANT SELECT ON system.filesystem_read_prefetches_log</query>
         <query>GRANT SELECT ON system.merges</query>
+        <query>GRANT SELECT ON system.merge_tree_settings</query>
         <query>GRANT SELECT ON system.metric_log</query>
         <query>GRANT SELECT ON system.metrics</query>
         <query>GRANT SELECT ON system.mutations</query>

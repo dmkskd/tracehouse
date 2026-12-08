@@ -274,6 +274,7 @@ export const PROBE_SYSTEM_TABLE_ACCESS_TABLES = [
   'events',                 // cumulative event counters
   'settings',               // session settings
   'server_settings',        // server config values
+  'merge_tree_settings',    // MergeTree setting defaults (parts_to_delay_insert, ...)
   'parts_columns',          // per-column part storage
   'columns',                // column metadata + codecs
   'detached_parts',         // detached parts + reasons
