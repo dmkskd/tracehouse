@@ -83,6 +83,7 @@ FROM (
                 countIf(level = 0 AND modification_time < now() - INTERVAL 1 HOUR) AS level_0_old
             FROM {{cluster_aware:system.parts}}
             WHERE active
+              AND NOT startsWith(partition_id, 'patch-')
               AND database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
               AND ({{drill_value:tbl | ''}} = '' OR concat(database, '.', table) = {{drill_value:tbl | ''}})
             GROUP BY host, database, table, partition_id
@@ -273,38 +274,66 @@ LIMIT 100`,
   `-- @meta: title='Partitions by Merge Level' group='Part Lifecycle' description='Active system.parts per partition_id by level.'
 -- @cell: column=pct_of_throw_limit type=gauge max=100 unit=%
 -- @cell: column=oldest_level_0_part_minutes type=rag green<60 amber<1440
+WITH
+    (SELECT toUInt64(value) FROM system.merge_tree_settings WHERE name = 'parts_to_delay_insert') AS delay_limit,
+    (SELECT toUInt64(value) FROM system.merge_tree_settings WHERE name = 'parts_to_throw_insert') AS throw_limit
 SELECT
-    hostName() AS host,
-    concat(database, '.', table) AS table_name,
-    partition_id,
-    count() AS parts,
-    countIf(level = 0) AS level_0,
-    countIf(level BETWEEN 1 AND 3) AS level_1_to_3,
-    countIf(level >= 4) AS level_4_plus,
-    if(countIf(level = 0) = 0 OR count() < 2, 0,
-       intDiv(toUInt32(now()) - toUInt32(minIf(modification_time, level = 0)), 60)) AS oldest_level_0_part_minutes,
-    (SELECT toUInt64(value) FROM system.merge_tree_settings WHERE name = 'parts_to_delay_insert') AS parts_to_delay_insert,
-    (SELECT toUInt64(value) FROM system.merge_tree_settings WHERE name = 'parts_to_throw_insert') AS parts_to_throw_insert,
-    round(100 * parts / parts_to_throw_insert, 1) AS pct_of_throw_limit,
-    formatReadableSize(sum(bytes_on_disk)) AS size_on_disk
-FROM {{cluster_aware:system.parts}}
-WHERE active
-  AND database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
-  AND ({{drill_value:tbl | ''}} = '' OR concat(database, '.', table) = {{drill_value:tbl | ''}})
-GROUP BY host, database, table, partition_id
-ORDER BY parts DESC, oldest_level_0_part_minutes DESC
+    p.host,
+    concat(p.database, '.', p.table) AS table_name,
+    p.partition_id,
+    p.parts,
+    p.level_0,
+    p.level_1_to_3,
+    p.level_4_plus,
+    p.oldest_level_0_part_minutes,
+    if(t.table_delay_limit > 0, t.table_delay_limit, delay_limit) AS parts_to_delay_insert,
+    if(t.table_throw_limit > 0, t.table_throw_limit, throw_limit) AS parts_to_throw_insert,
+    if(t.table_delay_limit > 0 OR t.table_throw_limit > 0, 'table', 'server') AS limits_source,
+    round(100 * p.parts / parts_to_throw_insert, 1) AS pct_of_throw_limit,
+    p.size_on_disk
+FROM (
+    SELECT
+        hostName() AS host,
+        database,
+        table,
+        partition_id,
+        count() AS parts,
+        countIf(level = 0) AS level_0,
+        countIf(level BETWEEN 1 AND 3) AS level_1_to_3,
+        countIf(level >= 4) AS level_4_plus,
+        if(countIf(level = 0) = 0 OR count() < 2, 0,
+           intDiv(toUInt32(now()) - toUInt32(minIf(modification_time, level = 0)), 60)) AS oldest_level_0_part_minutes,
+        formatReadableSize(sum(bytes_on_disk)) AS size_on_disk
+    FROM {{cluster_aware:system.parts}}
+    WHERE active
+      AND NOT startsWith(partition_id, 'patch-')
+      AND database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
+      AND ({{drill_value:tbl | ''}} = '' OR concat(database, '.', table) = {{drill_value:tbl | ''}})
+    GROUP BY host, database, table, partition_id
+) AS p
+LEFT JOIN (
+    SELECT
+        database,
+        name AS table,
+        toUInt64OrZero(extract(engine_full, ' parts_to_delay_insert = ([0-9]+)')) AS table_delay_limit,
+        toUInt64OrZero(extract(engine_full, ' parts_to_throw_insert = ([0-9]+)')) AS table_throw_limit
+    FROM system.tables
+    WHERE engine LIKE '%MergeTree%'
+) AS t ON t.database = p.database AND t.table = p.table
+ORDER BY pct_of_throw_limit DESC, p.parts DESC, p.oldest_level_0_part_minutes DESC
 LIMIT 100`,
 
   // ═══════════════════ Read ═══════════════════
 
-  `-- @meta: title='Parts Read per SELECT by Table' group='Part Lifecycle' interval='1 DAY' description='query_log SELECTs per table: ProfileEvents SelectedParts vs SelectedPartsTotal.'
--- @cell: column=p95_selected_parts type=rag green<50 amber<300
+  `-- @meta: title='Parts Read per SELECT by Table' group='Part Lifecycle' interval='1 DAY' description='query_log SELECTs on one MergeTree table: ProfileEvents SelectedParts vs SelectedPartsTotal.'
+-- @cell: column=avg_selected_parts type=rag green<50 amber<300
 SELECT
-    arrayJoin(tables) AS table_name,
+    tables[1] AS table_name,
     count() AS selects,
-    toUInt64(quantile(0.5)(ProfileEvents['SelectedParts'])) AS median_selected_parts,
-    toUInt64(quantile(0.95)(ProfileEvents['SelectedParts'])) AS p95_selected_parts,
-    toUInt64(quantile(0.95)(ProfileEvents['SelectedPartsTotal'])) AS p95_selected_parts_total,
+    round(avg(ProfileEvents['SelectedParts']), 1) AS avg_selected_parts,
+    round(avg(ProfileEvents['SelectedPartsTotal']), 1) AS avg_selected_parts_total,
+    round(100 * sum(ProfileEvents['SelectedParts']) / greatest(1, sum(ProfileEvents['SelectedPartsTotal'])), 1) AS pct_parts_selected,
+    max(ProfileEvents['SelectedParts']) AS max_selected_parts,
     round(100 * countIf(hasTokenCaseInsensitive(query, 'final') OR Settings['final'] = '1') / count(), 1) AS pct_with_final,
     formatReadableSize(quantile(0.95)(memory_usage)) AS p95_memory,
     countIf(type != 'QueryFinish') AS failed
@@ -313,11 +342,13 @@ WHERE event_date >= toDate({{time_range}})
   AND event_time > {{time_range}}
   AND query_kind = 'Select'
   AND type IN ('QueryFinish', 'ExceptionWhileProcessing')
-  AND NOT startsWith(table_name, 'system.')
-  AND NOT startsWith(table_name, '_table_function.')
-  AND ({{drill_value:tbl | ''}} = '' OR table_name = {{drill_value:tbl | ''}})
+  AND length(tables) = 1
+  AND tables[1] IN (
+      SELECT concat(database, '.', name) FROM system.tables
+      WHERE engine LIKE '%MergeTree%' AND database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema'))
+  AND ({{drill_value:tbl | ''}} = '' OR tables[1] = {{drill_value:tbl | ''}})
 GROUP BY table_name
-ORDER BY p95_selected_parts DESC
+ORDER BY avg_selected_parts DESC
 LIMIT 100`,
 ];
 

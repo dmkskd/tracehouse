@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acceptDashboardImport, findPanelCapability, importDashboardJson, inspectDashboardImport, listEmbeddedSql } from '../dashboard-import.js';
+import { acceptDashboardImport, importDashboardJson, inspectDashboardImport, listEmbeddedSql } from '../dashboard-import.js';
 
 const root = "-- @meta: title='Root' group='Custom'\nSELECT 1";
 const detail = "-- @meta: title='Detail' group='Custom'\nSELECT 2";
@@ -50,17 +50,5 @@ describe('dashboard import review', () => {
     const imported = acceptDashboardImport(JSON.stringify({ ...payload, queries: [sql] }), { sqlAcknowledged: true });
     expect(imported.queries).toEqual([sql]);
     expect(listEmbeddedSql(imported)[0].sql).toBe(sql);
-  });
-});
-
-describe('panels requiring several capabilities', () => {
-  it('keeps the list on import and reports the first unavailable one', () => {
-    const json = JSON.stringify({ title: 'Multi', panels: [{ queryName: 'Custom#Root', requiredCapability: ['part_log', 'system_merge_tree_settings'] }] });
-    const [panel] = importDashboardJson(json).panels;
-    expect(panel.requiredCapability).toEqual(['part_log', 'system_merge_tree_settings']);
-    const partLog = { id: 'part_log', available: true };
-    const settings = { id: 'system_merge_tree_settings', available: false };
-    expect(findPanelCapability(panel, [partLog, settings])).toBe(settings);
-    expect(findPanelCapability(panel, [partLog, { ...settings, available: true }])).toBe(partLog);
   });
 });

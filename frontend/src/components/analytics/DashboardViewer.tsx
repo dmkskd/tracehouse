@@ -2,7 +2,7 @@ import { TracehouseHeaderContext } from '../../providers/TracehouseHeaderContext
 
 
 import { selectQueryXRaySource } from '@tracehouse/core';
-import { acceptDashboardImport, findPanelCapability, inspectDashboardImport, panelRequiredCapabilities } from '@tracehouse/core/analytics/dashboard-import';
+import { acceptDashboardImport, inspectDashboardImport } from '@tracehouse/core/analytics/dashboard-import';
 import { XRaySourceBadge } from '../query/modal/XRaySourceBadge';
 import { useQueryXRaySelection } from '../query/query-xray-preference';
 /**
@@ -602,7 +602,11 @@ const DashboardPanelCard: React.FC<{
   const xraySelection = useQueryXRaySelection();
   const xrayMeta = useMemo(() => selectQueryXRaySource(xraySelection), [xraySelection]);
   const requiredCapability = useMonitoringCapabilitiesStore(state => (
-    findPanelCapability(panel, state.capabilities?.capabilities)
+    panel.requiredCapability
+      ? state.capabilities?.capabilities.find(
+          capability => capability.id === panel.requiredCapability,
+        )
+      : undefined
   ));
   const capabilityServerVersion = useMonitoringCapabilitiesStore(
     state => state.capabilities?.serverVersion,
@@ -1085,7 +1089,7 @@ const DashboardPanelCard: React.FC<{
             padding: '20px 0',
             textAlign: 'center',
           }}>
-            Source unavailable · {requiredCapability?.label ?? panelRequiredCapabilities(panel).join(', ')}
+            Source unavailable · {requiredCapability?.label ?? panel.requiredCapability}
             {requiredCapability?.detail ? ` · ${requiredCapability.detail}` : ''}
           </div>
         )}

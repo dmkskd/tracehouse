@@ -26,7 +26,6 @@ import { parseQueryMetadata, resolveQueryRef } from './metaLanguage';
 // ─── Types ───
 
 import type { Dashboard, DashboardPanel, DashboardGroup } from '@tracehouse/core/analytics/dashboard-import';
-import { panelRequiredCapabilities } from '@tracehouse/core/analytics/dashboard-import';
 export type { Dashboard, DashboardPanel, DashboardFilter, DashboardGroup } from '@tracehouse/core/analytics/dashboard-import';
 export { importDashboardJson, inspectDashboardImport, listEmbeddedSql } from '@tracehouse/core/analytics/dashboard-import';
 
@@ -52,7 +51,7 @@ export function dashboardMatchesSearch(dashboard: Dashboard, search: string): bo
     dashboard.source,
     dashboard.builtin ? 'built-in builtin' : 'custom',
     ...dashboard.panels.flatMap(panel => [panel.queryName, panel.section]),
-    ...dashboard.panels.flatMap(panel => panelRequiredCapabilities(panel)),
+    ...dashboard.panels.map(panel => panel.requiredCapability),
     ...(dashboard.filters ?? []).flatMap(filter => [filter.label, filter.param]),
   ]
     .filter((value): value is string => Boolean(value))
@@ -428,7 +427,7 @@ const BUILTIN_DASHBOARDS: Dashboard[] = [
     title: 'Part Lifecycle',
     description: 'Parts from insert to merge to select, per table',
     group: 'ClickHouse',
-    category: 'Storage',
+    category: 'Merges',
     columns: 1,
     filters: [
       {
@@ -438,7 +437,7 @@ const BUILTIN_DASHBOARDS: Dashboard[] = [
       },
     ],
     panels: [
-      { queryName: 'Part Lifecycle#Part Lifecycle by Table', section: 'Status', requiredCapability: ['part_log', 'system_merge_tree_settings'] },
+      { queryName: 'Part Lifecycle#Part Lifecycle by Table', section: 'Status', requiredCapability: 'system_merge_tree_settings' },
       { queryName: 'Part Lifecycle#New Parts by Table', section: 'Ingest', requiredCapability: 'part_log' },
       { queryName: 'Part Lifecycle#Insert Pressure by Table', requiredCapability: 'query_log' },
       { queryName: 'Part Lifecycle#Inserted Parts vs Merged Parts', section: 'Merge', requiredCapability: 'part_log' },
