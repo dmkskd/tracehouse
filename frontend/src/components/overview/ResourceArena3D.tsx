@@ -1191,6 +1191,12 @@ interface CinematicSettings {
   rotateSpeed: number;
   tilt: number;       // polar angle 0..PI/2
   distance: number;
+  /** Slow zoom in and out on a loop; runs alongside auto-rotate. */
+  zoom: boolean;
+  /** Closest point of the cycle as a fraction of the starting distance removed (0.45 = 45% closer). */
+  zoomDepth: number;
+  /** Seconds for one in-and-out cycle. */
+  zoomPeriod: number;
 }
 
 const DEFAULT_CINEMATIC: CinematicSettings = {
@@ -1198,20 +1204,58 @@ const DEFAULT_CINEMATIC: CinematicSettings = {
   rotateSpeed: 0.4,
   tilt: 0.85,
   distance: 12,
+  zoom: false,
+  zoomDepth: 0.6,
+  zoomPeriod: 40,
 };
+
+/** Distance multiplier at cycle phase 0..1: 1 at the start, 1 - depth halfway. */
+function zoomFactor(phase: number, depth: number): number {
+  return 1 - depth * (1 - Math.cos(phase * Math.PI * 2)) / 2;
+}
 
 function CinematicOrbit({ settings }: { settings: CinematicSettings }) {
   const controlsRef = useRef<OrbitControlsImpl>(null);
+  const { camera } = useThree();
+  // Distance at phase 0; re-based after the user zooms or drags so the cycle continues from there.
+  const zoomBase = useRef<number | null>(null);
+  const zoomPhase = useRef(0);
+  const offset = useRef(new THREE.Vector3());
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
-  useFrame(() => {
+  useEffect(() => {
     const c = controlsRef.current;
     if (!c) return;
-    if (settings.autoRotate) {
-      c.autoRotate = true;
-      c.autoRotateSpeed = settings.rotateSpeed * 2;
-    } else {
-      c.autoRotate = false;
+    const onEnd = () => {
+      const { zoom, zoomDepth } = settingsRef.current;
+      if (!zoom) return;
+      zoomBase.current = camera.position.distanceTo(c.target) / zoomFactor(zoomPhase.current, zoomDepth);
+    };
+    c.addEventListener('end', onEnd);
+    return () => c.removeEventListener('end', onEnd);
+  }, [camera]);
+
+  useFrame((_, delta) => {
+    const c = controlsRef.current;
+    if (!c) return;
+    c.autoRotate = settings.autoRotate;
+    c.autoRotateSpeed = settings.rotateSpeed * 2;
+    if (!settings.zoom) {
+      zoomBase.current = null;
+      return;
     }
+    if (zoomBase.current === null) {
+      zoomBase.current = camera.position.distanceTo(c.target);
+      zoomPhase.current = 0;
+    }
+    // Long frames (tab switch) would jump the zoom.
+    zoomPhase.current = (zoomPhase.current + Math.min(delta, 0.1) / settings.zoomPeriod) % 1;
+    const distance = THREE.MathUtils.clamp(
+      zoomBase.current * zoomFactor(zoomPhase.current, settings.zoomDepth), c.minDistance, c.maxDistance,
+    );
+    offset.current.subVectors(camera.position, c.target).setLength(distance);
+    camera.position.copy(c.target).add(offset.current);
   });
 
   return (
@@ -1260,6 +1304,8 @@ function ArenaScene({ entries, hoveredId, selectedId, hoveredEntry, selectedEntr
     ? entries.filter(e => !cheat.state.destroyedIds.has(e.id))
     : entries;
 
+  const maxLane = Math.max(hostNames.length * HOST_LANE_BLOCK - 1, entries.reduce((m, e) => Math.max(m, e.lane), 0));
+
   return (
     <>
       <color attach="background" args={[cheating ? '#0a0a18' : '#1a1a2e']} />
@@ -1269,7 +1315,7 @@ function ArenaScene({ entries, hoveredId, selectedId, hoveredEntry, selectedEntr
       <directionalLight position={[-5, 8, -5]} intensity={0.3} color="#8B5CF6" />
       <pointLight position={[0, 6, -3]} intensity={0.5} color="#3B82F6" distance={20} />
 
-      <Floor maxLane={Math.max(hostNames.length * HOST_LANE_BLOCK - 1, entries.reduce((m, e) => Math.max(m, e.lane), 0))} />
+      <Floor maxLane={maxLane} />
       <HostLabels hosts={hostNames} />
       {visibleEntries.map(e => (
         <LiveBlock
@@ -1933,6 +1979,67 @@ export const ResourceArena3D: React.FC<ResourceArena3DProps> = ({
                 {p.label}
               </button>
             ))}
+          </div>
+
+          {/* Slow zoom in / out */}
+          <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', marginTop: 10, paddingTop: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <span>zoom in / out</span>
+              <button
+                aria-pressed={cinematic.zoom}
+                title="Slowly zoom in and back out on a loop. Scroll or drag to set the starting distance."
+                onClick={() => setCinematic(p => ({ ...p, zoom: !p.zoom }))}
+                style={{
+                  width: 32, height: 16, borderRadius: 8, border: 'none', cursor: 'pointer',
+                  background: cinematic.zoom ? '#3B82F6' : 'rgba(255,255,255,0.15)',
+                  position: 'relative', transition: 'background 0.2s',
+                }}
+              >
+                <div style={{
+                  width: 12, height: 12, borderRadius: 6,
+                  background: '#fff',
+                  position: 'absolute', top: 2,
+                  left: cinematic.zoom ? 18 : 2,
+                  transition: 'left 0.2s',
+                }} />
+              </button>
+            </div>
+            <div style={{ marginBottom: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
+                <span>in + out every</span>
+                <span style={{ color: 'rgba(255,255,255,0.3)' }}>{cinematic.zoomPeriod}s</span>
+              </div>
+              <input
+                type="range" min="15" max="120" step="5"
+                value={cinematic.zoomPeriod}
+                onChange={e => setCinematic(p => ({ ...p, zoomPeriod: parseFloat(e.target.value) }))}
+                style={{ width: '100%', accentColor: '#3B82F6', height: 2 }}
+              />
+            </div>
+            <div style={{ marginBottom: 3 }}>how close</div>
+            <div style={{ display: 'flex', gap: 4 }}>
+              {[
+                { label: 'SUBTLE', depth: 0.35 },
+                { label: 'MEDIUM', depth: 0.6 },
+                { label: 'DEEP', depth: 0.8 },
+              ].map(p => (
+                <button
+                  key={p.label}
+                  aria-pressed={cinematic.zoomDepth === p.depth}
+                  onClick={() => setCinematic(prev => ({ ...prev, zoomDepth: p.depth }))}
+                  style={{
+                    flex: 1, padding: '3px 0', fontSize: 8, fontFamily: 'monospace', fontWeight: 600,
+                    letterSpacing: 0.5,
+                    background: cinematic.zoomDepth === p.depth ? 'rgba(59,130,246,0.25)' : 'rgba(255,255,255,0.06)',
+                    color: cinematic.zoomDepth === p.depth ? '#60a5fa' : 'rgba(255,255,255,0.35)',
+                    border: '1px solid rgba(255,255,255,0.08)', borderRadius: 4, cursor: 'pointer',
+                    transition: 'all 0.15s',
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div style={{ marginTop: 8, fontSize: 8, color: 'rgba(255,255,255,0.2)', textAlign: 'center' }}>
