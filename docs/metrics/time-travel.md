@@ -69,7 +69,7 @@ limit to every selected host; heterogeneous per-container RAM limits require a
 future per-host cgroup-capacity query and are not claimed as exact here.
 
 The per-host CPU tooltip (mini bar chart, color-coded green/orange/red) still
-shows which hosts are hot. Each bar uses that host's own CPU capacity.
+shows resource utilization by host. Each bar uses that host's own CPU capacity.
 
 **Implementation details:**
 

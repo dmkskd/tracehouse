@@ -21,6 +21,8 @@ export type { MergeSample };
 export interface MergeSamplesResult {
   samples: MergeSample[];
   isLoading: boolean;
+  /** True once a fetch has finished (success or error) */
+  loaded: boolean;
   error: string | null;
   fetch: () => Promise<void>;
 }
@@ -35,6 +37,7 @@ export function useMergeSamples(opts: {
   const [samples, setSamples] = useState<MergeSample[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const fetch = useCallback(async () => {
     if (!services || !opts.database || !opts.table) return;
@@ -55,8 +58,9 @@ export function useMergeSamples(opts: {
       setError(e instanceof Error ? e.message : 'Failed to fetch merge samples');
     } finally {
       setIsLoading(false);
+      setLoaded(true);
     }
   }, [services, opts.database, opts.table, opts.resultPartName, opts.hostname]);
 
-  return { samples, isLoading, error, fetch };
+  return { samples, isLoading, loaded, error, fetch };
 }

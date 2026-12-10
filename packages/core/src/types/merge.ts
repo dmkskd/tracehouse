@@ -217,6 +217,17 @@ export interface MergeCpuBucket {
   avg_cores: number;
 }
 
+/** Raw facts for explaining a merge without merges_history samples. See GET_MERGE_SAMPLES_DIAGNOSIS. */
+export interface MergeSamplesDiagnosis {
+  renamed_hosts: string[];
+  host_samples_during: number;
+  /** Median gap between sampler ticks near the merge; 0 when unknown */
+  sample_interval_s: number;
+  /** Oldest sample kept for the host (UTC string); empty when the host has none */
+  host_oldest_sample: string;
+  host_samples_total: number;
+}
+
 export interface MergeThroughputEstimate {
   merge_algorithm: string;
   size_bucket_lower: number;

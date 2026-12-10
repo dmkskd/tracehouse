@@ -60,7 +60,7 @@ Both types matter because under heavy saturation, the kernel delays `SIGPROF` de
 
 **k8s core IDs:** `cpu_id` comes from `sched_getcpu()` and returns the **host** physical core number. Linux cgroups limit CPU time but don't virtualize core numbering. A 3-core pod on a 12-core host sees scattered non-contiguous core IDs (e.g. 1, 2, 5, 6, 10) as the scheduler migrates threads. You'll never see more than N cores active simultaneously (N = cgroup limit), but specific IDs change over time. The UI shows an amber "(host IDs)" indicator when cgroup limiting is detected.
 
-**What this reveals:** core contention, NUMA locality, OS scheduler behavior, temporal patterns (merge bursts, query waves, replication storms).
+**What this reveals:** core contention, NUMA locality, OS scheduler behavior, changes in merge, query, and replication activity over time.
 
 ## trace_log flush lag
 

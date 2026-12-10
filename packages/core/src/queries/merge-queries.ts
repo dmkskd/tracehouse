@@ -517,6 +517,46 @@ export const GET_MERGE_CPU_TIMELINE_HOST = `
   ORDER BY t_start
 `;
 
+/**
+ * Why a merge has no tracehouse.merges_history samples on {hostname}.
+ *
+ * - renamed_hosts: names under which the node now called {hostname} sampled this
+ *   part around the attempt (e.g. a container recreated with a new hostName()).
+ *   Each node stores its own samples, so hostName() evaluated where the row is
+ *   stored identifies the node; the stored `hostname` column is the name at
+ *   sampling time.
+ * - host_samples_during: samples of any merge on {hostname} during the attempt.
+ * - sample_interval_s: median gap between sampler ticks on {hostname} within
+ *   10 minutes of the attempt (merges_history only has rows while merges run,
+ *   so gaps between merges are excluded by taking the median). 0 when unknown.
+ * - host_oldest_sample: oldest sample kept for {hostname} (retention check).
+ */
+export const GET_MERGE_SAMPLES_DIAGNOSIS = `
+  WITH
+    parseDateTime64BestEffort({attempt_end}, 3, 'UTC') AS end_ts,
+    end_ts - toIntervalMillisecond({attempt_duration_ms}) AS start_ts
+  SELECT
+    groupUniqArrayIf(hostname,
+      is_part AND sample_time BETWEEN start_ts - toIntervalSecond(60) AND end_ts + toIntervalSecond(60)
+      AND stored_on = {hostname} AND hostname != {hostname}) AS renamed_hosts,
+    countIf(hostname = {hostname} AND sample_time BETWEEN start_ts AND end_ts) AS host_samples_during,
+    ifNull(arrayReduce('median', arrayDifference(arraySort(groupUniqArrayIf(toUnixTimestamp64Milli(sample_time),
+      hostname = {hostname}
+      AND sample_time BETWEEN start_ts - toIntervalMinute(10) AND end_ts + toIntervalMinute(10))))), 0) / 1000 AS sample_interval_s,
+    toString(minIf(sample_time, hostname = {hostname}), 'UTC') AS host_oldest_sample,
+    countIf(hostname = {hostname}) AS host_samples_total
+  FROM (
+    SELECT
+      hostname,
+      sample_time,
+      database = {database} AND table = {table} AND result_part_name = {part_name} AS is_part,
+      -- Name of the node that stores the row (each node keeps its own samples)
+      hostName() AS stored_on
+    FROM {{cluster_aware:tracehouse.merges_history}}
+    WHERE hostname = {hostname} OR (database = {database} AND table = {table} AND result_part_name = {part_name})
+  )
+`;
+
 /** Get column names for a table (used for vertical merge progress).
  * Uses GROUP BY to deduplicate across replicas in cluster-aware queries. */
 export const GET_TABLE_COLUMNS = `

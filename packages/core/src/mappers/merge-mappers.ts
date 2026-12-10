@@ -1,4 +1,4 @@
-import type { MergeInfo, MergeHistoryRecord, MutationInfo, MutationHistoryRecord, BackgroundPoolMetrics, MergeTextLog, MergeCpuBucket } from '../types/merge.js';
+import type { MergeInfo, MergeHistoryRecord, MutationInfo, MutationHistoryRecord, BackgroundPoolMetrics, MergeTextLog, MergeCpuBucket, MergeSamplesDiagnosis } from '../types/merge.js';
 import { normalizeTimestamp, normalizeOptionalSystemTimestamp } from './timestamp.js';
 import { type RawRow, toInt, toStr, toFloat, toBool, toStrArray } from './helpers.js';
 import { classifyMergeHistory, refineCategoryWithRowDiff } from '../utils/merge-classification.js';
@@ -209,6 +209,16 @@ export function mapMergeCpuBucket(row: RawRow): MergeCpuBucket {
     total_samples: toInt(row.total_samples),
     cores: toFloat(row.cores),
     avg_cores: toFloat(row.avg_cores),
+  };
+}
+
+export function mapMergeSamplesDiagnosis(row: RawRow): MergeSamplesDiagnosis {
+  return {
+    renamed_hosts: toStrArray(row.renamed_hosts),
+    host_samples_during: toInt(row.host_samples_during),
+    sample_interval_s: toFloat(row.sample_interval_s),
+    host_oldest_sample: toInt(row.host_samples_total) > 0 ? toStr(row.host_oldest_sample) : '',
+    host_samples_total: toInt(row.host_samples_total),
   };
 }
 

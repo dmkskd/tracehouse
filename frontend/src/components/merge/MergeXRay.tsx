@@ -20,6 +20,8 @@ import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Area, AreaChart, ReferenceLine, ReferenceArea, ReferenceDot } from 'recharts';
 import { useMergeSamples } from './useMergeSamples';
 import { useMergeCpuTimeline } from './useMergeCpuTimeline';
+import { useMissingMergeSamplesExplanation } from './useMissingMergeSamplesExplanation';
+import { InfoPopover } from '../common/InfoPopover';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { formatElapsed, formatNumberCompact, formatBytes } from '../../utils/formatters';
 import type { MergeTextLog, MergeSample } from '@tracehouse/core';
@@ -58,6 +60,7 @@ const COLORS = {
   column: '#58a6ff',
 };
 const COLUMN_STRIP_HEIGHT = 34;
+const MERGE_XRAY_CPU_DOCS_URL = 'https://dmkskd.github.io/tracehouse/docs/features/merge-tracker#merge-x-ray-cpu';
 
 const fmtTime = (v: number) => formatElapsed(v);
 const fmtRows = (v: number) => formatNumberCompact(v);
@@ -82,11 +85,17 @@ interface TimedLogEntry {
 
 const ChartCard: React.FC<{
   title: string;
+  /** Optional ⓘ help next to the title */
+  info?: React.ReactNode;
   children: React.ReactNode;
-}> = ({ title, children }) => (
+}> = ({ title, info, children }) => (
   <div style={{ marginBottom: 6 }}>
-    <div style={{ fontSize: 9, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 2, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-      {title}
+    <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginBottom: 2, minHeight: info ? 26 : undefined }}>
+      {/* Title styles stay on the label so the ⓘ panel keeps normal text */}
+      <span style={{ fontSize: 9, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+        {title}
+      </span>
+      {info}
     </div>
     <div style={{ background: 'var(--bg-tertiary)', borderRadius: 6, padding: '4px 4px 2px 4px' }}>
       {children}
@@ -118,11 +127,23 @@ const CustomTooltip: React.FC<{
 
 export const MergeXRay: React.FC<MergeXRayProps> = ({ database, table, resultPartName, eventTime, eventTimeMicroseconds, durationMs, queryId, hostname, cpuUs, traceLogAvailable }) => {
   const services = useClickHouseServices();
-  const { samples, isLoading, error, fetch } = useMergeSamples({
+  // Samples recorded under this server's earlier hostname (chosen from the no-samples explanation)
+  const [recordedHost, setRecordedHost] = useState<string | undefined>(undefined);
+  const { samples, isLoading, loaded, error, fetch } = useMergeSamples({
     database,
     table,
     resultPartName,
+    hostname: recordedHost ?? hostname,
+  });
+  const missing = useMissingMergeSamplesExplanation({
+    enabled: loaded && !isLoading && !error && samples.length === 0 && !recordedHost,
+    database,
+    table,
+    partName: resultPartName,
     hostname,
+    eventTime,
+    eventTimeMicroseconds,
+    durationMs,
   });
 
   // Text log entries correlated to this merge
@@ -236,17 +257,27 @@ export const MergeXRay: React.FC<MergeXRayProps> = ({ database, table, resultPar
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: 200, color: 'var(--text-muted)' }}>
         <div style={{ textAlign: 'center' }}>
-          <div style={{ fontSize: 12, marginBottom: 8 }}>No samples found for this merge</div>
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.6 }}>
-            This requires <code style={{ background: 'var(--bg-tertiary)', padding: '1px 4px', borderRadius: 3 }}>
-            tracehouse.merges_history</code> — see{' '}
-            <code style={{ background: 'var(--bg-tertiary)', padding: '1px 4px', borderRadius: 3 }}>
-            infra/scripts/setup_sampling.sh</code>
+          <div style={{ fontSize: 12, marginBottom: 8 }}>
+            {missing.explanation ? missing.explanation.title : 'No samples found for this merge'}
           </div>
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 8 }}>
-            Merge samples are only captured while a merge is in progress.<br />
-            Short merges may complete between sampling intervals.
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.6, maxWidth: 520 }}>
+            {missing.isLoading ? 'Checking tracehouse.merges_history…'
+              : missing.explanation ? missing.explanation.detail
+              : missing.error ? `Could not check why: ${missing.error}`
+              : 'Merge samples come from tracehouse.merges_history (infra/scripts/setup_sampling.sh) and are only captured while a merge runs.'}
           </div>
+          {missing.explanation?.recordedHost && (
+            <button
+              onClick={() => setRecordedHost(missing.explanation?.recordedHost)}
+              style={{
+                marginTop: 12, marginRight: 8, padding: '6px 16px', background: 'var(--bg-tertiary)',
+                border: `1px solid ${ACCENT}`, borderRadius: 4, color: ACCENT,
+                cursor: 'pointer', fontSize: 11,
+              }}
+            >
+              Show samples recorded as {missing.explanation.recordedHost}
+            </button>
+          )}
           <button
             onClick={fetch}
             style={{
@@ -311,6 +342,15 @@ export const MergeXRay: React.FC<MergeXRayProps> = ({ database, table, resultPar
 
   return (
     <div style={{ padding: 0 }}>
+      {recordedHost && (
+        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>
+          Samples recorded as <code>{recordedHost}</code>, this server's earlier hostname.{' '}
+          <button onClick={() => setRecordedHost(undefined)} style={{ padding: 0, border: 'none', background: 'none', color: ACCENT, fontSize: 10, cursor: 'pointer' }}>
+            Back to {hostname}
+          </button>
+        </div>
+      )}
+
       {/* Summary cards */}
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${summaryCards.length}, 1fr)`, gap: 6, marginBottom: 8 }}>
         {summaryCards.map(s => (
@@ -375,7 +415,23 @@ export const MergeXRay: React.FC<MergeXRayProps> = ({ database, table, resultPar
 
       {/* CPU chart: trace_log CPU profiler samples scaled to the part_log total */}
       {traceLogAvailable && !!cpuUs && !!eventTime && !!durationMs && (
-        <ChartCard title="CPU (cores)">
+        <ChartCard
+          title="CPU (cores)"
+          info={(
+            <InfoPopover id="merge-xray-cpu-help" label="How merge CPU is calculated" title="How merge CPU is calculated" align="left">
+              {/* Long identifiers (ProfileEvents[...]) wrap instead of overflowing the panel */}
+              <div style={{ overflowWrap: 'anywhere' }}>
+              <strong>How this is calculated</strong>
+              <ul>
+                <li>The query profiler runs a per-thread CPU-time timer with period <code>query_profiler_cpu_time_period_ns</code> (1 s by default). Each expiry on a merge thread writes one row with <code>trace_type = &apos;CPU&apos;</code> and the merge&apos;s query_id to <code>system.trace_log</code>. The chart counts these rows per time slot.</li>
+                <li>Cores per slot = (slot rows ÷ all rows) × merge CPU time ÷ slot duration. Merge CPU time is <code>ProfileEvents[&apos;OSCPUVirtualTimeMicroseconds&apos;]</code> from <code>system.part_log</code>. The slots sum to that value.</li>
+                <li>Dotted line: average over the whole merge. A merge uses at most one core at a time; less means it waited for CPU.</li>
+              </ul>
+              <a href={MERGE_XRAY_CPU_DOCS_URL} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', marginTop: 8 }}>Full explanation in the Merge Tracker docs</a>
+              </div>
+            </InfoPopover>
+          )}
+        >
           {cpu.isLoading || (!logsDone && !cpu.error) ? (
             <ChartPlaceholder text="Loading CPU samples..." />
           ) : cpu.error ? (
@@ -385,7 +441,7 @@ export const MergeXRay: React.FC<MergeXRayProps> = ({ database, table, resultPar
               <AreaChart data={cpuSeries.points}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border-primary)" />
                 <XAxis dataKey="t" type="number" domain={[0, axisMax]} allowDataOverflow tickFormatter={fmtTime} tick={{ fontSize: 9, fill: 'var(--text-muted)' }} />
-                <YAxis tickFormatter={v => Number(v).toFixed(1)} tick={{ fontSize: 9, fill: 'var(--text-muted)' }} />
+                <YAxis tickFormatter={v => Number(v).toFixed(2)} tick={{ fontSize: 9, fill: 'var(--text-muted)' }} />
                 <Tooltip content={<CustomTooltip formatter={(_, v) => fmtCores(v)} />} />
                 <Area type="stepAfter" dataKey="cores" stroke={COLORS.cpu} fill={COLORS.cpu} fillOpacity={0.15} strokeWidth={1.5} dot={false} name="CPU" isAnimationActive={false} />
                 <ReferenceLine y={cpuSeries.avg_cores} stroke={COLORS.cpu} strokeOpacity={0.6} strokeDasharray="2 3" />

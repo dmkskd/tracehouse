@@ -1,6 +1,6 @@
 import { hasExplicitOffset, parseUtcDateTimeInput } from '../utils/absolute-timestamp.js';
 import type { IClickHouseAdapter } from '../adapters/types.js';
-import type { MergeInfo, MergeHistoryRecord, MutationInfo, MutationHistoryRecord, BackgroundPoolMetrics, MutationDependencyInfo, MutationPartStatus, CoDependentMutation, StoragePolicyVolume, MergeTextLog, MergeThroughputEstimate, MergeCpuBucket } from '../types/merge.js';
+import type { MergeInfo, MergeHistoryRecord, MutationInfo, MutationHistoryRecord, BackgroundPoolMetrics, MutationDependencyInfo, MutationPartStatus, CoDependentMutation, StoragePolicyVolume, MergeTextLog, MergeThroughputEstimate, MergeCpuBucket, MergeSamplesDiagnosis } from '../types/merge.js';
 import {
   GET_ACTIVE_MERGES,
   GET_ALL_MERGE_HISTORY,
@@ -27,6 +27,7 @@ import {
   GET_TABLE_ENGINES,
   GET_MERGE_CPU_TIMELINE,
   GET_MERGE_CPU_TIMELINE_HOST,
+  GET_MERGE_SAMPLES_DIAGNOSIS,
 } from '../queries/merge-queries.js';
 import {
   buildQuery,
@@ -36,7 +37,7 @@ import {
   utcDateTimeLiteral,
 } from '../queries/builder.js';
 import { TAB_MERGES, sourceTag } from '../queries/source-tags.js';
-import { mapMergeInfo, mapMergeHistoryRecord, mapMutationInfo, mapMutationHistoryRecord, mapBackgroundPoolMetrics, mapMergeTextLog, mapMergeCpuBucket } from '../mappers/merge-mappers.js';
+import { mapMergeInfo, mapMergeHistoryRecord, mapMutationInfo, mapMutationHistoryRecord, mapBackgroundPoolMetrics, mapMergeTextLog, mapMergeCpuBucket, mapMergeSamplesDiagnosis } from '../mappers/merge-mappers.js';
 import { stripMutationVersion } from '../utils/part-name-parser.js';
 import { markReplicaMerges, markReplicaMergeHistory, isDeduplicatingEngine, categoryToPartLogCondition, partLogCategoryExpression, deduplicatingEngineCondition } from '../utils/merge-classification.js';
 import { probePartLogPeakMemory } from './monitoring-capabilities.js';
@@ -809,6 +810,36 @@ export class MergeTracker {
       return rows.map(mapMergeCpuBucket);
     } catch (error) {
       throw new MergeTrackerError('Failed to fetch merge CPU timeline', error instanceof Error ? error : undefined);
+    }
+  }
+
+  /**
+   * Facts for explaining why a merge attempt has no tracehouse.merges_history
+   * samples on its host (GET_MERGE_SAMPLES_DIAGNOSIS). Interpret with
+   * explainMissingMergeSamples().
+   */
+  async getMergeSamplesDiagnosis(record: {
+    database: string;
+    table: string;
+    part_name: string;
+    hostname: string;
+    event_time: string;
+    event_time_microseconds?: string;
+    duration_ms: number;
+  }): Promise<MergeSamplesDiagnosis> {
+    try {
+      const sql = buildQuery(GET_MERGE_SAMPLES_DIAGNOSIS, {
+        database: record.database,
+        table: record.table,
+        part_name: record.part_name,
+        hostname: record.hostname,
+        attempt_end: record.event_time_microseconds || record.event_time,
+        attempt_duration_ms: Math.max(0, Math.ceil(record.duration_ms)),
+      });
+      const rows = await this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_MERGES, 'mergeSamplesDiagnosis')));
+      return mapMergeSamplesDiagnosis(rows[0] ?? {});
+    } catch (error) {
+      throw new MergeTrackerError('Failed to diagnose missing merge samples', error instanceof Error ? error : undefined);
     }
   }
 

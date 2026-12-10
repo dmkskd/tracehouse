@@ -296,6 +296,23 @@ than 1 means the merge waited for CPU (`OSCPUWaitMicroseconds`).
 Version: merges get their query context from 23.4 (`b774310dc977`, source
 history only; older servers are untested).
 
+### When a merge has no samples
+
+`GET_MERGE_SAMPLES_DIAGNOSIS` checks `tracehouse.merges_history` and
+`explainMissingMergeSamples()` (`packages/core/src/utils/merge-samples-diagnosis.ts`)
+picks the first matching cause:
+
+| Cause | Check |
+|---|---|
+| Host renamed | The node now called `{hostname}` stored samples of this part under another `hostname` (container recreated). `hostName()` evaluated where the row is stored identifies the node. Offers to show those samples. |
+| Host never sampled | No rows for `{hostname}` at all |
+| Not retained | Attempt ended before the oldest sample kept for the host |
+| Between samples | Merge shorter than the median gap between sampler ticks near it |
+| Not sampled | Anything else; says whether other merges on the host were sampled at the time |
+
+Merge rows exist only while merges run, so the sampler interval is the median
+gap between ticks within 10 minutes of the attempt.
+
 ### Column stages (vertical merges)
 
 Parsed from the merge's `system.text_log` rows by `parseVerticalMergeProgress()`:

@@ -30,6 +30,8 @@ export { parseVerticalMergeProgress } from './vertical-merge-progress.js';
 export type { VerticalMergeProgress, VerticalMergeSegment } from './vertical-merge-progress.js';
 export { mergeXRayAxisOriginMs, mergeCpuSeriesOnAxis, verticalMergeBandsOnAxis, mergeQueryIdFromLogs } from './merge-xray-overlays.js';
 export type { MergeCpuPoint, MergeCpuSeries, MergeColumnBand } from './merge-xray-overlays.js';
+export { explainMissingMergeSamples } from './merge-samples-diagnosis.js';
+export type { MissingMergeSamplesKind, MissingMergeSamplesExplanation } from './merge-samples-diagnosis.js';
 export { computeMergeEta, pickThroughputEstimate } from './merge-eta.js';
 export type { MergeEtaInfo } from './merge-eta.js';
 export { deriveHealth, mergeThroughputHealth, worstHealth, isMergeStuck } from './merge-health.js';
