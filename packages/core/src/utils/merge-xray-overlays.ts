@@ -142,6 +142,30 @@ export function stripMagnifierAt(bands: MergeColumnBand[], t: number, axisMax: n
   return { ...none, magnify: true, from: t - half, to: t + half };
 }
 
+export interface StripLensPlacement {
+  /** Left edge of the lens content, in strip px */
+  left: number;
+  /** Time window shown across the lens content (axis seconds) */
+  from: number;
+  to: number;
+  /** Pointer position inside the lens content, percent */
+  cursorPct: number;
+}
+
+/**
+ * Places a STRIP_LENS_WIDTH_PX lens showing `span` seconds over the pointer, kept
+ * within [minLeft, maxRight] (strip px). When the lens is pushed off-centre, its time
+ * window shifts with it so the pointer's time stays under the pointer.
+ */
+export function placeStripLens(span: number, t: number, pointerX: number, minLeft: number, maxRight: number): StripLensPlacement {
+  const w = STRIP_LENS_WIDTH_PX;
+  const left = Math.max(minLeft, Math.min(maxRight - w, pointerX - w / 2));
+  const cursorPx = pointerX - left;
+  const secPerPx = span / w;
+  const from = t - cursorPx * secPerPx;
+  return { left, from, to: from + w * secPerPx, cursorPct: (cursorPx / w) * 100 };
+}
+
 export interface NarrowBandGroup {
   t_start: number;
   t_end: number;

@@ -30,7 +30,7 @@ export { parseVerticalMergeProgress } from './vertical-merge-progress.js';
 export type { VerticalMergeProgress, VerticalMergeSegment } from './vertical-merge-progress.js';
 export {
   mergeXRayAxisOriginMs, mergeCpuSeriesOnAxis, verticalMergeBandsOnAxis, mergeQueryIdFromLogs,
-  layoutBandsInWindow, stripMagnifierAt, narrowBandGroups, stageResources,
+  layoutBandsInWindow, stripMagnifierAt, placeStripLens, narrowBandGroups, stageResources,
   STRIP_MIN_READABLE_PX, STRIP_POINTER_REACH_PX, STRIP_LENS_WIDTH_PX,
 } from './merge-xray-overlays.js';
 export type {

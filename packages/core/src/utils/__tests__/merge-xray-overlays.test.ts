@@ -6,6 +6,7 @@ import {
   mergeQueryIdFromLogs,
   layoutBandsInWindow,
   stripMagnifierAt,
+  placeStripLens,
   narrowBandGroups,
   stageResources,
   type MergeColumnBand,
@@ -82,6 +83,20 @@ describe('merge X-Ray overlays', () => {
       // Narrowest nearby band is 4 px: zoom capped at 15x -> lens covers 420 / (20 * 15) = 1.4 s
       expect(small.to - small.from).toBeCloseTo(1.4, 6);
       expect(stripMagnifierAt(bands, 35, 50, 1000)).toMatchObject({ hoveredIndex: 6, magnify: false });
+    });
+
+    it('keeps the pointer time under the pointer when the lens is pushed off-centre', () => {
+      // Pointer at 0.7 s = 14 px; lens content clamped to start at -60 px
+      const view = stripMagnifierAt(bands, 0.7, 50, 1000);
+      const lens = placeStripLens(view.to - view.from, 0.7, 14, -60, 1000);
+      expect(lens.left).toBe(-60);
+      expect(lens.cursorPct).toBeCloseTo((74 / 420) * 100, 6);
+      expect(lens.from + (lens.cursorPct / 100) * (lens.to - lens.from)).toBeCloseTo(0.7, 6);
+      expect(lens.to - lens.from).toBeCloseTo(view.to - view.from, 6);
+      // Unclamped: centred on the pointer
+      expect(placeStripLens(view.to - view.from, 0.7, 500, -60, 1000)).toMatchObject({
+        left: 290, cursorPct: 50, from: expect.closeTo(view.from, 9), to: expect.closeTo(view.to, 9),
+      });
     });
 
     it('groups neighbouring narrow bands for the hint', () => {
