@@ -81,6 +81,8 @@ services:
   ch-s1r1:
     image: "${CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.9.7}"
     container_name: tracehouse-demo-ch-s1r1
+    # Fixed hostName(): part_log rows and tracehouse samples keep matching across redeploys
+    hostname: ch-s1r1
     environment:
       TH_PASSWORD: ${CLICKHOUSE_DEFAULT_PASSWORD:?Run ./setup.sh first}
       CLICKHOUSE_READONLY_PASSWORD: ${CLICKHOUSE_READONLY_PASSWORD}
@@ -123,6 +125,8 @@ services:
   ch-s1r2:
     image: "${CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.9.7}"
     container_name: tracehouse-demo-ch-s1r2
+    # Fixed hostName(): part_log rows and tracehouse samples keep matching across redeploys
+    hostname: ch-s1r2
     environment:
       TH_PASSWORD: ${CLICKHOUSE_DEFAULT_PASSWORD}
       CLICKHOUSE_READONLY_PASSWORD: ${CLICKHOUSE_READONLY_PASSWORD}
@@ -157,6 +161,8 @@ services:
   ch-s2r1:
     image: "${CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.9.7}"
     container_name: tracehouse-demo-ch-s2r1
+    # Fixed hostName(): part_log rows and tracehouse samples keep matching across redeploys
+    hostname: ch-s2r1
     environment:
       TH_PASSWORD: ${CLICKHOUSE_DEFAULT_PASSWORD}
       CLICKHOUSE_READONLY_PASSWORD: ${CLICKHOUSE_READONLY_PASSWORD}
@@ -191,6 +197,8 @@ services:
   ch-s2r2:
     image: "${CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.9.7}"
     container_name: tracehouse-demo-ch-s2r2
+    # Fixed hostName(): part_log rows and tracehouse samples keep matching across redeploys
+    hostname: ch-s2r2
     environment:
       TH_PASSWORD: ${CLICKHOUSE_DEFAULT_PASSWORD}
       CLICKHOUSE_READONLY_PASSWORD: ${CLICKHOUSE_READONLY_PASSWORD}
