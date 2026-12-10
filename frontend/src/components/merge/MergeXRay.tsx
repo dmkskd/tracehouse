@@ -20,6 +20,7 @@ import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Area, AreaChart, ReferenceLine, ReferenceArea, ReferenceDot } from 'recharts';
 import { useMergeSamples } from './useMergeSamples';
 import { useMergeCpuTimeline } from './useMergeCpuTimeline';
+import { MergeColumnStrip } from './MergeColumnStrip';
 import { useMissingMergeSamplesExplanation } from './useMissingMergeSamplesExplanation';
 import { InfoPopover } from '../common/InfoPopover';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
@@ -59,7 +60,6 @@ const COLORS = {
   cpu: '#e5534b',
   column: '#58a6ff',
 };
-const COLUMN_STRIP_HEIGHT = 34;
 const MERGE_XRAY_CPU_DOCS_URL = 'https://dmkskd.github.io/tracehouse/docs/features/merge-tracker#merge-x-ray-cpu';
 
 const fmtTime = (v: number) => formatElapsed(v);
@@ -366,37 +366,15 @@ export const MergeXRay: React.FC<MergeXRayProps> = ({ database, table, resultPar
       {/* Vertical merge: one band per stage (PK merge, then each column), from text_log */}
       {columnBands.length > 0 && (
         <ChartCard title="Columns (vertical merge)">
-          <ResponsiveContainer width="100%" height={COLUMN_STRIP_HEIGHT}>
-            <LineChart data={[{ t: 0, v: 0 }, { t: axisMax, v: 1 }]} margin={{ top: 2, right: 5, bottom: 2, left: 5 }}>
-              <XAxis dataKey="t" type="number" domain={[0, axisMax]} hide />
-              <YAxis type="number" domain={[0, 1]} tick={false} axisLine={false} tickLine={false} />
-              {/* Invisible series: recharts builds the y scale (needed by ReferenceArea) only from a series */}
-              <Line dataKey="v" stroke="none" dot={false} activeDot={false} isAnimationActive={false} />
-              {columnBands.map((b, i) => (
-                <ReferenceArea
-                  key={`${b.name}-${i}`}
-                  x1={b.t_start}
-                  x2={Math.max(b.t_end, b.t_start + minBandWidth)}
-                  y1={0}
-                  y2={1}
-                  fill={b.kind === 'horizontal' ? ACCENT : COLORS.column}
-                  fillOpacity={activeBand === i ? 0.9 : i % 2 === 0 ? 0.35 : 0.55}
-                  stroke="var(--bg-tertiary)"
-                  ifOverflow="hidden"
-                  style={{ cursor: 'pointer' }}
-                  onMouseEnter={() => setHoveredBand(i)}
-                  onMouseLeave={() => setHoveredBand(null)}
-                  onClick={() => { setScrubberMode('columns'); setScrubberIdx(i); }}
-                  label={b.t_end - b.t_start > axisMax * 0.08 ? { value: b.name, fontSize: 9, fill: 'var(--text-primary)' } : undefined}
-                />
-              ))}
-            </LineChart>
-          </ResponsiveContainer>
-          <div style={{ fontSize: 9, color: 'var(--text-muted)', padding: '0 0 2px 60px', fontFamily: 'monospace', minHeight: 13 }}>
-            {hovered
-              ? `${hovered.name} · ${fmtTime(hovered.duration_sec)} · ${fmtRows(hovered.rows)} rows${hovered.bytes > 0 ? ` · ${formatBytes(hovered.bytes)}` : ''}`
-              : `${columnBands.length} stages`}
-          </div>
+          <MergeColumnStrip
+            bands={columnBands}
+            axisMax={axisMax}
+            activeIndex={activeBand}
+            onHover={setHoveredBand}
+            onSelect={i => { setScrubberMode('columns'); setScrubberIdx(i); }}
+            cpu={cpuSeries}
+            samples={samples}
+          />
         </ChartCard>
       )}
 

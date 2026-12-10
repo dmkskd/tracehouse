@@ -28,8 +28,15 @@ export { parseTTL, formatTTLDuration } from './ttl-parser.js';
 export { parsePartName, getLevelFromName, isMergedPart, isMutatedPart, stripMutationVersion, getPartLevelGroupKey, MUTATION_GROUP_KEY } from './part-name-parser.js';
 export { parseVerticalMergeProgress } from './vertical-merge-progress.js';
 export type { VerticalMergeProgress, VerticalMergeSegment } from './vertical-merge-progress.js';
-export { mergeXRayAxisOriginMs, mergeCpuSeriesOnAxis, verticalMergeBandsOnAxis, mergeQueryIdFromLogs } from './merge-xray-overlays.js';
-export type { MergeCpuPoint, MergeCpuSeries, MergeColumnBand } from './merge-xray-overlays.js';
+export {
+  mergeXRayAxisOriginMs, mergeCpuSeriesOnAxis, verticalMergeBandsOnAxis, mergeQueryIdFromLogs,
+  layoutBandsInWindow, stripMagnifierAt, narrowBandGroups, stageResources,
+  STRIP_MIN_READABLE_PX, STRIP_POINTER_REACH_PX, STRIP_LENS_WIDTH_PX,
+} from './merge-xray-overlays.js';
+export type {
+  MergeCpuPoint, MergeCpuSeries, MergeColumnBand,
+  BandLayout, StripMagnifier, NarrowBandGroup, StageResources,
+} from './merge-xray-overlays.js';
 export { explainMissingMergeSamples } from './merge-samples-diagnosis.js';
 export type { MissingMergeSamplesKind, MissingMergeSamplesExplanation } from './merge-samples-diagnosis.js';
 export { computeMergeEta, pickThroughputEstimate } from './merge-eta.js';

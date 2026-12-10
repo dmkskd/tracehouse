@@ -77,3 +77,123 @@ export function mergeQueryIdFromLogs(logs: MergeTextLog[], partName: string): st
   const suffix = `::${partName}`;
   return logs.find(l => l.query_id.endsWith(suffix))?.query_id;
 }
+
+// ── Column strip: layout, magnifier, hints, per-stage resources ──
+
+/** A band narrower than this on screen is hard to read and gets magnified. */
+export const STRIP_MIN_READABLE_PX = 60;
+/** Bands within this distance of the pointer count as "under" it. */
+export const STRIP_POINTER_REACH_PX = 16;
+/** Width of the magnifier lens. */
+export const STRIP_LENS_WIDTH_PX = 420;
+
+export interface BandLayout {
+  index: number;
+  /** Percent of the window width */
+  leftPct: number;
+  widthPct: number;
+}
+
+/** Bands overlapping [from, to] (axis seconds), positioned in percent of that window. */
+export function layoutBandsInWindow(bands: MergeColumnBand[], from: number, to: number): BandLayout[] {
+  const span = to - from;
+  if (!(span > 0)) return [];
+  const pct = (t: number) => Math.max(0, Math.min(100, (t - from) / span * 100));
+  const out: BandLayout[] = [];
+  bands.forEach((b, index) => {
+    if (b.t_end <= from || b.t_start >= to) return;
+    const leftPct = pct(b.t_start);
+    out.push({ index, leftPct, widthPct: pct(b.t_end) - leftPct });
+  });
+  return out;
+}
+
+/** On-screen width of a band in the full strip (the part inside [0, axisMax]). */
+function visiblePx(b: MergeColumnBand, axisMax: number, pxPerSec: number): number {
+  return Math.max(0, Math.min(b.t_end, axisMax) - Math.max(b.t_start, 0)) * pxPerSec;
+}
+
+export interface StripMagnifier {
+  /** Band under the pointer, if any */
+  hoveredIndex: number | null;
+  /** True when a band near the pointer is too narrow to read */
+  magnify: boolean;
+  /** Lens time window (axis seconds); only meaningful when magnify */
+  from: number;
+  to: number;
+}
+
+/**
+ * What the strip shows for a pointer at axis time t. The lens opens only when a
+ * band within STRIP_POINTER_REACH_PX is narrower than STRIP_MIN_READABLE_PX; its
+ * zoom makes the narrowest nearby band about that wide (4x to 40x).
+ */
+export function stripMagnifierAt(bands: MergeColumnBand[], t: number, axisMax: number, stripWidthPx: number): StripMagnifier {
+  const hoveredIndex = bands.findIndex(b => t >= b.t_start && t < b.t_end);
+  const none = { hoveredIndex: hoveredIndex >= 0 ? hoveredIndex : null, magnify: false, from: t, to: t };
+  if (!(axisMax > 0) || !(stripWidthPx > 0)) return none;
+  const pxPerSec = stripWidthPx / axisMax;
+  const reach = STRIP_POINTER_REACH_PX / pxPerSec;
+  const near = bands.filter(b => b.t_end > t - reach && b.t_start < t + reach);
+  const narrowest = Math.min(...near.map(b => visiblePx(b, axisMax, pxPerSec)));
+  if (!(narrowest < STRIP_MIN_READABLE_PX)) return none;
+  const zoom = Math.max(4, Math.min(40, STRIP_MIN_READABLE_PX / Math.max(narrowest, 0.5)));
+  const half = STRIP_LENS_WIDTH_PX / 2 / (pxPerSec * zoom);
+  return { ...none, magnify: true, from: t - half, to: t + half };
+}
+
+export interface NarrowBandGroup {
+  t_start: number;
+  t_end: number;
+  count: number;
+}
+
+/** Runs of neighbouring bands narrower than STRIP_MIN_READABLE_PX (the "hover to magnify" hint). */
+export function narrowBandGroups(bands: MergeColumnBand[], axisMax: number, stripWidthPx: number): NarrowBandGroup[] {
+  if (!(axisMax > 0) || !(stripWidthPx > 0)) return [];
+  const pxPerSec = stripWidthPx / axisMax;
+  const groups: NarrowBandGroup[] = [];
+  let open: NarrowBandGroup | null = null;
+  for (const b of bands) {
+    if (visiblePx(b, axisMax, pxPerSec) < STRIP_MIN_READABLE_PX) {
+      if (open) { open.t_end = Math.max(open.t_end, b.t_end); open.count += 1; }
+      else { open = { t_start: Math.max(0, b.t_start), t_end: b.t_end, count: 1 }; groups.push(open); }
+    } else {
+      open = null;
+    }
+  }
+  return groups;
+}
+
+export interface StageResources {
+  /** Time-weighted average cores over the stage; null when the stage is shorter than a CPU bucket */
+  avgCores: number | null;
+  /** Peak memory_usage of samples inside the stage; null when no sample falls inside */
+  peakMemoryBytes: number | null;
+}
+
+/** Average CPU and peak memory measured inside one stage's time slot. */
+export function stageResources(
+  band: Pick<MergeColumnBand, 't_start' | 't_end'>,
+  cpu: MergeCpuSeries | null,
+  samples: ReadonlyArray<{ t: number; memory_usage: number }>,
+): StageResources {
+  let avgCores: number | null = null;
+  const points = cpu?.points ?? [];
+  if (points.length >= 2) {
+    const widths = points.slice(1).map((p, i) => p.t - points[i].t);
+    const duration = band.t_end - band.t_start;
+    if (duration >= Math.min(...widths)) {
+      let area = 0;
+      let covered = 0;
+      for (let i = 0; i < points.length - 1; i++) {
+        const overlap = Math.min(points[i + 1].t, band.t_end) - Math.max(points[i].t, band.t_start);
+        if (overlap > 0) { area += points[i].cores * overlap; covered += overlap; }
+      }
+      if (covered > 0) avgCores = area / covered;
+    }
+  }
+  const inside = samples.filter(s => s.t >= band.t_start && s.t <= band.t_end);
+  const peakMemoryBytes = inside.length > 0 ? Math.max(...inside.map(s => s.memory_usage)) : null;
+  return { avgCores, peakMemoryBytes };
+}

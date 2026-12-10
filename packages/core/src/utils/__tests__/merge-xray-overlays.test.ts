@@ -4,6 +4,11 @@ import {
   mergeCpuSeriesOnAxis,
   verticalMergeBandsOnAxis,
   mergeQueryIdFromLogs,
+  layoutBandsInWindow,
+  stripMagnifierAt,
+  narrowBandGroups,
+  stageResources,
+  type MergeColumnBand,
 } from '../merge-xray-overlays.js';
 import { parseVerticalMergeProgress } from '../vertical-merge-progress.js';
 import type { MergeCpuBucket, MergeTextLog } from '../../types/merge.js';
@@ -51,5 +56,43 @@ describe('merge X-Ray overlays', () => {
     const logs = [log('2026-12-10 10:00:00.000000', 'x', 'user-query'), log('2026-12-10 10:00:01.000000', 'y', 'abc::p_1_2_1')];
     expect(mergeQueryIdFromLogs(logs, 'p_1_2_1')).toBe('abc::p_1_2_1');
     expect(mergeQueryIdFromLogs(logs, 'other')).toBeUndefined();
+  });
+
+  describe('column strip', () => {
+    const band = (name: string, t_start: number, t_end: number): MergeColumnBand => ({
+      name, kind: 'gathered', t_start, t_end, duration_sec: t_end - t_start, rows: 0, bytes: 0,
+    });
+    // 50 s merge on a 1000 px strip = 20 px/s: five 0.2 s columns (4 px each), then two wide ones
+    const bands = [
+      band('PK merge', -0.3, 0.4), band('a', 0.4, 0.6), band('b', 0.6, 0.8), band('c', 0.8, 1.0),
+      band('d', 1.0, 1.2), band('payload_8', 1.2, 20), band('payload_128', 20, 49),
+    ];
+
+    it('lays bands out in percent of a window, clipping at its edges', () => {
+      expect(layoutBandsInWindow(bands, 0, 50).slice(0, 2)).toEqual([
+        { index: 0, leftPct: 0, widthPct: 0.8 },
+        { index: 1, leftPct: 0.8, widthPct: expect.closeTo(0.4, 6) },
+      ]);
+      expect(layoutBandsInWindow(bands, 30, 40)).toEqual([{ index: 6, leftPct: 0, widthPct: 100 }]);
+    });
+
+    it('magnifies near narrow bands and not over wide ones', () => {
+      const small = stripMagnifierAt(bands, 0.7, 50, 1000);
+      expect(small).toMatchObject({ hoveredIndex: 2, magnify: true });
+      // Narrowest nearby band is 4 px: zoom capped at 15x -> lens covers 420 / (20 * 15) = 1.4 s
+      expect(small.to - small.from).toBeCloseTo(1.4, 6);
+      expect(stripMagnifierAt(bands, 35, 50, 1000)).toMatchObject({ hoveredIndex: 6, magnify: false });
+    });
+
+    it('groups neighbouring narrow bands for the hint', () => {
+      expect(narrowBandGroups(bands, 50, 1000)).toEqual([{ t_start: 0, t_end: 1.2, count: 5 }]);
+    });
+
+    it('averages CPU only over stages at least one bucket long, and takes peak memory inside the stage', () => {
+      const cpu = { points: [{ t: 0, cores: 0.5 }, { t: 2, cores: 1 }, { t: 4, cores: 1 }], avg_cores: 0.75, total_samples: 40 };
+      const samples = [{ t: 0.5, memory_usage: 100 }, { t: 1.5, memory_usage: 300 }, { t: 3.5, memory_usage: 200 }];
+      expect(stageResources({ t_start: 1, t_end: 4 }, cpu, samples)).toEqual({ avgCores: expect.closeTo((0.5 * 1 + 1 * 2) / 3, 6), peakMemoryBytes: 300 });
+      expect(stageResources({ t_start: 0.6, t_end: 0.8 }, cpu, samples)).toEqual({ avgCores: null, peakMemoryBytes: null });
+    });
   });
 });
