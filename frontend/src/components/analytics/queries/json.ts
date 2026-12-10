@@ -74,25 +74,40 @@ FROM (
 )
 ORDER BY bytes_on_disk DESC`,
 
-  `-- @meta: title='JSON Subcolumn Pressure' group='JSON' description='Materialized JSON subcolumns versus configured max_dynamic_paths'
+  `-- @meta: title='JSON Subcolumn Pressure' group='JSON' description='Dynamic paths per part versus configured max_dynamic_paths'
 -- @requires: clickhouse>=24.3
 -- @cell: column=path_limit_pct type=gauge max=100 unit=%
 -- @cell: column=path_limit_pct type=rag green<60 amber<85
+-- One <column>.<path>.dynamic_structure substream per top-level dynamic path in a part;
+-- typed paths have none, and paths of nested objects (Array(JSON)) contain an escaped
+-- type segment with a dot. Paths beyond the limit go to shared data.
 SELECT
     concat(c.database, '.', c.table, '.', c.name) AS json_column,
     if(extract(c.type, 'max_dynamic_paths=([0-9]+)') = '', 1024, toUInt64(extract(c.type, 'max_dynamic_paths=([0-9]+)'))) AS max_dynamic_paths,
-    countDistinct(subcolumn_name) AS materialized_subcolumns,
-    round(materialized_subcolumns * 100 / nullIf(max_dynamic_paths, 0), 1) AS path_limit_pct
-FROM {{cluster_aware:system.columns}} AS c
-LEFT JOIN {{cluster_aware:system.parts_columns}} AS pc
+    max(pc.part_dynamic_paths) AS max_part_dynamic_paths,
+    round(max_part_dynamic_paths * 100 / nullIf(max_dynamic_paths, 0), 1) AS path_limit_pct,
+    countIf(pc.part_dynamic_paths >= max_dynamic_paths) AS parts_at_limit,
+    count() AS parts
+FROM (
+    SELECT DISTINCT database, table, name, type
+    FROM {{cluster_aware:system.columns}}
+    WHERE type LIKE 'JSON%'
+) AS c
+INNER JOIN (
+    SELECT
+        database,
+        table,
+        column,
+        arrayCount(s -> endsWith(s, '.dynamic_structure')
+            AND position(substring(s, length(column) + 2, length(s) - length(column) - 19), '.') = 0, substreams) AS part_dynamic_paths
+    FROM {{cluster_aware:system.parts_columns}}
+    WHERE active AND type LIKE 'JSON%'
+) AS pc
     ON pc.database = c.database
    AND pc.table = c.table
    AND pc.column = c.name
-   AND pc.active
-ARRAY JOIN pc.subcolumns.names AS subcolumn_name
-WHERE c.type LIKE 'JSON%'
 GROUP BY c.database, c.table, c.name, c.type
-ORDER BY path_limit_pct DESC, materialized_subcolumns DESC`,
+ORDER BY path_limit_pct DESC, max_part_dynamic_paths DESC`,
 
   `-- @meta: title='JSON Subcolumn Storage' group='JSON' description='Which JSON paths are taking space on disk'
 -- @cell: column=bytes_on_disk type=gauge max=max_bytes_on_disk
