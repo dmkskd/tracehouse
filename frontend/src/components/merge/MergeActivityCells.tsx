@@ -211,7 +211,8 @@ export function MergeActivityCell({ id, record, historyMemoryAvailable }: {
               {algorithmMarker.letter}
             </span>
           )}
-          {record.isReplicaMerge && (
+          {/* Replica Fetch already says the part came from another replica */}
+          {record.isReplicaMerge && record.category !== 'ReplicaFetch' && (
             <span
               title="Same merge running on another replica"
               style={{

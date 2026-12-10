@@ -21,7 +21,7 @@ Stalled merges are highlighted in red when progress has not advanced for an exte
 
 ## Merge Classification
 
-Every merge is classified into one of six categories:
+Every row in the merge list is classified into one of these categories:
 
 | Category | Description |
 |----------|-------------|
@@ -29,6 +29,7 @@ Every merge is classified into one of six categories:
 | **TTL Delete** | Merge triggered by a TTL rule to remove expired rows |
 | **TTL Recompress** | Merge triggered to apply a new compression codec to aged data |
 | **TTL Move** | Part relocated to a different volume or disk (not a merge, but a move) |
+| **Replica Fetch** | The host fetched the finished part from another replica (`DownloadPart` in `system.part_log`). No merge ran on that host, and the row has no Vertical or Horizontal marker |
 | **Mutation** | `ALTER TABLE UPDATE` or `DELETE` applied to parts. Includes patch parts (lightweight `UPDATE`, beta in CH 26.1+) |
 | **Lightweight Delete** | Regular merge that cleaned up rows previously masked by a `DELETE FROM` statement |
 
@@ -61,6 +62,18 @@ Vertical merges process data in two sequential phases:
 The timeline shows each column as a bar, chained end-to-end. The bar length reflects wall-clock time between consecutive "Gathered" messages, which captures the full read-decompress-recompress-write cycle (not just the final gather). Each bar shows rows, bytes, and throughput for that column.
 
 This is useful for identifying which columns dominate merge time, for example a column with a poor compression codec or disproportionately large values.
+
+## Merge X-Ray CPU
+
+The X-Ray tab of a merge shows CPU cores over time. `system.merges` has no CPU counter. The chart combines two other tables instead.
+
+ClickHouse runs each background merge under its own query ID, `{table_uuid}::{result_part_name}`. While a merge thread runs, the query profiler writes one row with `trace_type = 'CPU'` to `system.trace_log` each time the thread uses another profiler period of CPU (`query_profiler_cpu_time_period_ns`, 1 second by default). TraceHouse counts these rows in time buckets for the merge's query ID. A merge moves between pool threads. The rows are matched by query ID for that reason, not by thread ID.
+
+When the merge finishes, `system.part_log` records its exact CPU total in `ProfileEvents['OSCPUVirtualTimeMicroseconds']`. Each bucket gets cores = (bucket rows / all rows) x merge CPU time / bucket duration. The buckets sum to the `part_log` total, and the result does not depend on the profiler period. The dotted line is the average over the whole merge.
+
+A merge works on one thread at a time and the line stays at or below one core. A lower value means the merge spent time waiting for a CPU, which `ProfileEvents['OSCPUWaitMicroseconds']` in the Profile Events tab shows directly.
+
+The chart needs `system.trace_log`. Merges shorter than a few profiler periods have too few samples for a useful curve, and the chart shows one flat bucket. A retried merge keeps the same query ID. Only samples inside the selected attempt's time window are counted.
 
 ## Mutations
 

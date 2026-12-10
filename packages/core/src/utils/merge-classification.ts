@@ -11,6 +11,8 @@
  *   TTLDelete      — merge triggered to remove expired rows (TTLMergeSelector)
  *   TTLRecompress  — merge triggered to apply new codec on aged data
  *   TTLMove        — part relocated to a different volume/disk (NOT a merge)
+ *   ReplicaFetch   — replica fetched the finished part from another replica
+ *                    (part_log DownloadPart; NOT a merge, merge_algorithm Undecided)
  *   Mutation       — ALTER TABLE UPDATE/DELETE applied to parts
  *   LightweightDelete — regular merge that cleaned up rows masked by DELETE FROM
  *                       (only inferred on MergeTree; skipped for Replacing/Collapsing/
@@ -38,6 +40,7 @@ export type MergeCategory =
   | 'TTLDelete'
   | 'TTLRecompress'
   | 'TTLMove'
+  | 'ReplicaFetch'
   | 'Mutation'
   | 'LightweightDelete'
   | 'LightweightUpdate';
@@ -55,6 +58,7 @@ export const MERGE_CATEGORIES: Record<MergeCategory, MergeCategoryInfo> = {
   TTLDelete:          { label: 'TTL Delete',         color: '#e5534b', icon: '🗑', description: 'Merge to remove expired rows' },
   TTLRecompress:      { label: 'TTL Recompress',     color: '#986ee2', icon: '🗜', description: 'Merge to apply new codec on aged data' },
   TTLMove:            { label: 'TTL Move',           color: '#58a6ff', icon: '📦', description: 'Part relocated to different volume/disk' },
+  ReplicaFetch:       { label: 'Replica Fetch',      color: '#8b949e', icon: '⬇', description: 'Fetched the finished part from another replica (part_log event DownloadPart); no merge ran on this host' },
   Mutation:           { label: 'Mutation',            color: '#f778ba', icon: '✏', description: 'ALTER TABLE UPDATE/DELETE' },
   LightweightDelete:  { label: 'Lightweight Delete', color: '#d4a72c', icon: '🧹', description: 'Regular merge that cleaned up rows from DELETE FROM' },
   LightweightUpdate:  { label: 'Lightweight Update', color: '#3fb950', icon: '🩹', description: 'UPDATE SET — creates patch parts' },
@@ -103,6 +107,7 @@ export function classifyActiveMerge(mergeType: string, isMutation: boolean, resu
 export function classifyMergeHistory(eventType: string, mergeReason: string, partName?: string): MergeCategory {
   if (eventType === 'MovePart') return 'TTLMove';
   if (partName && isPatchPart(partName)) return 'LightweightUpdate';
+  if (eventType === 'DownloadPart') return 'ReplicaFetch';
   if (eventType === 'MutatePart') return 'Mutation';
   if (!mergeReason) return 'Regular';
   // The activity table also receives records already classified by the mapper.
@@ -119,6 +124,7 @@ export function partLogCategoryExpression(deduplicatingTable: string): string {
   return `multiIf(
     event_type = 'MovePart', '${MERGE_CATEGORIES.TTLMove.label}',
     startsWith(part_name, 'patch-'), '${MERGE_CATEGORIES.LightweightUpdate.label}',
+    event_type = 'DownloadPart', '${MERGE_CATEGORIES.ReplicaFetch.label}',
     event_type = 'MutatePart', '${MERGE_CATEGORIES.Mutation.label}',
     ${cases.join(',\n    ')},
     rows < read_rows AND NOT (${deduplicatingTable}), '${MERGE_CATEGORIES.LightweightDelete.label}',
@@ -178,7 +184,7 @@ export function refineCategoryWithRowDiff(category: MergeCategory, rowsDiff: num
 
 /** All known merge_reason values for filter dropdowns. */
 export const ALL_MERGE_CATEGORIES: MergeCategory[] = [
-  'Regular', 'TTLDelete', 'TTLRecompress', 'TTLMove', 'Mutation', 'LightweightDelete', 'LightweightUpdate',
+  'Regular', 'TTLDelete', 'TTLRecompress', 'TTLMove', 'ReplicaFetch', 'Mutation', 'LightweightDelete', 'LightweightUpdate',
 ];
 
 /**
@@ -200,6 +206,8 @@ export function categoryToPartLogCondition(category: MergeCategory): string | un
       return `merge_reason = 'TTLRecompressMerge'`;
     case 'TTLMove':
       return `event_type = 'MovePart'`;
+    case 'ReplicaFetch':
+      return `event_type = 'DownloadPart' AND NOT startsWith(part_name, 'patch-')`;
     case 'Mutation':
       return `event_type = 'MutatePart'`;
     case 'LightweightUpdate':

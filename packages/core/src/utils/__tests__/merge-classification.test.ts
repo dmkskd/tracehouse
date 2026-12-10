@@ -59,8 +59,8 @@ describe('merge-classification', { tags: ['merge-engine'] }, () => {
       expect(classifyMergeHistory('MutatePart', 'NotAMerge', 'patch-abc-all_1_5_0')).toBe('LightweightUpdate');
     });
 
-    it('classifies DownloadPart for a regular part as Regular', () => {
-      expect(classifyMergeHistory('DownloadPart', 'RegularMerge', '202602_1_100_3')).toBe('Regular');
+    it('classifies DownloadPart for a regular part as ReplicaFetch', () => {
+      expect(classifyMergeHistory('DownloadPart', 'RegularMerge', '202602_1_100_3')).toBe('ReplicaFetch');
     });
 
     it('classifies DownloadPart for a patch part as LightweightUpdate', () => {
