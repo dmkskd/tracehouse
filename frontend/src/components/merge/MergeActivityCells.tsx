@@ -4,7 +4,7 @@ import type { MergeHistoryFilter, MergeHistorySort, MergeHistorySortField } from
 import { formatBytes, formatBytesPerSec, formatDurationMs, formatNumber } from '../../stores/mergeStore';
 import type { ColumnFilterSpec } from '../../utils/columnFilterSpecs';
 import { ColumnFilterButton } from '../common/ColumnFilterButton';
-import type { MergeActivityRecord } from './merge-activity-model';
+import { mergeAlgorithmMarker, type MergeActivityRecord } from './merge-activity-model';
 import type { MergeActivityColumn, MergeActivityColumnId } from './mergeActivityColumns';
 
 export const thStyle: React.CSSProperties = {
@@ -181,6 +181,7 @@ export function MergeActivityCell({ id, record, historyMemoryAvailable }: {
       );
     case 'category': {
       const category = getMergeCategoryInfo(record.category);
+      const algorithmMarker = mergeAlgorithmMarker(record.algorithm);
       return (
         <td style={tdStyle}>
           <span
@@ -196,6 +197,20 @@ export function MergeActivityCell({ id, record, historyMemoryAvailable }: {
           >
             {category.label}
           </span>
+          {algorithmMarker && (
+            <span
+              title={algorithmMarker.label}
+              style={{
+                marginLeft: 4,
+                fontSize: 9,
+                fontFamily: 'monospace',
+                fontWeight: 600,
+                color: 'var(--text-muted)',
+              }}
+            >
+              {algorithmMarker.letter}
+            </span>
+          )}
           {record.isReplicaMerge && (
             <span
               title="Same merge running on another replica"

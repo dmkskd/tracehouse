@@ -1,6 +1,6 @@
 import { hasExplicitOffset, parseUtcDateTimeInput } from '../utils/absolute-timestamp.js';
 import type { IClickHouseAdapter } from '../adapters/types.js';
-import type { MergeInfo, MergeHistoryRecord, MutationInfo, MutationHistoryRecord, BackgroundPoolMetrics, MutationDependencyInfo, MutationPartStatus, CoDependentMutation, StoragePolicyVolume, MergeTextLog, MergeThroughputEstimate } from '../types/merge.js';
+import type { MergeInfo, MergeHistoryRecord, MutationInfo, MutationHistoryRecord, BackgroundPoolMetrics, MutationDependencyInfo, MutationPartStatus, CoDependentMutation, StoragePolicyVolume, MergeTextLog, MergeThroughputEstimate, MergeCpuBucket } from '../types/merge.js';
 import {
   GET_ACTIVE_MERGES,
   GET_ALL_MERGE_HISTORY,
@@ -25,6 +25,8 @@ import {
   GET_TABLE_COLUMNS,
   GET_MERGE_THROUGHPUT_ESTIMATE,
   GET_TABLE_ENGINES,
+  GET_MERGE_CPU_TIMELINE,
+  GET_MERGE_CPU_TIMELINE_HOST,
 } from '../queries/merge-queries.js';
 import {
   buildQuery,
@@ -34,7 +36,7 @@ import {
   utcDateTimeLiteral,
 } from '../queries/builder.js';
 import { TAB_MERGES, sourceTag } from '../queries/source-tags.js';
-import { mapMergeInfo, mapMergeHistoryRecord, mapMutationInfo, mapMutationHistoryRecord, mapBackgroundPoolMetrics, mapMergeTextLog } from '../mappers/merge-mappers.js';
+import { mapMergeInfo, mapMergeHistoryRecord, mapMutationInfo, mapMutationHistoryRecord, mapBackgroundPoolMetrics, mapMergeTextLog, mapMergeCpuBucket } from '../mappers/merge-mappers.js';
 import { stripMutationVersion } from '../utils/part-name-parser.js';
 import { markReplicaMerges, markReplicaMergeHistory, isDeduplicatingEngine, categoryToPartLogCondition, partLogCategoryExpression, deduplicatingEngineCondition } from '../utils/merge-classification.js';
 import { probePartLogPeakMemory } from './monitoring-capabilities.js';
@@ -80,6 +82,8 @@ export interface MergeHistoryOptions {
   excludeSystemDatabases?: boolean;
   /** Push merge category filter into SQL (e.g. 'TTLDelete', 'Mutation'). */
   category?: string | string[];
+  /** part_log merge_algorithm values: 'Vertical', 'Horizontal'. */
+  algorithm?: string | string[];
   /** Filter terminal merge outcomes. Running merges come from system.merges. */
   status?: string | string[];
   /** Filter failed part operations by ClickHouse error code. */
@@ -143,6 +147,7 @@ function injectHistoryFilters(
   const databases = filterValues(opts.database);
   const tables = filterValues(opts.table);
   const categories = filterValues(opts.category);
+  const algorithms = filterValues(opts.algorithm);
   const statuses = new Set(filterValues(opts.status).map(value => value.toLowerCase()));
   const errorCodes = (Array.isArray(opts.errorCode)
     ? opts.errorCode
@@ -189,6 +194,9 @@ function injectHistoryFilters(
     if (categoryConditions.every((condition): condition is string => condition != null)) {
       clauses.push(`(${categoryConditions.map(condition => `(${condition})`).join(' OR ')})`);
     }
+  }
+  if (algorithms.length > 0) {
+    clauses.push(`merge_algorithm IN (${algorithms.map(historyTextLiteral).join(', ')})`);
   }
   if (statuses.size > 0) {
     const includesOk = statuses.has('ok');
@@ -681,17 +689,8 @@ export class MergeTracker {
 
           // Strategy 1: exact match on uuid::part_name (fast path).
           // ClickHouse logs background merges with query_id = {uuid}::{part_name}.
-          const cacheKey = `${record.database}.${record.table}`;
-          let uuid = this.uuidCache.get(cacheKey);
-          if (!uuid) {
-            const uuidSql = buildQuery(GET_TABLE_UUID, { database: record.database, table: record.table });
-            const uuidRows = await this.adapter.executeQuery<{ uuid: string }>(tagQuery(uuidSql, sourceTag(TAB_MERGES, 'tableUuid')));
-            uuid = uuidRows.length > 0 ? String(uuidRows[0].uuid) : '';
-            if (uuid && uuid !== '00000000-0000-0000-0000-000000000000') {
-              this.uuidCache.set(cacheKey, uuid);
-            }
-          }
-          if (uuid && uuid !== '00000000-0000-0000-0000-000000000000') {
+          const uuid = await this.resolveTableUuid(record.database, record.table);
+          if (uuid) {
             const queryId = `${uuid}::${record.part_name}`;
             const exactTemplate = record.hostname
               ? GET_MERGE_TEXT_LOGS_BY_QUERY_ID_HOST
@@ -747,6 +746,71 @@ export class MergeTracker {
           return [];
         }
       }
+
+  /** Table UUID from system.tables, cached per table. Undefined when the table has none. */
+  private async resolveTableUuid(database: string, table: string): Promise<string | undefined> {
+    const cacheKey = `${database}.${table}`;
+    const cached = this.uuidCache.get(cacheKey);
+    if (cached) return cached;
+    const uuidSql = buildQuery(GET_TABLE_UUID, { database, table });
+    const uuidRows = await this.adapter.executeQuery<{ uuid: string }>(tagQuery(uuidSql, sourceTag(TAB_MERGES, 'tableUuid')));
+    const uuid = uuidRows.length > 0 ? String(uuidRows[0].uuid) : '';
+    if (!uuid || uuid === '00000000-0000-0000-0000-000000000000') return undefined;
+    this.uuidCache.set(cacheKey, uuid);
+    return uuid;
+  }
+
+  /**
+   * CPU cores over time for one merge/mutation attempt, from system.trace_log
+   * CPU profiler samples scaled to the part_log CPU total (GET_MERGE_CPU_TIMELINE).
+   *
+   * The merge query_id is `{table_uuid}::{part_name}`. Pass `merge_query_id`
+   * when the exact id is already known (e.g. from the merge's text_log rows,
+   * which also covers Replicated databases where system.tables.uuid differs);
+   * otherwise it is built from system.tables.uuid.
+   *
+   * Returns [] when the CPU total is unknown or no query_id can be formed.
+   * Buckets with `total_samples = 0` mean trace_log has no samples for this attempt.
+   */
+  async getMergeCpuTimeline(record: {
+    event_time: string;
+    event_time_microseconds?: string;
+    duration_ms: number;
+    database: string;
+    table: string;
+    part_name: string;
+    hostname?: string;
+    /** part_log ProfileEvents['OSCPUVirtualTimeMicroseconds'] for this attempt */
+    cpu_us: number;
+    merge_query_id?: string;
+  }): Promise<MergeCpuBucket[]> {
+    if (!(record.cpu_us > 0) || !(record.duration_ms > 0)) return [];
+    try {
+      let queryId = record.merge_query_id;
+      if (!queryId) {
+        const uuid = await this.resolveTableUuid(record.database, record.table);
+        if (!uuid) return [];
+        queryId = `${uuid}::${record.part_name}`;
+      }
+      const attemptEnd = record.event_time_microseconds || record.event_time;
+      const durationMs = Math.ceil(record.duration_ms);
+      const startMs = parseUtcDateTimeInput(attemptEnd) - durationMs;
+      const dateBound = eventDateBound(new Date(startMs).toISOString());
+      const template = record.hostname ? GET_MERGE_CPU_TIMELINE_HOST : GET_MERGE_CPU_TIMELINE;
+      const params: Record<string, string | number> = {
+        query_id: queryId,
+        attempt_end: attemptEnd,
+        attempt_duration_ms: durationMs,
+        cpu_us: Math.round(record.cpu_us),
+      };
+      if (record.hostname) params.hostname = record.hostname;
+      const sql = buildQuery(template.replace('{event_date_bound}', dateBound), params);
+      const rows = await this.adapter.executeQuery(tagQuery(sql, sourceTag(TAB_MERGES, 'mergeCpuTimeline')));
+      return rows.map(mapMergeCpuBucket);
+    } catch (error) {
+      throw new MergeTrackerError('Failed to fetch merge CPU timeline', error instanceof Error ? error : undefined);
+    }
+  }
 
   /**
    * Get historical merge throughput estimates for a table, grouped by algorithm and size bucket.

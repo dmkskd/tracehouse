@@ -43,6 +43,8 @@ export interface ChoiceColumnFilter<F> extends SpecBase<F> {
   options?: string[];
   loadOptions?: () => Promise<string[]>;
   labelForValue?: (value: string) => string;
+  /** Optional second tick-list in the same dropdown (e.g. Category + Algorithm). Groups combine with AND. */
+  group?: { label: string; filter: ChoiceColumnFilter<F> };
 }
 
 export type ColumnFilterSpec<F> = TypedColumnFilter<F> | ChoiceColumnFilter<F>;
@@ -123,10 +125,12 @@ export function choiceColumnFilter<F>(options: {
   labelForValue?: (value: string) => string;
   note?: string;
   finalize?: (patch: Partial<F>) => Partial<F>;
+  group?: { label: string; filter: ChoiceColumnFilter<F> };
 }): ChoiceColumnFilter<F> {
   const spec: ChoiceColumnFilter<F> = {
     type: 'choice',
-    hint: 'any of the ticked values',
+    hint: options.group ? 'any ticked value in each group' : 'any of the ticked values',
+    group: options.group,
     note: options.note,
     options: options.options,
     loadOptions: options.loadOptions,
@@ -144,5 +148,7 @@ export function choiceColumnFilter<F>(options: {
 /** Current filter as text for tooltips and the active state ('' when none). */
 export function columnFilterSummary<F>(spec: ColumnFilterSpec<F>, state: F): string {
   if (spec.type === 'typed') return spec.text(state);
-  return spec.selected(state).map(value => spec.labelForValue?.(value) ?? value).join(', ');
+  const own = spec.selected(state).map(value => spec.labelForValue?.(value) ?? value);
+  const grouped = spec.group ? spec.group.filter.selected(state).map(value => spec.group!.filter.labelForValue?.(value) ?? value) : [];
+  return [...own, ...grouped].join(', ');
 }

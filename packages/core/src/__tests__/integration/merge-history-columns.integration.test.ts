@@ -8,14 +8,14 @@ import { startClickHouse, stopClickHouse, type TestClickHouseContext } from './s
 // multiple host names and an older failure that cannot appear under LIMIT 1 by time.
 const partLog = `values(
   'event_time DateTime, event_time_microseconds DateTime64(6), database String, table String,
-   part_name String, merged_from Array(String), event_type String, merge_reason String,
+   part_name String, merged_from Array(String), event_type String, merge_reason String, merge_algorithm String,
    duration_ms UInt64, size_in_bytes UInt64, rows UInt64, peak_memory_usage UInt64,
    read_rows UInt64, bytes_uncompressed UInt64, read_bytes UInt64, error UInt16, exception String, server_host String',
-  ('2026-01-03', '2026-01-03', 'analytics', 'zulu', 'newest', [], 'MovePart', 'NotAMerge',
+  ('2026-01-03', '2026-01-03', 'analytics', 'zulu', 'newest', [], 'MovePart', 'NotAMerge', 'Undecided',
     200000000, 800, 40, 400, 40, 0, 0, 0, '', 'node-c'),
-  ('2026-01-02', '2026-01-02', 'analytics', 'alpha_archive', 'archived', [], 'MutatePart', 'NotAMerge',
+  ('2026-01-02', '2026-01-02', 'analytics', 'alpha_archive', 'archived', [], 'MutatePart', 'NotAMerge', 'Horizontal',
     40, 400, 20, 200, 20, 0, 0, 0, '', 'node-b'),
-  ('2026-01-01', '2026-01-01', 'analytics', 'alpha', 'older', ['source_123'], 'MergeParts', 'RegularMerge',
+  ('2026-01-01', '2026-01-01', 'analytics', 'alpha', 'older', ['source_123'], 'MergeParts', 'RegularMerge', 'Vertical',
     60, 600, 30, 600, 31, 0, 0, 241, 'failure', 'node-a')
 )`;
 
@@ -52,6 +52,8 @@ describe('Merges activity columns on ClickHouse', { tags: ['merge-engine'] }, ()
     [{ partName: 'SOURCE_123' }, ['older']],
     [{ partName: 'LDER' }, ['older']],
     [{ hostname: ['NODE-A'] }, ['older']],
+    [{ algorithm: ['Vertical'] }, ['older']],
+    [{ algorithm: ['Horizontal', 'Vertical'] }, ['archived', 'older']],
     [{ minDurationMs: 60, maxDurationMs: 60 }, ['older']],
     [{ minSizeBytes: 600, maxSizeBytes: 600 }, ['older']],
     [{ minRows: 30, maxRows: 30 }, ['older']],
@@ -92,7 +94,7 @@ describe('Merges activity columns on ClickHouse', { tags: ['merge-engine'] }, ()
   it('classifies a completed replica even when the first host is outside the filtered page', async () => {
     const logWithReplica = `${partLog.slice(0, -2)},
       ('2026-01-01', '2026-01-01 00:00:00.500000', 'analytics', 'alpha', 'older', ['source_123'],
-        'MergeParts', 'RegularMerge', 60, 600, 30, 600, 31, 0, 0, 0, '', 'node-b')
+        'MergeParts', 'RegularMerge', 'Vertical', 60, 600, 30, 600, 31, 0, 0, 0, '', 'node-b')
     )`;
     const [row] = await trackerFor(logWithReplica).getMergeHistory({
       hostname: ['node-b'], table: 'alpha', hasPartLogPeakMemory: true, limit: 1,

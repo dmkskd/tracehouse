@@ -28,6 +28,10 @@ export function mergeActivityColumnFilters(hosts: string[]) {
     hostname: choiceColumnFilter<MergeHistoryFilter>({ key: 'hostname', options: hosts }),
     category: choiceColumnFilter<MergeHistoryFilter>({
       key: 'category', options: ALL_MERGE_CATEGORIES, labelForValue: mergeCategoryLabel,
+      group: {
+        label: 'Algorithm',
+        filter: choiceColumnFilter<MergeHistoryFilter>({ key: 'algorithm', options: ['Vertical', 'Horizontal'] }),
+      },
     }),
     status: choiceColumnFilter<MergeHistoryFilter>({ key: 'status', options: mergeActivityStatuses() }),
     duration: MERGE_DURATION_FILTER,

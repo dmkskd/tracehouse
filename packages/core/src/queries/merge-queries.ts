@@ -87,6 +87,7 @@ const MERGE_HISTORY_LITE_COLUMNS = `
     size_in_bytes,
     duration_ms,
     merge_reason,
+    merge_algorithm,
     merged_from,
     bytes_uncompressed,
     read_bytes,
@@ -438,6 +439,82 @@ export const GET_MERGE_TEXT_LOGS_BY_PART_SUFFIX_HOST = `
     AND hostName() = {hostname}
   ORDER BY log.event_time_microseconds ASC
   LIMIT 500
+`;
+
+/**
+ * CPU over time for one merge/mutation attempt, from query-profiler samples.
+ *
+ * Background merges run under query_id `{table_uuid}::{result_part_name}`, and
+ * the query profiler writes one `trace_type = 'CPU'` row to system.trace_log
+ * per profiler period of CPU a merge thread uses. Rows are counted per bucket
+ * and scaled so all buckets add up to the attempt's part_log CPU total
+ * ({cpu_us}, ProfileEvents['OSCPUVirtualTimeMicroseconds']), which makes the
+ * result independent of query_profiler_cpu_time_period_ns.
+ *
+ * The attempt window bounds the rows because retries reuse the query_id.
+ * Bucket width targets about 10 samples per bucket, at most 60 buckets and at
+ * least 1 s. The last bucket absorbs the remainder of the window.
+ *
+ * t_start is seconds since the attempt start (attempt_end - attempt_duration_ms).
+ */
+export const GET_MERGE_CPU_TIMELINE = `
+  WITH
+    parseDateTime64BestEffort({attempt_end}, 6, 'UTC') AS end_ts,
+    end_ts - toIntervalMillisecond({attempt_duration_ms}) AS start_ts,
+    greatest({attempt_duration_ms}, 1) / 1000 AS duration_s,
+    {cpu_us} / 1e6 AS cpu_s
+  SELECT
+    i * bucket_s AS t_start,
+    if(i + 1 = bucket_count, duration_s - t_start, bucket_s) AS width_s,
+    arrayCount(o -> o >= t_start AND (o < t_start + bucket_s OR i + 1 = bucket_count), offsets) AS samples,
+    length(offsets) AS total_samples,
+    if(total_samples = 0, 0, samples / total_samples * cpu_s / width_s) AS cores,
+    cpu_s / duration_s AS avg_cores
+  FROM (
+    SELECT
+      groupArray(toFloat64(dateDiff('microsecond', start_ts, event_time_microseconds)) / 1e6) AS offsets,
+      greatest(1, duration_s / 60, duration_s * 10 / greatest(length(offsets), 1)) AS bucket_s,
+      greatest(1, toUInt32(floor(duration_s / bucket_s))) AS bucket_count
+    FROM {{cluster_aware:system.trace_log}}
+    WHERE event_date >= {event_date_bound}
+      AND trace_type = 'CPU'
+      AND query_id = {query_id}
+      AND event_time_microseconds >= start_ts
+      AND event_time_microseconds <= end_ts
+  )
+  ARRAY JOIN range(bucket_count) AS i
+  ORDER BY t_start
+`;
+
+/** Same as GET_MERGE_CPU_TIMELINE but filtered to a specific hostname. */
+export const GET_MERGE_CPU_TIMELINE_HOST = `
+  WITH
+    parseDateTime64BestEffort({attempt_end}, 6, 'UTC') AS end_ts,
+    end_ts - toIntervalMillisecond({attempt_duration_ms}) AS start_ts,
+    greatest({attempt_duration_ms}, 1) / 1000 AS duration_s,
+    {cpu_us} / 1e6 AS cpu_s
+  SELECT
+    i * bucket_s AS t_start,
+    if(i + 1 = bucket_count, duration_s - t_start, bucket_s) AS width_s,
+    arrayCount(o -> o >= t_start AND (o < t_start + bucket_s OR i + 1 = bucket_count), offsets) AS samples,
+    length(offsets) AS total_samples,
+    if(total_samples = 0, 0, samples / total_samples * cpu_s / width_s) AS cores,
+    cpu_s / duration_s AS avg_cores
+  FROM (
+    SELECT
+      groupArray(toFloat64(dateDiff('microsecond', start_ts, event_time_microseconds)) / 1e6) AS offsets,
+      greatest(1, duration_s / 60, duration_s * 10 / greatest(length(offsets), 1)) AS bucket_s,
+      greatest(1, toUInt32(floor(duration_s / bucket_s))) AS bucket_count
+    FROM {{cluster_aware:system.trace_log}}
+    WHERE event_date >= {event_date_bound}
+      AND trace_type = 'CPU'
+      AND query_id = {query_id}
+      AND event_time_microseconds >= start_ts
+      AND event_time_microseconds <= end_ts
+      AND hostName() = {hostname}
+  )
+  ARRAY JOIN range(bucket_count) AS i
+  ORDER BY t_start
 `;
 
 /** Get column names for a table (used for vertical merge progress).

@@ -202,6 +202,21 @@ export interface MergeTextLog {
   thread_name: string;
 }
 
+/**
+ * One CPU bucket of a merge attempt, from system.trace_log CPU profiler
+ * samples scaled to the part_log CPU total. See GET_MERGE_CPU_TIMELINE.
+ */
+export interface MergeCpuBucket {
+  /** Seconds since the attempt start */
+  t_start: number;
+  width_s: number;
+  samples: number;
+  total_samples: number;
+  cores: number;
+  /** part_log CPU total / duration, same on every row */
+  avg_cores: number;
+}
+
 export interface MergeThroughputEstimate {
   merge_algorithm: string;
   size_bucket_lower: number;

@@ -35,10 +35,12 @@ export type {
 export type { MergeHistorySortField } from '@tracehouse/core';
 
 export interface MergeHistoryFilter extends Omit<MergeHistoryOptions,
-  'database' | 'table' | 'category' | 'status' | 'errorCode' | 'sort' | 'hasPartLogPeakMemory'> {
+  'database' | 'table' | 'category' | 'algorithm' | 'status' | 'errorCode' | 'sort' | 'hasPartLogPeakMemory'> {
   database?: string[];
   table?: string[];
   category?: string[];
+  /** merge_algorithm: Vertical / Horizontal */
+  algorithm?: string[];
   status?: string[];
   errorCode?: number[];
   limit: number;

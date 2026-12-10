@@ -28,6 +28,8 @@ export { parseTTL, formatTTLDuration } from './ttl-parser.js';
 export { parsePartName, getLevelFromName, isMergedPart, isMutatedPart, stripMutationVersion, getPartLevelGroupKey, MUTATION_GROUP_KEY } from './part-name-parser.js';
 export { parseVerticalMergeProgress } from './vertical-merge-progress.js';
 export type { VerticalMergeProgress, VerticalMergeSegment } from './vertical-merge-progress.js';
+export { mergeXRayAxisOriginMs, mergeCpuSeriesOnAxis, verticalMergeBandsOnAxis, mergeQueryIdFromLogs } from './merge-xray-overlays.js';
+export type { MergeCpuPoint, MergeCpuSeries, MergeColumnBand } from './merge-xray-overlays.js';
 export { computeMergeEta, pickThroughputEstimate } from './merge-eta.js';
 export type { MergeEtaInfo } from './merge-eta.js';
 export { deriveHealth, mergeThroughputHealth, worstHealth, isMergeStuck } from './merge-health.js';

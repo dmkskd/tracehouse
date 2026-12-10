@@ -86,6 +86,7 @@ export const MERGE_TRACKER_SHARE_SCHEMA = defineShareSchema({
   database: { type: 'string[]' },
   table: { type: 'string[]' },
   category: { type: 'string[]' },
+  algorithm: { type: 'string[]' },
   timeRange: { type: 'string', default: '1 HOUR' },
   tableContains: { type: 'string' },
   minDurMs: { type: 'number' },
@@ -1967,6 +1968,7 @@ export const MergeTrackerView: React.FC = () => {
     if (urlState.database) patch.database = urlState.database;
     if (urlState.table) patch.table = urlState.table;
     if (urlState.category) patch.category = urlState.category;
+    if (urlState.algorithm) patch.algorithm = urlState.algorithm;
     if (urlState.status) patch.status = urlState.status;
     if (urlState.errorCode) {
       patch.errorCode = urlState.errorCode
@@ -2169,6 +2171,7 @@ export const MergeTrackerView: React.FC = () => {
     if ('hostname' in filter) urlPatch.host = hostname;
     if ('partName' in filter) urlPatch.part = partName;
     if ('category' in filter) urlPatch.category = filter.category?.length ? filter.category : undefined;
+    if ('algorithm' in filter) urlPatch.algorithm = filter.algorithm?.length ? filter.algorithm : undefined;
     if ('errorCode' in filter) urlPatch.errorCode = filter.errorCode?.map(String);
     if ('timeRange' in filter) urlPatch.timeRange = filter.timeRange || undefined;
     if ('minDurationMs' in filter) {

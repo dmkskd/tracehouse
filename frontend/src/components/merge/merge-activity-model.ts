@@ -51,6 +51,8 @@ export interface MergeActivityRecord {
   partName: string;
   partLabel: string;
   category: MergeCategory;
+  /** system.merges / part_log merge_algorithm: Horizontal, Vertical, Undecided or '' */
+  algorithm: string;
   isReplicaMerge: boolean;
   startedAt: string;
   startedAtMs: number;
@@ -78,6 +80,13 @@ function includesValue(filters: string[] | undefined, value: string | undefined)
   if (!filters?.length) return true;
   const normalizedValue = (value ?? '').toLowerCase();
   return filters.some(filter => filter.toLowerCase() === normalizedValue);
+}
+
+/** One-letter merge algorithm marker (V / H); null when not decided or unknown. */
+export function mergeAlgorithmMarker(algorithm: string): { letter: string; label: string } | null {
+  if (algorithm === 'Vertical') return { letter: 'V', label: 'Vertical merge: columns written one at a time' };
+  if (algorithm === 'Horizontal') return { letter: 'H', label: 'Horizontal merge: all columns written together' };
+  return null;
 }
 
 export function createMergeActivityState(): MergeActivityState {
@@ -132,6 +141,7 @@ function liveRecord(item: MergeLiveActivity, now: number): MergeActivityRecord {
     partName: merge.result_part_name,
     partLabel: `${merge.num_parts} → ${merge.result_part_name}`,
     category: classifyActiveMerge(merge.merge_type, merge.is_mutation, merge.result_part_name),
+    algorithm: merge.merge_algorithm ?? '',
     isReplicaMerge: merge.is_replica_merge ?? false,
     startedAt: new Date(startedAtMs).toISOString(),
     startedAtMs,
@@ -164,6 +174,7 @@ function completedRecord(record: MergeHistoryRecord): MergeActivityRecord {
     partName: record.part_name,
     partLabel: sourceCount > 0 ? `${sourceCount} → ${record.part_name}` : record.part_name,
     category: classifyMergeHistory(record.event_type, record.merge_reason, record.part_name),
+    algorithm: record.merge_algorithm ?? '',
     isReplicaMerge: record.is_replica_merge ?? false,
     startedAt: new Date(startedAtMs).toISOString(),
     startedAtMs,
@@ -291,6 +302,7 @@ export function filterMergeActivity(
     const category = classifyActiveMerge(merge.merge_type, merge.is_mutation, merge.result_part_name);
     if (filters.liveCategory && category !== filters.liveCategory) return false;
     if (!includesValue(filters.category, category)) return false;
+    if (!includesValue(filters.algorithm, merge.merge_algorithm)) return false;
     return true;
   });
 
@@ -315,6 +327,7 @@ export function filterMergeActivity(
     }, filters)) return false;
     const category = classifyMergeHistory(record.event_type, record.merge_reason, record.part_name);
     if (!includesValue(filters.category, category)) return false;
+    if (!includesValue(filters.algorithm, record.merge_algorithm)) return false;
     return true;
   });
 

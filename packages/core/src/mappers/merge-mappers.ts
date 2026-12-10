@@ -1,4 +1,4 @@
-import type { MergeInfo, MergeHistoryRecord, MutationInfo, MutationHistoryRecord, BackgroundPoolMetrics, MergeTextLog } from '../types/merge.js';
+import type { MergeInfo, MergeHistoryRecord, MutationInfo, MutationHistoryRecord, BackgroundPoolMetrics, MergeTextLog, MergeCpuBucket } from '../types/merge.js';
 import { normalizeTimestamp, normalizeOptionalSystemTimestamp } from './timestamp.js';
 import { type RawRow, toInt, toStr, toFloat, toBool, toStrArray } from './helpers.js';
 import { classifyMergeHistory, refineCategoryWithRowDiff } from '../utils/merge-classification.js';
@@ -199,6 +199,17 @@ function parseProfileEvents(val: unknown): Record<string, number> | undefined {
   }
   // Return undefined if empty (no ProfileEvents available)
   return Object.keys(result).length > 0 ? result : undefined;
+}
+
+export function mapMergeCpuBucket(row: RawRow): MergeCpuBucket {
+  return {
+    t_start: toFloat(row.t_start),
+    width_s: toFloat(row.width_s),
+    samples: toInt(row.samples),
+    total_samples: toInt(row.total_samples),
+    cores: toFloat(row.cores),
+    avg_cores: toFloat(row.avg_cores),
+  };
 }
 
 export function mapMergeTextLog(row: RawRow): MergeTextLog {

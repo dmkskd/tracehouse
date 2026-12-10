@@ -4,8 +4,9 @@ Real-time and historical 3D visualization of query/merge resource consumption ov
 
 ## Data Source
 
-The query X-Ray reads **either** of two tables; the merge X-Ray always reads
-`tracehouse.merges_history`.
+The query X-Ray reads **either** of two tables; the merge X-Ray reads
+`tracehouse.merges_history`, with CPU from `system.trace_log` and column
+stages from `system.text_log` layered on top (see [Merge X-Ray](#merge-x-ray)).
 
 | Source | Install | Serves | Cannot provide |
 |---|---|---|---|
@@ -63,9 +64,11 @@ dropped by the UI rather than approximated:
   `ProfileEvent_SelectedBytes`, which mean rows and bytes selected from parts.
   Close, not equal, so the read chart is hidden rather than relabelled.
 
-Merges are absent entirely: `query_metric_log` is query-keyed and background
-merges have no query context, so `merges_history` over `system.merges` remains
-the only source for the merge X-Ray.
+Merges are absent from `query_metric_log` (no rows for a merge's query_id,
+checked on 26.9). `merges_history` over
+`system.merges` remains the sample source for the merge X-Ray. Merges do run
+under their own query_id (`{table_uuid}::{result_part_name}`), which is how the
+merge X-Ray gets CPU from `system.trace_log` (below).
 
 The overlapping metrics are the same numbers: `ProfileEvents['X']` in the
 sampler and `ProfileEvent_X` here are the same query-scoped counter.
@@ -209,9 +212,97 @@ When the coordinator and a shard run on the same node, their samples are compute
 
 Same architecture, different source table (`tracehouse.merges_history`). Shows:
 - Merge progress (0–100%)
-- Read/write throughput (MB/s, rows/s)
+- CPU cores over time (from `system.trace_log`)
 - Memory usage during merge
+- Read/write throughput (MB/s, rows/s)
+- Vertical merges: one band per stage (PK merge, then each column), from `system.text_log`
 - Correlated text log events on the timeline
+
+### Time axis
+
+`t = 0` is the first `merges_history` sample. That sample was taken `elapsed`
+seconds after the merge started, so every other source is placed with
+
+```
+axis_origin = part_log event_time_microseconds - duration_ms + first_sample.elapsed
+t           = (timestamp - axis_origin) / 1000
+```
+
+Logs, column bands and CPU buckets all use this origin
+(`mergeXRayAxisOriginMs()` in `packages/core/src/utils/merge-xray-overlays.ts`).
+
+### CPU
+
+`system.merges` and `merges_history` carry no CPU counter, so the CPU chart
+combines two other tables.
+
+**1. `system.trace_log`: when CPU was used.** ClickHouse runs every background
+merge and mutation in a query context whose query_id is
+`{table_uuid}::{result_part_name}` (`getQueryId()` in `MergePlainMergeTreeTask.h`,
+`ReplicatedMergeMutateTaskBase.h`; set by `createTaskContext()`). The query
+profiler therefore runs on merge threads and writes one `trace_type = 'CPU'` row
+each time a thread uses another `query_profiler_cpu_time_period_ns` of CPU. Each
+row is an ordinary typed row (`event_time_microseconds`, `thread_id`,
+`query_id`); nothing is parsed.
+
+```
+event_time_microseconds     trace_type  thread_id  query_id
+2026-12-10 09:35:05.410709  CPU         201        3be43ed0-…::1796893200_117_233_3
+2026-12-10 09:35:05.776991  CPU         196        3be43ed0-…::1796893200_117_233_3
+2026-12-10 09:35:05.929814  CPU         196        3be43ed0-…::1796893200_117_233_3
+```
+
+A merge moves between pool threads (16 threads for this one), so rows are
+selected by query_id, never by the single `thread_id` in `system.merges`.
+
+**2. `system.part_log`: how much CPU in total.** When the merge finishes,
+`ProfileEvents['OSCPUVirtualTimeMicroseconds']` holds its exact CPU total.
+
+`GET_MERGE_CPU_TIMELINE` (`packages/core/src/queries/merge-queries.ts`) counts the
+CPU rows per bucket and scales them so the buckets add up to the `part_log`
+total:
+
+```
+cores(bucket) = samples(bucket) / total_samples × cpu_us / 1e6 / bucket_width_s
+```
+
+Scaling to the total removes any dependence on the profiler period (100 ms on
+the demo, 1 s by default, 10 ms on the local dev server).
+
+- **Attempt window.** A failed merge that is retried keeps the same query_id, so
+  rows are limited to `[event_time - duration_ms, event_time]` of the attempt
+  being shown.
+- **Bucket width.** About 10 samples per bucket, at most 60 buckets, at least
+  1 s. The last bucket absorbs the remainder of the window.
+- **query_id.** Taken from the merge's own text_log rows when present (this also
+  covers Replicated databases, where the id's UUID can differ from
+  `system.tables.uuid`); otherwise built from `system.tables.uuid`.
+- **Avg CPU** card: `cpu_us / duration`, from `part_log` alone.
+
+Checked on the demo (merge `1796893200_117_233_3`, 26.9): 468 CPU rows × 100 ms
+= 46.8 s against 46.7 s in `part_log`; across merges over 1 s on one node the
+ratio was 1.00 (median). The same query through `clusterAllReplicas` from another
+node returns the same 468 rows. Merges are single-threaded at any instant
+(columns are gathered one after another), so the curve tops out at 1 core; less
+than 1 means the merge waited for CPU (`OSCPUWaitMicroseconds`).
+
+| Limit | Effect |
+|---|---|
+| No `system.trace_log` (capability `trace_log`) | No chart |
+| Profiler off for background work, or rows expired | "No CPU profiler samples" note; Avg CPU still shown |
+| Merges under ~1 s | Too few samples for a curve |
+| Running merges | Not covered: the modal reads finished `part_log` records |
+
+Version: merges get their query context from 23.4 (`b774310dc977`, source
+history only; older servers are untested).
+
+### Column stages (vertical merges)
+
+Parsed from the merge's `system.text_log` rows by `parseVerticalMergeProgress()`:
+`Merged sorted, …` ends the PK stage and each `Gathered column X, …` ends one
+column; a column starts where the previous one ended. The bands appear in a strip
+above the charts; hovering or stepping through them in the scrubber's Columns
+mode shades that stage on every chart.
 
 ### Source preference scope
 

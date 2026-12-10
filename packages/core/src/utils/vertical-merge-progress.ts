@@ -43,6 +43,8 @@ export interface VerticalMergeProgress {
   segments: VerticalMergeSegment[];
   /** Total wall-clock duration in ms */
   total_ms: number;
+  /** Epoch ms that segment start_ms/end_ms are relative to */
+  t0_ms: number;
 }
 
 // "Merged sorted, 2325 blocks, 19000000 rows, 152000000 bytes in 0.575 sec., 33043478.26 rows/sec."
@@ -281,5 +283,5 @@ export function parseVerticalMergeProgress(logs: MergeTextLog[]): VerticalMergeP
   if (segments.length === 0) return null;
 
   const total_ms = Math.max(...segments.map(s => s.end_ms));
-  return { segments, total_ms };
+  return { segments, total_ms, t0_ms: t0 };
 }

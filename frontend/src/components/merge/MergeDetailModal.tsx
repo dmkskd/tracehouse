@@ -644,6 +644,7 @@ const MergeDetailInner: React.FC<{
   const [logFilter, setLogFilter] = useState<TraceLogFilter>({});
   const experimentalEnabled = useUserPreferenceStore(s => s.experimentalEnabled);
   const { available: hasMergesHistory } = useCapabilityCheck(['tracehouse_merges_history']);
+  const { available: hasTraceLog } = useCapabilityCheck(['trace_log']);
 
   // Fetch storage policy volume info for TTLMove
   useEffect(() => {
@@ -947,6 +948,8 @@ const MergeDetailInner: React.FC<{
             durationMs={record.duration_ms}
             queryId={record.query_id}
             hostname={record.hostname}
+            cpuUs={record.profile_events?.OSCPUVirtualTimeMicroseconds}
+            traceLogAvailable={hasTraceLog}
           />
         )}
       </div>

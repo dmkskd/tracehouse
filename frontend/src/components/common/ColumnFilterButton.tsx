@@ -65,7 +65,9 @@ export function ColumnFilterButton<F>({ label, spec, filter, onFilterChange }: {
   }, [anchor]);
 
   const clear = () => {
-    onFilterChange(spec.type === 'typed' ? clearedTyped(spec) : spec.select([]));
+    onFilterChange(spec.type === 'typed'
+      ? clearedTyped(spec)
+      : { ...spec.select([]), ...spec.group?.filter.select([]) });
     setAnchor(null);
   };
 
@@ -122,9 +124,21 @@ export function ColumnFilterButton<F>({ label, spec, filter, onFilterChange }: {
             cursor: 'default',
           }}
         >
-          {spec.type === 'choice'
-            ? <ChoiceField label={label} spec={spec} filter={filter} onFilterChange={onFilterChange} />
-            : <TypedField label={label} spec={spec} filter={filter} onFilterChange={onFilterChange} onDone={() => setAnchor(null)} />}
+          {spec.type === 'choice' ? (
+            <>
+              <ChoiceField label={label} spec={spec} filter={filter} onFilterChange={onFilterChange} />
+              {spec.group && (
+                <>
+                  <span style={{ ...smallText, borderTop: '1px solid var(--border-primary)', paddingTop: 6, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    {spec.group.label}
+                  </span>
+                  <ChoiceField label={spec.group.label} spec={spec.group.filter} filter={filter} onFilterChange={onFilterChange} />
+                </>
+              )}
+            </>
+          ) : (
+            <TypedField label={label} spec={spec} filter={filter} onFilterChange={onFilterChange} onDone={() => setAnchor(null)} />
+          )}
           {spec.note && <span style={smallText}>{spec.note}</span>}
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, ...smallText }}>
             <span>{spec.hint}</span>
