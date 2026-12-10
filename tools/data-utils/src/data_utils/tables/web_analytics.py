@@ -48,8 +48,34 @@ _SCHEMA = """
         referrer String,
         duration_ms UInt32,
         is_bounce UInt8,
-        payload_raw String,
-        payload JSON(
+        -- The same payload stored five ways. The JSON columns differ only in
+        -- max_dynamic_paths; the payload has 100 distinct top-level paths, plus
+        -- an `items` array of objects (32 keys) whose nested JSON gets
+        -- max_dynamic_paths / 4 and max_dynamic_types / 2. Each column's
+        -- cost shows in vertical merges (one gather stage per column) and in
+        -- system.parts_columns.
+        payload_string String,
+        payload_json_paths_8 JSON(
+            max_dynamic_paths=8,
+            max_dynamic_types=8,
+            user.tier String,
+            page.category String,
+            metrics.lcp_ms UInt32,
+            metrics.cls Float64,
+            campaign.source String,
+            SKIP debug
+        ),
+        payload_json_paths_32 JSON(
+            max_dynamic_paths=32,
+            max_dynamic_types=8,
+            user.tier String,
+            page.category String,
+            metrics.lcp_ms UInt32,
+            metrics.cls Float64,
+            campaign.source String,
+            SKIP debug
+        ),
+        payload_json_paths_64 JSON(
             max_dynamic_paths=64,
             max_dynamic_types=8,
             user.tier String,
@@ -59,9 +85,9 @@ _SCHEMA = """
             campaign.source String,
             SKIP debug
         ),
-        payload_strict JSON(
-            max_dynamic_paths=8,
-            max_dynamic_types=4,
+        payload_json_paths_128 JSON(
+            max_dynamic_paths=128,
+            max_dynamic_types=8,
             user.tier String,
             page.category String,
             metrics.lcp_ms UInt32,
@@ -178,9 +204,13 @@ def insert_web_analytics(
                 referrer,
                 duration_ms,
                 is_bounce,
-                payload_raw,
-                payload_map as payload,
-                payload_map as payload_strict,
+                payload_string,
+                -- Parsed from the JSON text so values keep their inferred types
+                -- (numbers, booleans, arrays of objects), as in a real insert.
+                payload_string as payload_json_paths_8,
+                payload_string as payload_json_paths_32,
+                payload_string as payload_json_paths_64,
+                payload_string as payload_json_paths_128,
                 now() as _inserted_at
             FROM (
             SELECT
@@ -224,27 +254,17 @@ def insert_web_analytics(
                         '"feature_flags":{{',
                             '"', feature_flag_key, '":', feature_flag_value,
                         '}},',
+                        '"meta":{{',
+                            '"mixed_value":', mixed_value_json,
+                        '}},',
+                        '"items":[', items_json, '],',
                         '"debug":{{',
                             '"trace_id":"', trace_id, '",',
                             '"', debug_key, '":"ignored_by_skip"',
                         '}}',
                     '}}'
-                ) as payload_raw,
-                map(
-                    'user.tier', user_tier,
-                    'user.cohort', user_cohort,
-                    'page.category', page_category,
-                    'page.section', page_section,
-                    'metrics.lcp_ms', toString(lcp_ms),
-                    'metrics.cls', toString(cls),
-                    'metrics.inp_ms', toString(inp_ms),
-                    'campaign.source', campaign_source,
-                    'campaign.medium', campaign_medium,
-                    concat('experiments.', experiment_key), experiment_variant,
-                    concat('feature_flags.', feature_flag_key), feature_flag_value,
-                    'debug.trace_id', trace_id,
-                    concat('debug.', debug_key), 'ignored_by_skip'
-                ) as payload_map
+                ) as payload_string
+
             FROM (
                 SELECT
                     number,
@@ -257,12 +277,27 @@ def insert_web_analytics(
                     20 + rand() % 900 as inp_ms,
                     arrayElement(['direct','search','social','email','partner'], (rand() % 5) + 1) as campaign_source,
                     arrayElement(['organic','paid','referral','newsletter'], (rand() % 4) + 1) as campaign_medium,
-                    concat('exp_', toString(rand() % 128)) as experiment_key,
+                    -- 11 fixed paths + 50 experiments + 39 flags = 100 distinct top-level paths (debug.* is SKIPped)
+                    concat('exp_', toString(rand() % 50)) as experiment_key,
                     arrayElement(['control','variant_a','variant_b'], (rand() % 3) + 1) as experiment_variant,
-                    concat('flag_', toString(rand() % 96)) as feature_flag_key,
+                    concat('flag_', toString(rand() % 39)) as feature_flag_key,
                     if(rand() % 2 = 0, 'true', 'false') as feature_flag_value,
                     lower(hex(rand64())) as trace_id,
-                    concat('volatile_key_', toString(rand())) as debug_key
+                    concat('volatile_key_', toString(rand())) as debug_key,
+                    -- meta.mixed_value: one path holding several types (Int64, String, Bool, Float64)
+                    rand(11) % 4 as mixed_kind,
+                    multiIf(
+                        mixed_kind = 0, toString(rand(12) % 1000),
+                        mixed_kind = 1, concat('"v_', toString(rand(12) % 50), '"'),
+                        mixed_kind = 2, if(rand(12) % 2 = 0, 'true', 'false'),
+                        toString(round(randCanonical(), 3))
+                    ) as mixed_value_json,
+                    -- items: 1-5 objects; keys sku, qty and one of attr_0..attr_29
+                    arrayStringConcat(arrayMap(i -> concat(
+                        '{{"sku":"sku_', toString(rand(i) % 500),
+                        '","qty":', toString(1 + rand(i + 100) % 5),
+                        ',"attr_', toString(rand(i + 200) % 30), '":"x"}}'
+                    ), range(1 + rand(13) % 5)), ',') as items_json
                 FROM numbers({current_batch})
             )
             )
@@ -440,8 +475,8 @@ class WebAnalytics:
                 "SELECT min(event_date), max(event_date) FROM web_analytics.pageviews",
                 "SELECT domain, count() FROM web_analytics.pageviews WHERE event_date = today() GROUP BY domain",
                 "SELECT count() FROM web_analytics.pageviews WHERE domain = 'example.com' AND event_date = today()",
-                "SELECT payload.campaign.source, count() FROM web_analytics.pageviews GROUP BY payload.campaign.source",
-                "SELECT avg(payload.metrics.lcp_ms), avg(payload.metrics.cls) FROM web_analytics.pageviews",
+                "SELECT payload_json_paths_64.campaign.source, count() FROM web_analytics.pageviews GROUP BY payload_json_paths_64.campaign.source",
+                "SELECT avg(payload_json_paths_64.metrics.lcp_ms), avg(payload_json_paths_64.metrics.cls) FROM web_analytics.pageviews",
             ],
             pk_generators=[
                 # Full key match — all 3 ORDER BY columns

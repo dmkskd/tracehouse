@@ -135,28 +135,46 @@ class TestWebAnalytics:
             FROM system.columns
             WHERE database = 'web_analytics'
               AND table = 'pageviews'
-              AND name IN ('payload_raw', 'payload', 'payload_strict')
+              AND name LIKE 'payload%'
             """
         ))
-        assert column_types["payload_raw"] == "String"
-        assert column_types["payload"].startswith("JSON(")
-        assert "max_dynamic_paths=64" in column_types["payload"]
-        assert column_types["payload_strict"].startswith("JSON(")
-        assert "max_dynamic_paths=8" in column_types["payload_strict"]
+        assert column_types["payload_string"] == "String"
+        for limit in (8, 32, 64, 128):
+            column_type = column_types[f"payload_json_paths_{limit}"]
+            assert column_type.startswith("JSON(")
+            assert f"max_dynamic_paths={limit}," in column_type
 
         source_count: int = self.client.execute(
             """
             SELECT count()
             FROM web_analytics.pageviews
-            WHERE payload.campaign.source IS NOT NULL
-              AND payload.campaign.source = payload_strict.campaign.source
-              AND position(payload_raw, '"campaign"') > 0
+            WHERE payload_json_paths_64.campaign.source IS NOT NULL
+              AND payload_json_paths_64.campaign.source = payload_json_paths_8.campaign.source
+              AND position(payload_string, '"campaign"') > 0
             """
         )[0][0]
         assert source_count == SMALL_CONFIG.rows
 
+        # Top-level paths: 11 fixed + exp_0..49 + flag_0..38 = at most 100
+        paths: int = self.client.execute(
+            "SELECT length(groupUniqArrayArray(JSONAllPaths(payload_json_paths_128))) FROM web_analytics.pageviews"
+        )[0][0]
+        assert 11 < paths <= 100
+
+        # meta.mixed_value holds several types; items is an array of nested JSON objects
+        mixed_types: int = self.client.execute(
+            "SELECT uniqExact(dynamicType(payload_json_paths_128.meta.mixed_value)) FROM web_analytics.pageviews"
+        )[0][0]
+        assert mixed_types > 1
+        items_type: str = self.client.execute(
+            "SELECT dynamicType(payload_json_paths_128.items) FROM web_analytics.pageviews LIMIT 1"
+        )[0][0]
+        # Nested objects get max_dynamic_paths / 4 and max_dynamic_types / 2 (128 / 4, 8 / 2)
+        assert items_type.startswith("Array(JSON(")
+        assert "max_dynamic_paths=32" in items_type and "max_dynamic_types=4" in items_type
+
         lcp_type: str = self.client.execute(
-            "SELECT toTypeName(payload.metrics.lcp_ms) FROM web_analytics.pageviews LIMIT 1"
+            "SELECT toTypeName(payload_json_paths_64.metrics.lcp_ms) FROM web_analytics.pageviews LIMIT 1"
         )[0][0]
         assert lcp_type == "UInt32"
 
