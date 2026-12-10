@@ -32,6 +32,9 @@ export function useMergeSamples(opts: {
   table: string | undefined;
   resultPartName: string | undefined;
   hostname?: string;
+  /** Selected attempt (part_log end time + duration); retries reuse the part name */
+  attemptEnd?: string;
+  attemptDurationMs?: number;
 }): MergeSamplesResult {
   const services = useClickHouseServices();
   const [samples, setSamples] = useState<MergeSample[]>([]);
@@ -49,6 +52,9 @@ export function useMergeSamples(opts: {
         table: opts.table,
         resultPartName: opts.resultPartName,
         hostname: opts.hostname,
+        attempt: opts.attemptEnd && opts.attemptDurationMs != null
+          ? { end: opts.attemptEnd, durationMs: opts.attemptDurationMs }
+          : undefined,
       });
       const rows = await services.adapter.executeQuery<Record<string, unknown>>(
         tagQuery(sql, sourceTag(TAB_MERGES, 'mergeSamples')),
@@ -60,7 +66,7 @@ export function useMergeSamples(opts: {
       setIsLoading(false);
       setLoaded(true);
     }
-  }, [services, opts.database, opts.table, opts.resultPartName, opts.hostname]);
+  }, [services, opts.database, opts.table, opts.resultPartName, opts.hostname, opts.attemptEnd, opts.attemptDurationMs]);
 
   return { samples, isLoading, loaded, error, fetch };
 }

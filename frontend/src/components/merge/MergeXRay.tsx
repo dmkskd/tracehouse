@@ -134,6 +134,8 @@ export const MergeXRay: React.FC<MergeXRayProps> = ({ database, table, resultPar
     table,
     resultPartName,
     hostname: recordedHost ?? hostname,
+    attemptEnd: eventTimeMicroseconds || eventTime,
+    attemptDurationMs: durationMs,
   });
   const missing = useMissingMergeSamplesExplanation({
     enabled: loaded && !isLoading && !error && samples.length === 0 && !recordedHost,

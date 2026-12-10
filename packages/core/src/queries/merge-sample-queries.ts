@@ -73,12 +73,24 @@ export function buildMergeSamplesSQL(opts: {
   resultPartName?: string;
   /** When provided, filter to this hostname directly instead of auto-picking. */
   hostname?: string;
+  /**
+   * One attempt of a retried merge: part_log event_time_microseconds (UTC) and
+   * duration_ms. Retries reuse the result part name, so without this the
+   * samples of every attempt are returned end to end.
+   */
+  attempt?: { end: string; durationMs: number };
 }): string {
-  const { database, table, resultPartName, hostname } = opts;
+  const { database, table, resultPartName, hostname, attempt } = opts;
 
-  const whereClause = resultPartName
+  const baseWhere = resultPartName
     ? `database = '${escapeValue(database)}' AND table = '${escapeValue(table)}' AND result_part_name = '${escapeValue(resultPartName)}'`
     : `database = '${escapeValue(database)}' AND table = '${escapeValue(table)}'`;
+  // sample_time - elapsed is the start of the attempt the sample belongs to;
+  // keep samples whose start is within 1 s of this attempt's start.
+  const durationMs = attempt ? Math.max(0, Math.ceil(attempt.durationMs)) : 0;
+  const whereClause = attempt
+    ? `${baseWhere} AND abs(toUnixTimestamp64Milli(sample_time) - elapsed * 1000 - (toUnixTimestamp64Milli(parseDateTime64BestEffort('${escapeValue(attempt.end)}', 3, 'UTC')) - ${durationMs})) < 1000`
+    : baseWhere;
 
   // Window must partition by hostname so that delta calculations don't mix
   // samples from different nodes (each node runs its own merge independently).

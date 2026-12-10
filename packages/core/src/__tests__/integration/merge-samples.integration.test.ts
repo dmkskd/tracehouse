@@ -91,7 +91,7 @@ describeWithRefreshableAppend('merge samples integration (delta calculations)', 
   /** Seed rows, run the production SQL, and map through the production mapper. */
   async function seedAndQuery(
     rows: MergeSampleRow[],
-    opts: { database: string; table: string; resultPartName?: string },
+    opts: Parameters<typeof buildMergeSamplesSQL>[0],
   ): Promise<MergeSample[]> {
     const values = buildInsertValues(rows);
     await ctx.client.command({
@@ -185,6 +185,30 @@ describeWithRefreshableAppend('merge samples integration (delta calculations)', 
     }
     return rows;
   }
+
+  // -----------------------------------------------------------------------
+  // Retried merge: one attempt at a time
+  // -----------------------------------------------------------------------
+
+  describe('attempt window', () => {
+    it('returns only the samples of the selected attempt when retries reuse the part name', async () => {
+      // Attempt 1 runs 12:00:00 → 12:00:10 and fails; the retry starts 0.5 s later and runs 8 s.
+      const failed = makeMergeSamples({ count: 10, startTime: '2025-06-01 12:00:00.000' });
+      const retry = makeMergeSamples({ count: 8, startTime: '2025-06-01 12:00:10.500' });
+      const opts = { database: 'default', table: 'test_table', resultPartName: 'all_0_1_1' };
+
+      const second = await seedAndQuery([...failed, ...retry], {
+        ...opts, attempt: { end: '2025-06-01 12:00:18.500000', durationMs: 8000 },
+      });
+      expect(second).toHaveLength(8);
+      expect(second[0]).toMatchObject({ t: 0, elapsed: 0 });
+
+      const raw = await ctx.adapter.executeQuery<Record<string, unknown>>(q(buildMergeSamplesSQL({
+        ...opts, attempt: { end: '2025-06-01 12:00:10.000000', durationMs: 10_000 },
+      })));
+      expect(raw).toHaveLength(10);
+    });
+  });
 
   // -----------------------------------------------------------------------
   // Time offset (t)
