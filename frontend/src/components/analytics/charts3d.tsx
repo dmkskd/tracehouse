@@ -13,6 +13,7 @@ import type { ChartType } from './metaLanguage';
 import type { ChartDataPoint, DrillDownEvent, GroupedChartData } from './charts';
 import { GROUP_COLORS } from './charts';
 import { formatBytes } from '../../utils/formatters';
+import { FullscreenButton } from './FullscreenButton';
 
 /** Format a numeric value respecting the chart's unit. For unit=bytes, use human-readable sizes. */
 function formatValue(v: number, unit?: string): string {
@@ -889,23 +890,8 @@ export const Chart3DCanvas: React.FC<{
         </div>
       )}
 
-      {/* Fullscreen toggle - bottom right */}
       {onToggleFullscreen && (
-        <button
-          onClick={onToggleFullscreen}
-          title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-          style={{
-            position: 'absolute', bottom: isFullscreen ? 24 : 12, right: isFullscreen ? 28 : 16, zIndex: 10,
-            width: 32, height: 32, borderRadius: 6,
-            border: `1px solid ${theme === 'light' ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.08)'}`,
-            background: theme === 'light' ? 'rgba(255,255,255,0.8)' : 'rgba(15,23,42,0.7)',
-            backdropFilter: 'blur(8px)', cursor: 'pointer',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            color: labelColor, fontSize: 14, transition: 'all .15s',
-          }}
-        >
-          {isFullscreen ? '⤓' : '⤢'}
-        </button>
+        <FullscreenButton isFullscreen={!!isFullscreen} onToggle={onToggleFullscreen} />
       )}
 
       {/* Legend for grouped/stacked charts - show series names + colors */}

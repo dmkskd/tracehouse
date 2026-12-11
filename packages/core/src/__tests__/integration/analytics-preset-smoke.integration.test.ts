@@ -100,6 +100,50 @@ describe('Preset analytics query smoke tests', { tags: ['analytics'] }, () => {
     }
   }, 30_000);
 
+  it('JSON inventory counts each part once and retains columns without dynamic paths', async ({ skip }) => {
+    if (!isClickHouseVersionAtLeast(serverVersion, 25, 3)) {
+      skip('Native JSON became production-ready in ClickHouse 25.3');
+    }
+    await ctx.client.command({ query: `
+      CREATE TABLE smoke_test.json_inventory (
+        id UInt64, payload JSON(max_dynamic_paths=2), empty_payload JSON
+      ) ENGINE = MergeTree ORDER BY id
+      SETTINGS min_rows_for_wide_part=0, min_bytes_for_wide_part=0
+    ` });
+    await ctx.client.command({ query: `
+      INSERT INTO smoke_test.json_inventory VALUES
+        (1, '{"a":1,"b":2,"c":3}', '{}'), (2, '{"x":4}', '{}')
+    ` });
+    await ctx.client.command({ query: `
+      CREATE TABLE smoke_test.json_inventory_empty (payload JSON)
+      ENGINE = MergeTree ORDER BY tuple()
+    ` });
+
+    const rawSql = RAW_QUERIES.find(sql => sql.includes("title='JSON Columns Inventory'"))!;
+    const rows = await ctx.adapter.executeQuery(resolveDrillParams(rawSql, {}));
+    const payload = rows.find(row => row.json_column === 'smoke_test.json_inventory.payload')!;
+    const [baseline] = await ctx.rawAdapter.executeQuery(`
+      SELECT count() AS parts, sum(rows) AS row_count, sum(column_bytes_on_disk) AS bytes
+      FROM system.parts_columns
+      WHERE active AND database = 'smoke_test' AND table = 'json_inventory' AND column = 'payload'
+    `);
+    expect(Number(payload.rows_in_parts)).toBe(2);
+    expect(Number(payload.active_parts)).toBe(Number(baseline.parts));
+    expect(Number(payload.json_bytes)).toBe(Number(baseline.bytes));
+    expect(Number(payload.json_bytes)).toBeGreaterThan(0);
+    expect(payload).not.toHaveProperty('path_limit_pct');
+    const noPaths = rows.find(row => row.json_column === 'smoke_test.json_inventory.empty_payload')!;
+    expect(Number(noPaths.rows_in_parts)).toBe(2);
+    const empty = rows.find(row => row.json_column === 'smoke_test.json_inventory_empty.payload')!;
+    expect(Number(empty.active_parts)).toBe(0);
+    expect(Number(empty.json_bytes)).toBe(0);
+
+    const filtered = await ctx.adapter.executeQuery(resolveDrillParams(rawSql, { tbl: 'smoke_test.json_inventory' }));
+    expect(filtered.map(row => row.json_column).sort()).toEqual([
+      'smoke_test.json_inventory.empty_payload', 'smoke_test.json_inventory.payload',
+    ]);
+  });
+
   const cases = RAW_QUERIES.flatMap<{ rawSql: string; source?: 'processes_history' | 'query_metric_log' }>(rawSql => {
     if (!rawSql.includes('{{query_xray_overlay:')) return [{ rawSql, source: undefined }];
     // Exercise both concrete sources, while respecting the declared absence of

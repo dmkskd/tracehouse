@@ -66,7 +66,7 @@ export const VERSION_GATED_CAPABILITIES: VersionGatedCapability[] = [
   {
     id: 'json_subcolumn_analysis',
     label: 'JSON Subcolumn Analysis',
-    description: 'Nested subcolumn ARRAY JOIN after a LEFT JOIN, used by JSON Columns Inventory and JSON Subcolumn Pressure. Older servers expose the arrays but fail analysis of this join shape.',
+    description: 'Legacy nested subcolumn ARRAY JOIN after a LEFT JOIN. Older servers expose the arrays but fail analysis of this join shape; current JSON inventory and pressure presets no longer use it.',
     category: 'introspection',
     minVersion: '24.3',
     source: 'query analyzer (system.parts_columns subcolumns.*)',

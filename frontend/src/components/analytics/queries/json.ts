@@ -1,38 +1,42 @@
 /** Native JSON monitoring queries - subcolumn/path pressure, insert cost, merge cost. */
 
 const queries: string[] = [
-  `-- @meta: title='JSON Columns Inventory' group='JSON' description='Native JSON columns, configured path limits, and current storage footprint'
+  `-- @meta: title='JSON Columns Inventory' group='JSON' description='Native JSON column definitions and active storage footprint; dynamic path utilization is in JSON Subcolumn Pressure'
 -- @requires: clickhouse>=24.3
 -- @cell: column=json_bytes type=gauge max=max_json_bytes
--- @cell: column=path_limit_pct type=gauge max=100 unit=%
--- @cell: column=path_limit_pct type=rag green<60 amber<85
+-- Aggregate parts before the LEFT JOIN: expanding subcolumns repeats rows/bytes
+-- and drops columns with no materialized subcolumns. Deduplicate schema rows
+-- across replicas before joining cluster-wide part totals.
 SELECT
-    *,
+    concat(c.database, '.', c.table, '.', c.name) AS json_column,
+    c.type,
+    if(extract(c.type, 'max_dynamic_types=([0-9]+)') = '', 32, toUInt64(extract(c.type, 'max_dynamic_types=([0-9]+)'))) AS max_dynamic_types,
+    coalesce(pc.active_parts, 0) AS active_parts,
+    coalesce(pc.rows_in_parts, 0) AS rows_in_parts,
+    formatReadableSize(coalesce(pc.json_bytes, 0)) AS json_size,
+    coalesce(pc.json_bytes, 0) AS json_bytes,
     max(json_bytes) OVER () AS max_json_bytes
 FROM (
+    SELECT DISTINCT database, table, name, type
+    FROM {{cluster_aware:system.columns}}
+    WHERE type LIKE 'JSON%'
+      AND concat(database, '.', table) = {{drill_value:tbl | concat(database, '.', table)}}
+) AS c
+LEFT JOIN (
     SELECT
-        concat(c.database, '.', c.table, '.', c.name) AS json_column,
-        concat(c.database, '.', c.table) AS table_name,
-        c.name AS column_name,
-        c.type,
-        if(extract(c.type, 'max_dynamic_paths=([0-9]+)') = '', 1024, toUInt64(extract(c.type, 'max_dynamic_paths=([0-9]+)'))) AS max_dynamic_paths,
-        if(extract(c.type, 'max_dynamic_types=([0-9]+)') = '', 32, toUInt64(extract(c.type, 'max_dynamic_types=([0-9]+)'))) AS max_dynamic_types,
-        countDistinct(pc.name) AS active_parts,
-        countDistinct(subcolumn_name) AS materialized_subcolumns,
-        round(materialized_subcolumns * 100 / nullIf(max_dynamic_paths, 0), 1) AS path_limit_pct,
-        sum(pc.rows) AS rows_in_parts,
-        formatReadableSize(sum(pc.column_bytes_on_disk)) AS json_size,
-        sum(pc.column_bytes_on_disk) AS json_bytes
-    FROM {{cluster_aware:system.columns}} AS c
-    LEFT JOIN {{cluster_aware:system.parts_columns}} AS pc
-        ON pc.database = c.database
-       AND pc.table = c.table
-       AND pc.column = c.name
-       AND pc.active
-    ARRAY JOIN pc.subcolumns.names AS subcolumn_name
-    WHERE c.type LIKE 'JSON%'
-    GROUP BY c.database, c.table, c.name, c.type
-)
+        database,
+        table,
+        column,
+        count() AS active_parts,
+        sum(rows) AS rows_in_parts,
+        sum(column_bytes_on_disk) AS json_bytes
+    FROM {{cluster_aware:system.parts_columns}}
+    WHERE active AND type LIKE 'JSON%'
+    GROUP BY database, table, column
+) AS pc
+    ON pc.database = c.database
+   AND pc.table = c.table
+   AND pc.column = c.name
 ORDER BY json_bytes DESC`,
 
   `-- @meta: title='JSON/String Storage Candidates' group='JSON' description='Native JSON columns plus String columns that look JSON-like by name; use as comparison candidates, not proof of identical payloads'
@@ -92,6 +96,7 @@ FROM (
     SELECT DISTINCT database, table, name, type
     FROM {{cluster_aware:system.columns}}
     WHERE type LIKE 'JSON%'
+      AND concat(database, '.', table) = {{drill_value:tbl | concat(database, '.', table)}}
 ) AS c
 INNER JOIN (
     SELECT

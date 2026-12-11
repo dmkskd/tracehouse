@@ -69,3 +69,65 @@ describe('Query Explorer structured summaries', () => {
     expect(screen.getByLabelText('Total: 64 s')).toBeInTheDocument();
   });
 });
+
+describe('Query Explorer table fullscreen', () => {
+  it.each(['button', 'keyboard'])('expands and exits table results using the %s without rerunning SQL', async method => {
+    const onUrlStateChange = vi.fn();
+    render(<MemoryRouter><QueryExplorer urlState={{ sql: 'SELECT region FROM example', view: 'table' }} onUrlStateChange={onUrlStateChange} /></MemoryRouter>);
+    await screen.findByText('West');
+    const results = screen.getByRole('region', { name: 'Query results' });
+    const runs = mocks.run.mock.calls.length;
+    if (method === 'button') {
+      fireEvent.click(screen.getByRole('button', { name: 'Expand table to fullscreen' }));
+    } else {
+      fireEvent.keyDown(window, { key: 'f' });
+    }
+    expect(results).toHaveStyle({ position: 'fixed' });
+    expect(onUrlStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ fullscreen: true }));
+    expect(screen.getByText('West')).toBeInTheDocument();
+    if (method === 'button') {
+      fireEvent.click(screen.getByRole('button', { name: 'Exit table fullscreen' }));
+    } else {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    }
+    expect(results).toHaveStyle({ position: 'relative' });
+    expect(onUrlStateChange).toHaveBeenLastCalledWith(expect.objectContaining({ fullscreen: undefined }));
+    expect(mocks.run).toHaveBeenCalledTimes(runs);
+  });
+
+  it('restores fullscreen for text-only results and ignores shortcuts while editing SQL', async () => {
+    mocks.run.mockResolvedValue([{ region: 'West' }]);
+    render(<MemoryRouter><QueryExplorer urlState={{ sql: 'SELECT region FROM example', view: 'table', fullscreen: true }} /></MemoryRouter>);
+    await screen.findByText('West');
+    const results = screen.getByRole('region', { name: 'Query results' });
+    expect(results).toHaveStyle({ position: 'fixed' });
+    fireEvent.keyDown(screen.getByLabelText('Query SQL'), { key: 'f' });
+    expect(results).toHaveStyle({ position: 'fixed' });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(results).toHaveStyle({ position: 'relative' });
+    expect(screen.getByRole('button', { name: 'Chart', exact: true })).toBeDisabled();
+  });
+});
+
+
+describe('Query Explorer fullscreen control consistency', () => {
+  it.each(['table', '2d', '3d'] as const)('uses one viewport control for %s results in both fullscreen states', async mode => {
+    render(<MemoryRouter><QueryExplorer urlState={{ sql: query('bar', mode === '3d' ? '3d' : '2d'), view: mode === 'table' ? 'table' : 'chart' }} /></MemoryRouter>);
+    if (mode === '3d') await screen.findByTestId('3d-chart');
+    else await screen.findByLabelText('Total: 64 s');
+    if (mode === 'table') fireEvent.click(screen.getByRole('button', { name: 'Table', exact: true }));
+    const target = mode === 'table' ? 'table' : 'chart';
+    const button = await screen.findByRole('button', { name: `Expand ${target} to fullscreen` });
+    expect(screen.getAllByTitle('Fullscreen (f)')).toHaveLength(1);
+    expect(button).toHaveStyle({ position: 'absolute', right: '16px', bottom: '16px', width: '32px', height: '32px' });
+    // The control is a sibling of the scroll viewport, so scrolling results
+    // cannot move it offscreen or change its offset.
+    expect(button.parentElement).toHaveStyle({ position: 'relative' });
+    expect(button.previousElementSibling).toHaveStyle({ overflow: 'auto' });
+    fireEvent.click(button);
+    const exit = screen.getByRole('button', { name: `Exit ${target} fullscreen` });
+    expect(exit).toHaveStyle({ right: '16px', bottom: '16px', width: '32px', height: '32px' });
+    fireEvent.click(exit);
+    expect(screen.getByRole('button', { name: `Expand ${target} to fullscreen` })).toBeInTheDocument();
+  });
+});

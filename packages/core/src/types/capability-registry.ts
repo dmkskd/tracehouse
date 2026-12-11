@@ -158,9 +158,8 @@ export const CAPABILITY_REGISTRY: CapabilityRegistryEntry[] = [
   },
   {
     capabilityId: 'json_subcolumn_analysis',
-    consumers: [
-      { screen: 'Analytics', tab: 'Analytics', route: '/analytics', enables: 'JSON Columns Inventory and JSON Subcolumn Pressure presets', importance: 'optional' },
-    ],
+    // Retained for compatibility history; current JSON presets do not use this join shape.
+    consumers: [],
   },
   {
     capabilityId: 'merge_duration_metric',

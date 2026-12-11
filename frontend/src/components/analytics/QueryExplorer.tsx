@@ -50,6 +50,7 @@ import {
 import { Chart3DCanvas } from './charts3d';
 import { ChartSummary } from './ChartSummary';
 import { ResultsTable } from './ResultsTable';
+import { FullscreenButton } from './FullscreenButton';
 import { highlightSQL } from '../../utils/sqlHighlighter';
 import DOMPurify from 'dompurify';
 import { TimeRangePicker } from '../common/TimeRangePicker';
@@ -662,20 +663,20 @@ export const QueryExplorer: React.FC<QueryExplorerProps> = ({ urlState, onUrlSta
     }
   }, [chartConfig, viewMode, sql, syncUrl, isFullscreen]);
 
-  // Keyboard shortcuts: Escape exits fullscreen, 'f' toggles fullscreen in chart view
+  // Keyboard shortcuts: Escape exits fullscreen, 'f' toggles table/chart fullscreen
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       // Don't trigger when typing in inputs/textareas
       const el = e.target as HTMLElement;
       const tag = el?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (el?.closest?.('.cm-editor')) return;
+      if (el?.isContentEditable || el?.closest?.('.cm-editor')) return;
 
       if (e.key === 'Escape' && isFullscreen) {
         setIsFullscreen(false);
         syncUrl(sql, viewMode, chartConfig, false);
       }
-      if (e.key === 'f' && viewMode === 'chart' && result) {
+      if (e.key === 'f' && (viewMode === 'chart' || viewMode === 'table') && result) {
         setIsFullscreen(prev => {
           const next = !prev;
           syncUrl(sql, viewMode, chartConfig, next);
@@ -950,7 +951,12 @@ export const QueryExplorer: React.FC<QueryExplorerProps> = ({ urlState, onUrlSta
         </div>
 
         {/* Results */}
-        <div style={{ flex: 1, position: 'relative', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div role="region" aria-label="Query results" style={{
+          flex: 1, position: 'relative', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden',
+          ...(isFullscreen && viewMode === 'table' && result ? {
+            position: 'fixed', inset: 0, zIndex: 9999, background: 'var(--bg-primary, #030712)',
+          } : {}),
+        }}>
           {currentVersionCompatibility.status !== 'compatible' && (
             <div
               role="status"
@@ -1166,9 +1172,9 @@ export const QueryExplorer: React.FC<QueryExplorerProps> = ({ urlState, onUrlSta
 
           {/* Table view */}
           {result && viewMode === 'table' && (
-            <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
               <div style={{ padding: '0 24px' }}><ChartSummary rows={result.rows} config={result.summaries} /></div>
-              <div style={{ flex: 1, overflow: 'auto', position: 'relative' }}>
+              <div style={{ flex: 1, overflow: 'auto', position: 'relative', paddingBottom: 56 }}>
               <ResultsTable
                 columns={result.columns}
                 rows={sortedRows}
@@ -1192,6 +1198,7 @@ export const QueryExplorer: React.FC<QueryExplorerProps> = ({ urlState, onUrlSta
                 enableRowDetails
               />
               </div>
+              <FullscreenButton target="table" isFullscreen={isFullscreen} onToggle={toggleFullscreen} />
             </div>
           )}
 
@@ -1202,6 +1209,7 @@ export const QueryExplorer: React.FC<QueryExplorerProps> = ({ urlState, onUrlSta
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
+              position: 'relative',
               ...(isFullscreen ? {
                 position: 'fixed',
                 top: 0,
@@ -1260,16 +1268,6 @@ export const QueryExplorer: React.FC<QueryExplorerProps> = ({ urlState, onUrlSta
                       onDrillDown={chartClick.onClick}
                       clickHint={chartClick.hint}
                       valueColumns={chartConfig.valueColumns} renderMode={chartConfig.render} />
-                    <button
-                      onClick={toggleFullscreen}
-                      title={isFullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen (f)'}
-                      style={{
-                        position: 'absolute', top: 8, right: 8,
-                        background: 'rgba(0,0,0,0.5)', border: '1px solid var(--border-primary)',
-                        borderRadius: 4, color: 'var(--text-secondary)', cursor: 'pointer',
-                        padding: '4px 8px', fontSize: 14, lineHeight: 1, zIndex: 10,
-                      }}
-                    >{isFullscreen ? '⊗' : '⊞'}</button>
                   </div>
                 ) : (
                   <Chart3DCanvas
@@ -1280,12 +1278,12 @@ export const QueryExplorer: React.FC<QueryExplorerProps> = ({ urlState, onUrlSta
                     title={chartConfig.title}
                     description={chartConfig.description}
                     isFullscreen={isFullscreen}
-                    onToggleFullscreen={toggleFullscreen}
                     onDrillDown={chartClick.onClick}
                     unit={chartConfig.unit}
                   />
                 )}
               </div>
+              <FullscreenButton isFullscreen={isFullscreen} onToggle={toggleFullscreen} />
             </div>
           )}
 

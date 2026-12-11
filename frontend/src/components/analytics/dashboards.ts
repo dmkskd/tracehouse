@@ -260,7 +260,7 @@ const BUILTIN_DASHBOARDS: Dashboard[] = [
   {
     id: 'json-monitoring',
     title: 'Native JSON Monitoring',
-    description: 'Track native JSON ingestion cost, materialized subcolumns, path pressure, and merge overhead',
+    description: 'Track native JSON schema, storage footprint, path pressure, insert cost, and merge overhead',
     source: 'https://clickhouse.com/docs/sql-reference/data-types/newjson',
     group: 'ClickHouse',
     category: 'Storage',
@@ -274,7 +274,6 @@ const BUILTIN_DASHBOARDS: Dashboard[] = [
     ],
     panels: [
       { queryName: 'JSON#JSON Columns Inventory', section: 'Schema & Path Pressure' },
-      { queryName: 'JSON#JSON/String Storage Candidates' },
       { queryName: 'JSON#JSON Subcolumn Pressure' },
       { queryName: 'JSON#JSON Subcolumn Storage' },
       { queryName: 'JSON#JSON Column Storage by Part' },
