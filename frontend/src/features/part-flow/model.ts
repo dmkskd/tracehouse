@@ -4,18 +4,27 @@ import { instanceKey, type StorageGroup } from '../part-lifecycle/topology';
 export { GROUPS };
 export const num = (value: unknown): number => Number(value ?? 0);
 
-/** 'all' = one replica per storage group (replicas hold copies); otherwise one group, on the chosen replica. */
-export interface FlowScope { group: 'all' | string; replica: string | null }
-export function selectInstances(groups: StorageGroup[], scope: FlowScope): Scope[] {
+/** A table instance, optionally narrowed to one partition_id. */
+export type FlowInstance = Scope & { partition?: string };
+export const flowKey = (instance: FlowInstance) => `${instanceKey(instance)}${instance.partition ?? ''}`;
+
+/**
+ * 'all' = one replica per storage group (replicas hold copies); otherwise one group, on the chosen replica.
+ * A partition narrows every part_log / system.parts read to that partition_id; it belongs to one replica's limits.
+ */
+export interface FlowScope { group: 'all' | string; replica: string | null; partition?: string | null }
+export function selectInstances(groups: StorageGroup[], scope: FlowScope): FlowInstance[] {
+  const narrow = (instance: Scope): FlowInstance => scope.partition ? { ...instance, partition: scope.partition } : instance;
   if (scope.group === 'all') return groups.flatMap(group => group.instances.slice(0, 1));
   const group = groups.find(item => item.key === scope.group);
   if (!group) return [];
-  return [group.instances.find(instance => instanceKey(instance) === scope.replica) ?? group.instances[0]];
+  return [narrow(group.instances.find(instance => instanceKey(instance) === scope.replica) ?? group.instances[0])];
 }
 
-/** All replicas of each selected instance's shard, itself included. */
-export function selectPeers(groups: StorageGroup[], instances: Scope[]): Scope[][] {
-  return instances.map(instance => groups.find(group => group.instances.some(item => instanceKey(item) === instanceKey(instance)))?.instances ?? [instance]);
+/** All replicas of each selected instance's shard, itself included, narrowed to the same partition. */
+export function selectPeers(groups: StorageGroup[], instances: FlowInstance[]): FlowInstance[][] {
+  return instances.map(instance => (groups.find(group => group.instances.some(item => instanceKey(item) === instanceKey(instance)))?.instances ?? [instance])
+    .map(peer => instance.partition ? { ...peer, partition: instance.partition } : peer));
 }
 
 export interface Transition { from: number; to: number; merges: number; failed: number; exception: string; firstFailedMs: number | null }
@@ -32,13 +41,15 @@ export interface FlowData {
   readsPrevious: { queries: number; p95Parts: number; p95Ms: number } | null;
   transitions: Transition[] | null;
   limits: Limits | null;
+  /** The 5 partitions with max active parts in scope. */
+  partitions: Limits[] | null;
   /** Active parts per merge level in each size group: levels[group] = [{ level, parts }]. */
   levels: { level: number; parts: number }[][] | null;
   merging: { running: number; poolHost: string; poolTask: number; poolSize: number } | null;
   errors: Record<string, string>;
 }
 
-export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, levels: null, merging: null, errors });
+export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, levels: null, merging: null, errors });
 export const mapLevels = (rows: Row[]) => GROUPS.map((_, g) => rows.filter(row => num(row.grp) === g).map(row => ({ level: num(row.level), parts: num(row.parts) })));
 
 export function mapHistory(rows: Row[]): { minutes: number[]; history: number[][] } {
@@ -78,9 +89,32 @@ export const mapTransitions = (rows: Row[]): Transition[] => rows.map(row => ({
   exception: String(row.exception ?? ''), firstFailedMs: num(row.failed_merges) > 0 ? num(row.first_failed_ms) : null,
 }));
 export function mapLimits(rows: Row[]): Limits | null {
-  const row = rows[0];
-  if (!row) return null;
-  return { host: String(row.host), partition: String(row.partition_id), total: num(row.total), groups: (row.groups as unknown[]).map(num), delay: num(row.parts_to_delay_insert), throw: num(row.parts_to_throw_insert) };
+  return mapPartitions(rows)[0] ?? null;
+}
+/** Partitions by active parts, max first, each with its limits. */
+export function mapPartitions(rows: Row[]): Limits[] {
+  return rows.map(row => ({ host: String(row.host), partition: String(row.partition_id), total: num(row.total), groups: (row.groups as unknown[]).map(num), delay: num(row.parts_to_delay_insert), throw: num(row.parts_to_throw_insert) }));
+}
+
+export type TableState = 'bad' | 'warn' | 'ok';
+export interface TableRow { database: string; table: string; maxParts: number; host: string; partition: string; delay: number; throw: number; newParts: number; failedMerges: number; delayedInserts: number; state: TableState }
+/**
+ * First rule, to be tuned with use. bad: max active parts per partition at parts_to_delay_insert, or failed merges.
+ * warn: at half of parts_to_delay_insert, or DelayedInserts.
+ */
+export function tableState(row: Pick<TableRow, 'maxParts' | 'delay' | 'failedMerges' | 'delayedInserts'>): TableState {
+  if ((row.delay > 0 && row.maxParts >= row.delay) || row.failedMerges > 0) return 'bad';
+  if ((row.delay > 0 && row.maxParts >= row.delay / 2) || row.delayedInserts > 0) return 'warn';
+  return 'ok';
+}
+const ORDER: Record<TableState, number> = { bad: 0, warn: 1, ok: 2 };
+/** State first, then max active parts per partition. */
+export function mapTables(rows: Row[]): TableRow[] {
+  return rows.map(row => {
+    const base = { database: String(row.database), table: String(row.table), maxParts: num(row.max_parts), host: String(row.host), partition: String(row.partition_id),
+      delay: num(row.parts_to_delay_insert), throw: num(row.parts_to_throw_insert), newParts: num(row.new_parts), failedMerges: num(row.failed_merges), delayedInserts: num(row.delayed_inserts) };
+    return { ...base, state: tableState(base) };
+  }).sort((a, b) => ORDER[a.state] - ORDER[b.state] || b.maxParts - a.maxParts || `${a.database}.${a.table}`.localeCompare(`${b.database}.${b.table}`));
 }
 export function mapMerging(rows: Row[]) {
   const row = rows[0];

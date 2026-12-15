@@ -1,5 +1,6 @@
 import { escapeValue, tagQuery, utcDateTimeLiteral } from '@tracehouse/core';
 import type { Scope } from '../part-lifecycle/model';
+import type { FlowInstance } from './model';
 
 /**
  * Feature-local SQL. `instances` are the physical table instances being counted (one replica per shard in the
@@ -17,8 +18,12 @@ function clusterOf(instances: Scope[]) {
 }
 /** A system table on every node, or the local one without a cluster. */
 const table = (name: string, cluster?: string) => cluster ? `clusterAllReplicas(${q(cluster)}, system.${name})` : `system.${name}`;
-const instancesIn = (instances: Scope[], tableColumn = 'table') =>
-  `(hostName(), database, ${tableColumn}) IN (${instances.map(i => `(${q(i.host)}, ${q(i.database)}, ${q(i.table)})`).join(', ')})`;
+/** Table instances; with a partition set, only that partition_id (system.tables has no partition_id: pass 'name'). */
+const instancesIn = (instances: FlowInstance[], tableColumn = 'table') => {
+  const tables = `(hostName(), database, ${tableColumn}) IN (${instances.map(i => `(${q(i.host)}, ${q(i.database)}, ${q(i.table)})`).join(', ')})`;
+  const partition = instances[0]?.partition;
+  return partition !== undefined && tableColumn === 'table' ? `${tables} AND partition_id = ${q(partition)}` : tables;
+};
 const hostsIn = (instances: Scope[]) => `hostName() IN (${[...new Set(instances.map(i => i.host))].map(q).join(', ')})`;
 /** Shard index of a host: the position of its shard among the counted instances. Block numbers, and so part names, are per shard. */
 function shardOf(peers: Scope[][], host = 'hostName()') {
@@ -246,7 +251,7 @@ GROUP BY current`, 'readsSummary'),
 }
 
 /**
- * Busiest partition on any replica of the counted shards (a lagging replica can hold more parts; limits apply on each replica),
+ * The 5 partitions with max active parts on any replica of the counted shards (a lagging replica can hold more parts; limits apply on each replica),
  * its parts per size group, and the effective part limits for that table instance.
  */
 export function limitsQuery(instances: Scope[]) {
@@ -261,7 +266,7 @@ FROM (
   SELECT host, database, table, partition_id, count() AS total,
     countIf(grp = 0) AS g0, countIf(grp = 1) AS g1, countIf(grp = 2) AS g2, countIf(grp = 3) AS g3, countIf(grp = 4) AS g4, countIf(grp = 5) AS g5
   FROM (SELECT hostName() AS host, database, table, partition_id, ${sizeGroup('level', 'bytes_on_disk')} AS grp FROM ${table('parts', cluster)} WHERE active AND ${instancesIn(instances)})
-  GROUP BY host, database, table, partition_id ORDER BY total DESC LIMIT 1
+  GROUP BY host, database, table, partition_id ORDER BY total DESC, partition_id LIMIT 5
 ) AS p
 LEFT JOIN (SELECT hostName() AS host, database, name AS table, ${override('parts_to_delay_insert')} AS delay_override, ${override('parts_to_throw_insert')} AS throw_override
   FROM ${table('tables', cluster)} WHERE ${instancesIn(instances, 'name')}) AS t ON t.host = p.host AND t.database = p.database AND t.table = p.table
@@ -269,7 +274,7 @@ LEFT JOIN (SELECT hostName() AS host, toUInt64OrZero(anyIf(value, name = 'parts_
   FROM ${table('merge_tree_settings', cluster)} WHERE ${hostsIn(instances)} GROUP BY host) AS s ON s.host = p.host`, 'limits');
 }
 
-/** Merges running now on the counted shards and the busiest server's background merge pool. */
+/** Merges running now on the counted shards and the background merge pool of the server using most of it. */
 export function mergeStateQuery(instances: Scope[], peers: Scope[][]) {
   const cluster = clusterOf(instances), all = peers.flat();
   return tagged(`SELECT
@@ -292,4 +297,41 @@ export function groupPartsQuery(instances: Scope[], group: number) {
   return tagged(`SELECT hostName() AS host, name, partition_id, bytes_on_disk AS bytes, rows, level, toUnixTimestamp(modification_time) * 1000 AS modified_ms
 FROM ${table('parts', cluster)} WHERE active AND ${instancesIn(instances)} AND ${sizeGroup('level', 'bytes_on_disk')} = ${Math.trunc(group)}
 ORDER BY bytes_on_disk DESC LIMIT 10`, 'groupParts');
+}
+
+/** Active parts per host for every instance of the table (shard and replica chips). */
+export function hostPartsQuery(instances: Scope[]) {
+  const cluster = clusterOf(instances);
+  return tagged(`SELECT host, count() AS parts FROM (SELECT hostName() AS host FROM ${table('parts', cluster)} WHERE active AND ${instancesIn(instances)}) GROUP BY host`, 'hostParts');
+}
+
+/**
+ * Every MergeTree table on the cluster: max active parts per partition on any replica (MaxPartCountForPartition, per table),
+ * its effective part limits, and in the interval: new parts (NewPart, rows > 0), failed merges (MergeParts, error not 0 or
+ * ABORTED 236) and DelayedInserts from query_log.
+ */
+export function tablesQuery(cluster: string | undefined, start: Date, end: Date) {
+  const system = `database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')`;
+  const override = (name: string) => `toUInt64OrZero(extract(engine_full, '[^_a-z]${name} = ([0-9]+)'))`;
+  return tagged(`SELECT p.database AS database, p.table AS table, p.max_parts AS max_parts, p.host AS host, p.partition_id AS partition_id,
+  if(t.delay_override > 0, t.delay_override, s.delay_default) AS parts_to_delay_insert,
+  if(t.throw_override > 0, t.throw_override, s.throw_default) AS parts_to_throw_insert,
+  l.new_parts AS new_parts, l.failed_merges AS failed_merges, d.delayed AS delayed_inserts
+FROM (
+  SELECT database, table, max(parts) AS max_parts, argMax(host, parts) AS host, argMax(partition_id, parts) AS partition_id
+  FROM (SELECT host, database, table, partition_id, count() AS parts
+    FROM (SELECT hostName() AS host, database, table, partition_id FROM ${table('parts', cluster)} WHERE active AND ${system})
+    GROUP BY host, database, table, partition_id)
+  GROUP BY database, table
+) AS p
+LEFT JOIN (SELECT hostName() AS host, database, name AS table, ${override('parts_to_delay_insert')} AS delay_override, ${override('parts_to_throw_insert')} AS throw_override
+  FROM ${table('tables', cluster)} WHERE engine LIKE '%MergeTree%' AND ${system}) AS t ON t.host = p.host AND t.database = p.database AND t.table = p.table
+LEFT JOIN (SELECT hostName() AS host, toUInt64OrZero(anyIf(value, name = 'parts_to_delay_insert')) AS delay_default, toUInt64OrZero(anyIf(value, name = 'parts_to_throw_insert')) AS throw_default
+  FROM ${table('merge_tree_settings', cluster)} GROUP BY host) AS s ON s.host = p.host
+LEFT JOIN (SELECT database, table, countIf(event_type = 'NewPart' AND error = 0 AND rows > 0) AS new_parts,
+    countIf(event_type = 'MergeParts' AND error NOT IN (0, 236)) AS failed_merges
+  FROM ${table('part_log', cluster)} WHERE ${range(start, end)} AND ${system} GROUP BY database, table) AS l ON l.database = p.database AND l.table = p.table
+LEFT JOIN (SELECT arrayJoin(tables) AS name, sum(ProfileEvents['DelayedInserts']) AS delayed
+  FROM ${table('query_log', cluster)} WHERE ${range(start, end)} AND query_kind = 'Insert' AND type IN ('QueryFinish', 'ExceptionWhileProcessing')
+  GROUP BY name) AS d ON d.name = concat(p.database, '.', p.table)`, 'tables');
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, firstConsistentMinute, mapHistory, mapTransitions, selectInstances, stageStates, summarize, type FlowData } from './model';
+import { axisTicks, firstConsistentMinute, mapHistory, mapTables, mapTransitions, selectInstances, selectPeers, stageStates, summarize, tableState, type FlowData } from './model';
 import type { StorageGroup } from '../part-lifecycle/topology';
 
 const instance = (host: string, replica?: string) => ({ host, database: 'app', table: 'events', uuid: host, engine: 'ReplicatedMergeTree', cluster: 'c', ...(replica ? { replica } : {}) });
@@ -7,7 +7,7 @@ const groups: StorageGroup[] = [
   { key: 's1', label: 'Shard 1', evidence: '', instances: [instance('a', 'a'), instance('b', 'b')] },
   { key: 's2', label: 'Shard 2', evidence: '', instances: [instance('c', 'c'), instance('d', 'd')] },
 ];
-const empty: FlowData = { minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, levels: null, merging: null, errors: {} };
+const empty: FlowData = { minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, levels: null, merging: null, errors: {} };
 
 describe('part flow model', () => {
   it('counts one replica per shard for all shards, and the chosen replica for one shard', () => {
@@ -15,6 +15,23 @@ describe('part flow model', () => {
     expect(selectInstances(groups, { group: 's2', replica: null }).map(i => i.host)).toEqual(['c']);
     expect(selectInstances(groups, { group: 's2', replica: JSON.stringify(['c', 'd', 'app', 'events', 'd']) }).map(i => i.host)).toEqual(['d']);
     expect(selectInstances(groups, { group: 'missing', replica: null })).toEqual([]);
+  });
+
+  it('narrows the chosen replica and its peers to one partition', () => {
+    const narrowed = selectInstances(groups, { group: 's2', replica: JSON.stringify(['c', 'd', 'app', 'events', 'd']), partition: '202612' });
+    expect(narrowed.map(i => [i.host, i.partition])).toEqual([['d', '202612']]);
+    expect(selectPeers(groups, narrowed)[0].map(i => [i.host, i.partition])).toEqual([['c', '202612'], ['d', '202612']]);
+  });
+
+  it('ranks tables: failed merges or at parts_to_delay_insert first, then half of it or DelayedInserts', () => {
+    const base = { maxParts: 10, delay: 1000, failedMerges: 0, delayedInserts: 0 };
+    expect(tableState(base)).toBe('ok');
+    expect(tableState({ ...base, maxParts: 500 })).toBe('warn');
+    expect(tableState({ ...base, delayedInserts: 1 })).toBe('warn');
+    expect(tableState({ ...base, maxParts: 1000 })).toBe('bad');
+    expect(tableState({ ...base, failedMerges: 1 })).toBe('bad');
+    const row = (table: string, max: number, failed = 0) => ({ database: 'd', table, max_parts: max, host: 'h', partition_id: 'p', parts_to_delay_insert: 1000, parts_to_throw_insert: 3000, new_parts: 0, failed_merges: failed, delayed_inserts: 0 });
+    expect(mapTables([row('a', 5), row('b', 600), row('c', 3, 2), row('e', 700)]).map(t => t.table)).toEqual(['c', 'e', 'b', 'a']);
   });
 
   it('builds the per-minute, per-group history matrix from rows', () => {

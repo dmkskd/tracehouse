@@ -6,6 +6,13 @@ is imported from `../part-lifecycle/topology`.
 
 ## What is counted
 
+- **Entry: all tables.** Every MergeTree table on the cluster: max active parts per partition on any replica
+  (`MaxPartCountForPartition`, per table) against its limits, NewPart per minute, failed MergeParts, DelayedInserts.
+  Every table is listed, red and amber first; the name opens the table.
+- **Drill-down path:** All tables › table › Shard › replica › partition. Shard and replica buttons show their active
+  parts. The 5 partitions with max active parts are listed; opening one also picks its replica (limits are per partition
+  on each replica). At partition level every part_log / system.parts read is filtered by `partition_id`; INSERT and
+  SELECT stay table level, because query_log has no partition.
 - **Scope.** All shards counts one replica per shard, because replicas hold copies. A shard view counts one chosen replica.
 - **Active parts now:** `system.parts`, active, on the counted replicas. Size groups: L0 = `level = 0`, others by `bytes_on_disk`.
 - **Active parts per minute:** worked back from now. Each created part (NewPart, MergeParts, MutatePart, DownloadPart)
@@ -22,7 +29,7 @@ is imported from `../part-lifecycle/topology`.
   to that point as unknown instead of drawing it.
 - **In / out per minute:** NewPart plus DownloadPart that no merge or mutation produced; parts removed by merges =
   sources − 1; dropped parts separately.
-- **Inserts, SELECT, limits, failed merges, merge pool:** every replica of the counted shards. Limits use the busiest
+- **Inserts, SELECT, limits, failed merges, merge pool:** every replica of the counted shards. Limits use the max active parts per
   partition on any of them and the table's own `parts_to_delay_insert` / `parts_to_throw_insert`, else the server default.
 
 ## Checks
@@ -39,6 +46,9 @@ merges, DROP PARTITION and TRUNCATE.
 
 ## Open points
 
+- **Table state rule is a first draft, to tune with use** (agreed 2026-12-15). Now: red = max active parts per
+  partition ≥ `parts_to_delay_insert`, or failed merges; amber = ≥ half of `parts_to_delay_insert`, or DelayedInserts.
+  Not yet considered: RejectedInserts, merge pool saturation, a failed-merge threshold.
 - **SELECT on Distributed tables.** The initiator's query_log entry is counted along with the shard entries. Whether its
   SelectedParts also contains other shards' reads is not established: on the dev cluster it equals the shard sum for
   1,717 queries, is lower for 419 and higher for 84.

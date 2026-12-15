@@ -11,7 +11,7 @@ const STATE_COLOUR: Record<StageState, string> = { ok: TEAL, warn: AMBER, bad: R
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const rate = (value: number | null) => value === null ? '—' : value < 10 ? value.toFixed(1) : countLabel(Math.round(value));
 
-interface Props { flow: LoadedFlow; selectedGroup: number | null; onSelectGroup: (group: number | null) => void }
+interface Props { flow: LoadedFlow; selectedGroup: number | null; onSelectGroup: (group: number | null) => void; partition?: string | null }
 
 function T({ x, y, children, size = 12, weight = 400, fill = TEXT, anchor = 'start' }: { x: number; y: number; children: ReactNode; size?: number; weight?: number; fill?: string; anchor?: 'start' | 'middle' | 'end' }) {
   return <text x={x} y={y} fontSize={size} fontWeight={weight} fill={fill} textAnchor={anchor}>{children}</text>;
@@ -68,7 +68,7 @@ function Stage({ x, w, title, note, value, state, colour, tip, first }: { x: num
   </g>;
 }
 
-export function FlowScene({ flow, selectedGroup, onSelectGroup }: Props) {
+export function FlowScene({ flow, selectedGroup, onSelectGroup, partition }: Props) {
   const id = useId().replace(/:/g, '');
   const [hover, setHover] = useState<number | null>(null);
   const { data, start, end } = flow;
@@ -115,9 +115,9 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup }: Props) {
       note={s.failedMerges ? `${countLabel(s.failedMerges)} failed merges` : limits && limits.total >= limits.delay ? 'over parts_to_delay_insert' : states.merges === 'warn' ? 'close to limit or merge pool full' : 'merges keeping up'} state={states.merges} colour={TEAL} />
     <Stage x={right + 20} w={1220 - right - 20} tip={false} first={false} title="SELECT" note={readsWorse ? 'more parts per query than before' : 'parts per query unchanged'} state={states.select} colour={PURPLE} />
 
-    {/* Limits: busiest partition on one replica. */}
+    {/* Limits: max active parts per partition, on one replica. */}
     {limits ? <g>
-      <T x={x0} y={by - 7} size={10} fill={MUTED}>{`Limits · busiest partition ${limits.partition} on ${limits.host} · limits apply per partition on each replica`}</T>
+      <T x={x0} y={by - 7} size={10} fill={MUTED}>{`Limits · max active parts per partition: ${limits.partition} on ${limits.host} · limits apply per partition on each replica`}</T>
       <rect x={x0} y={by} width={right - x0} height={bh} rx={4} fill="none" stroke={LINE} />
       {limits.groups.map((count, g) => { const from = limits.groups.slice(0, g).reduce((a, b) => a + b, 0); return <rect key={g} x={lx(from)} y={by} width={Math.max(0, lx(from + count) - lx(from))} height={bh} fill={COLOURS[g]} stroke={failedFrom[g] ? RED : 'none'} strokeWidth={2} />; })}
       {([[limits.delay, 'parts_to_delay_insert', AMBER, 'middle'], [limits.throw, 'parts_to_throw_insert', RED, 'end']] as const).map(([v, name, colour, anchor]) => <g key={name}>
@@ -130,6 +130,7 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup }: Props) {
     {/* INSERT panel. */}
     <rect x={20} y={lane} width={210} height={laneH} rx={10} fill="rgba(65,124,223,.07)" stroke={states.insert === 'ok' ? 'none' : STATE_COLOUR[states.insert]} strokeWidth={2} />
     <T x={36} y={lane + 26} size={14} weight={700} fill={BLUE}>INSERT</T>
+      {partition && <T x={110} y={lane + 26} size={10} fill={MUTED}>query_log: table level</T>}
     <T x={36} y={lane + 72} size={38} weight={650} fill={BLUE}>{`+${rate(s.addedPerMinute)}`}</T>
     <T x={36} y={lane + 92} size={11} fill={MUTED}><title>NewPart, or DownloadPart of an inserted part</title>new parts / min</T>
     {data.rates && <Spark x={36} y={lane + 116} w={178} h={78} values={data.rates.map(r => r.newParts + r.downloaded)} colour={BLUE} start={t0} end={t1} hover={hover} onHover={setHover} format={v => `${countLabel(v)} parts`} />}
@@ -189,6 +190,7 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup }: Props) {
         <rect x={sx} y={lane} width={sw} height={laneH} rx={10} fill="rgba(132,84,206,.07)" stroke={readsWorse ? AMBER : 'none'} strokeWidth={2} />
         <path d={`M${right + 4},${cy + ch / 2} L${sx - 6},${cy + ch / 2}`} stroke={PURPLE} strokeWidth={2} strokeDasharray="4 3" markerEnd={`url(#${id}-purple)`} />
         <T x={sx + 16} y={lane + 26} size={14} weight={700} fill={PURPLE}>SELECT</T>
+        {partition && <T x={sx + 90} y={lane + 26} size={10} fill={MUTED}>query_log: table level</T>}
         <T x={sx + 16} y={lane + 72} size={38} weight={650} fill={readsWorse ? AMBER : PURPLE}>{now ? countLabel(Math.round(now.p95Parts)) : '—'}</T>
         <T x={sx + 16} y={lane + 92} size={11} fill={MUTED}><title>SelectedParts in query_log, all size groups</title>parts read per query, p95</T>
         {data.reads && <Spark x={sx + 16} y={lane + 116} w={sw - 32} h={78} values={data.reads.map(r => r.queries > 0 ? r.p95Parts : null)} colour={readsWorse ? AMBER : PURPLE} reference={previous?.p95Parts} start={t0} end={t1} hover={hover} onHover={setHover} format={v => `${countLabel(Math.round(v))} parts / query`} />}

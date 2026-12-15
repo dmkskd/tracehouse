@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { IClickHouseAdapter } from '@tracehouse/core';
-import { selectInstances, selectPeers } from './model';
+import { instanceKey } from '../part-lifecycle/topology';
+import { mapTables, selectInstances, selectPeers, type FlowInstance } from './model';
 import { loadCatalog, logicalTables, resolveTopology, type StorageGroup } from '../part-lifecycle/topology';
-import { activeAtQuery, serverNowQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, ratesQuery, readsQuery, transitionsQuery } from './queries';
+import { activeAtQuery, hostPartsQuery, tablesQuery, serverNowQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, ratesQuery, readsQuery, transitionsQuery } from './queries';
 import type { Scope } from '../part-lifecycle/model';
 
 // Opt in with a reachable server holding a busy MergeTree table, for example:
@@ -38,8 +39,7 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
     return instances;
   };
 
-  it('ends the reconstructed history at the current per-group counts', async () => {
-    const scope = await discover();
+  const checkHistory = async (scope: FlowInstance[], peers: () => FlowInstance[][]) => {
     const [current, history] = await Promise.all([run(activeAtQuery(scope, end)), run(historyQuery(scope, peers(), start, end))]);
     const last = Math.max(...history.map(row => Number(row.minute_ms)));
     for (const row of current) {
@@ -55,6 +55,10 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
     expect(total(minutes[minutes.length - 1]) - total(minutes[0])).toBe(flow);
     const negative = history.filter(row => Number(row.parts) < 0);
     expect(negative, `negative reconstructed counts: ${JSON.stringify(negative.slice(0, 5))}`).toEqual([]);
+  };
+
+  it('ends the reconstructed history at the current per-group counts', async () => {
+    await checkHistory(await discover(), peers);
   }, 60000);
 
   it('returns one row per minute for rates, inserts and reads', async () => {
@@ -77,5 +81,26 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
     expect((limits[0].groups as number[]).reduce((a, b) => a + Number(b), 0)).toBe(Number(limits[0].total));
     expect(Number(state[0].pool_size)).toBeGreaterThan(0);
     expect(await run(groupPartsQuery(scope, 1))).toBeInstanceOf(Array);
+  }, 60000);
+
+  it('narrows to one partition on one replica with the same checks, and lists tables with matching counts', async () => {
+    const scope = await discover();
+    const [top] = await run(limitsQuery(peers().flat()));
+    const group = shards.find(item => item.instances.some(instance => instance.host === top.host))!;
+    const replica = group.instances.find(instance => instance.host === top.host)!;
+    const narrowed = selectInstances(shards, { group: group.key, replica: instanceKey(replica), partition: String(top.partition_id) });
+    const narrowedPeers = () => selectPeers(shards, narrowed);
+    expect(narrowed[0].partition).toBe(String(top.partition_id));
+    expect(narrowedPeers().flat().every(peer => peer.partition === top.partition_id)).toBe(true);
+    await checkHistory(narrowed, narrowedPeers);
+    const [only] = await run(limitsQuery(narrowed));
+    expect([only.partition_id, Number(only.total)]).toEqual([top.partition_id, Number(top.total)]);
+
+    const tables = mapTables(await run(tablesQuery(cluster, start, end)));
+    const row = tables.find(item => item.database === database && item.table === tableName)!;
+    expect(row.maxParts).toBe(Number(top.total));
+    expect(row.delay).toBe(Number(top.parts_to_delay_insert));
+    const hosts = await run(hostPartsQuery(shards.flatMap(item => item.instances)));
+    expect(hosts.reduce((sum, h) => sum + Number(h.parts), 0)).toBeGreaterThanOrEqual(scope.length);
   }, 60000);
 });

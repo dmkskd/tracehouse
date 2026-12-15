@@ -6,8 +6,9 @@ import { PermissionGate } from '../../components/shared/PermissionGate';
 import { bytesLabel, countLabel } from '../part-lifecycle/model';
 import { instanceKey, loadCatalog, logicalTables, resolveTopology, type Catalog, type Topology } from '../part-lifecycle/topology';
 import { FlowScene } from './FlowScene';
-import { GROUPS, num, selectInstances, selectPeers, summarize, type FlowScope } from './model';
-import { useGroupParts, usePartFlow } from './usePartFlow';
+import { GROUPS, num, selectInstances, selectPeers, summarize, type FlowScope, type TableRow } from './model';
+import { useGroupParts, useHostParts, usePartFlow, useTables } from './usePartFlow';
+import { TablesOverview } from './TablesOverview';
 
 const WINDOWS = [[15, '15 min'], [60, '1 hour'], [180, '3 hours'], [1440, '24 hours']] as const;
 const page = css`
@@ -32,6 +33,19 @@ const page = css`
   .detail th { color: var(--text-muted); font-weight: 500; }
   .err { color: #c64c59; overflow-wrap: anywhere; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .crumbs { font-size: 15px; } .crumbs > button:not(.pill) { border: none; background: none; padding: 0; color: #417cdf; }
+  .crumbs > button:not(.pill):hover { text-decoration: underline; }
+  .crumbs .pill { font-size: 12px; padding: 3px 9px; border-radius: 12px; } 
+  .crumbs select { font-size: 12px; padding: 3px 6px; }
+  .tables table { border-collapse: collapse; }
+  .tables table { width: 100%; }
+  .tables th, .tables td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border-primary); }
+  .tables th { color: var(--text-muted); font-weight: 500; font-size: 12px; }
+  .tables .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .tables tr.open { cursor: pointer; }
+  .tables tr.open:hover { background: rgba(65,124,223,.08); }
+  .tables .link { color: #417cdf; } .tables tr.open:hover .link { text-decoration: underline; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
   .flow-card:hover .flow-card-frame, .flow-card:focus-visible .flow-card-frame { stroke: #417cdf; stroke-width: 2; }
 `;
 
@@ -39,9 +53,9 @@ export default function PartFlow() {
   const services = useClickHouseServices();
   const cluster = useClusterStore(state => state.clusterName) ?? undefined;
   const [catalog, setCatalog] = useState<{ cluster?: string; catalog: Catalog | null; error: string | null } | null>(null);
-  const [tableKey, setTableKey] = useState('');
+  const [tableKey, setTableKey] = useState<string | null>(null);
   const [topology, setTopology] = useState<{ key: string; topology: Topology | null; error: string | null } | null>(null);
-  const [scope, setScope] = useState<FlowScope>({ group: 'all', replica: null });
+  const [scope, setScope] = useState<FlowScope>({ group: 'all', replica: null, partition: null });
   const [minutes, setMinutes] = useState(60);
   const [revision, setRevision] = useState(0);
   const [selectedGroup, setSelectedGroup] = useState<number | null>(null);
@@ -56,7 +70,8 @@ export default function PartFlow() {
   }, [services, cluster]);
   // Distributed routing tables resolve to their MergeTree destination; list the MergeTree tables directly.
   const tables = useMemo(() => logicalTables((catalog?.catalog?.tables ?? []).filter(item => item.engine.includes('MergeTree'))), [catalog]);
-  const logical = tables.find(item => item.key === tableKey) ?? tables[0] ?? null;
+  const logical = tables.find(item => item.key === tableKey) ?? null;
+  const overview = useTables(services?.adapter, cluster, minutes, revision);
 
   useEffect(() => {
     if (!services || !logical || !catalog?.catalog) return;
@@ -70,10 +85,22 @@ export default function PartFlow() {
   const groups = useMemo(() => resolved?.topology?.groups ?? [], [resolved]);
   const instances = useMemo(() => selectInstances(groups, scope), [groups, scope]);
   const peers = useMemo(() => selectPeers(groups, instances), [groups, instances]);
-  const { flow, loading } = usePartFlow(services?.adapter, instances, peers, minutes, revision);
+  const limitsOn = useMemo(() => scope.replica ? instances : peers.flat(), [scope.replica, instances, peers]);
+  const allInstances = useMemo(() => groups.flatMap(group => group.instances), [groups]);
+  const hostParts = useHostParts(services?.adapter, logical ? allInstances : [], revision);
+  const { flow, loading } = usePartFlow(services?.adapter, logical ? instances : [], peers, limitsOn, minutes, revision);
   const groupParts = useGroupParts(services?.adapter, instances, selectedGroup, flow?.key ?? '');
   const summary = flow ? summarize(flow.data) : null;
   const focusedGroup = groups.find(group => group.key === scope.group);
+
+  const openTable = (key: string | null) => { setTableKey(key); setScope({ group: 'all', replica: null, partition: null }); setSelectedGroup(null); };
+  // A partition's limits belong to one replica: opening it also picks that replica and its shard.
+  const openPartition = (host: string, partition: string) => {
+    const group = groups.find(item => item.instances.some(instance => instance.host === host));
+    const instance = group?.instances.find(item => item.host === host);
+    if (group && instance) { setScope({ group: group.key, replica: instanceKey(instance), partition }); setSelectedGroup(null); }
+  };
+  const tableFor = (row: TableRow) => tables.find(item => item.database === row.database && item.table === row.table);
 
   const finding = (() => {
     if (!flow || !summary) return null;
@@ -83,44 +110,55 @@ export default function PartFlow() {
     if (summary.dropped) parts.push(`${countLabel(summary.dropped)} parts dropped`);
     if (summary.failedMerges) parts.push(`${countLabel(summary.failedMerges)} failed merges`);
     if (summary.delayed || summary.rejected) parts.push(`${countLabel(summary.delayed ?? 0)} delayed · ${countLabel(summary.rejected ?? 0)} rejected inserts`);
-    if (limits) parts.push(`busiest partition ${countLabel(limits.total)} active parts (parts_to_delay_insert ${countLabel(limits.delay)})`);
+    if (limits) parts.push(`max ${countLabel(limits.total)} active parts per partition (parts_to_delay_insert ${countLabel(limits.delay)})`);
     const level = summary.failedMerges || summary.rejected || (limits && limits.total >= limits.delay) ? 'bad' : summary.delayed || (limits && limits.total >= limits.delay * .7) ? 'warn' : '';
     return { level, text: parts.join(' · ') };
   })();
 
   return <div className={page}>
     <div className="bar">
-      <label>Table <select aria-label="Table" value={logical?.key ?? ''} onChange={event => { setTableKey(event.target.value); setScope({ group: 'all', replica: null }); setSelectedGroup(null); }} disabled={!tables.length}>
-        {!tables.length && <option>{catalog ? 'No MergeTree tables' : 'Loading tables…'}</option>}
-        {tables.map(item => <option key={item.key} value={item.key}>{item.database}.{item.table}</option>)}
-      </select></label>
-      <span style={{ marginLeft: 12 }}>Window</span>
+      <span>Window</span>
       {WINDOWS.map(([value, label]) => <button key={value} aria-pressed={minutes === value} onClick={() => setMinutes(value)}>{label}</button>)}
       <span className="muted" title="part_log is written in batches; ending 15 s back keeps it complete">ending 15 s ago</span>
-      <button onClick={() => setRevision(value => value + 1)} disabled={loading}>Refresh</button>
-      {flow && <span className="muted">{flow.start.toLocaleString()} → {flow.end.toLocaleTimeString()} · every chart, count and arrow uses this interval</span>}
+      <button onClick={() => setRevision(value => value + 1)} disabled={logical ? loading : !overview}>Refresh</button>
+      {logical && flow && <span className="muted">{flow.start.toLocaleString()} → {flow.end.toLocaleTimeString()}</span>}
+      {!logical && overview?.value && <span className="muted">{overview.value.start.toLocaleString()} → {overview.value.end.toLocaleTimeString()}</span>}
     </div>
 
-    {groups.length > 0 && <div className="bar">
-      <span className="muted" style={{ width: 52 }}>Scope</span>
-      <button className="chip" aria-pressed={scope.group === 'all'} onClick={() => setScope({ group: 'all', replica: null })}>All {groups.length > 1 ? `${groups.length} shards` : 'instances'}<small>{groups.some(g => g.instances.length > 1) ? 'one replica per shard' : 'every instance'}</small></button>
-      {groups.length > 1 && groups.map(group => <button key={group.key} className="chip" aria-pressed={scope.group === group.key} onClick={() => setScope({ group: group.key, replica: null })}>{group.label}<small>{group.instances.length} {group.instances.length === 1 ? 'instance' : 'replicas'}</small></button>)}
-      {focusedGroup && focusedGroup.instances.length > 1 && <>
-        <span className="muted" style={{ marginLeft: 12 }}>Replica</span>
-        {focusedGroup.instances.map(instance => <button key={instanceKey(instance)} aria-pressed={instanceKey(instances[0]) === instanceKey(instance)} onClick={() => setScope({ group: focusedGroup.key, replica: instanceKey(instance) })}>{instance.replica ?? instance.host}</button>)}
-      </>}
-      <span className="muted">{instances.map(instance => instance.host).join(', ')}</span>
-    </div>}
+    <div className="bar crumbs">
+      {logical ? <button onClick={() => openTable(null)}>All tables</button> : <span>All tables</span>}
+      {logical && <><span className="muted">›</span>{scope.group === 'all' ? <span>{logical.database}.{logical.table}</span> : <button onClick={() => setScope({ group: 'all', replica: null, partition: null })}>{logical.database}.{logical.table}</button>}</>}
+      {logical && scope.group === 'all' && groups.length > 1 && <><span className="muted">›</span><span>All shards</span></>}
+      {focusedGroup && groups.length > 1 && <><span className="muted">›</span>{scope.replica || scope.partition ? <button onClick={() => setScope({ group: focusedGroup.key, replica: null, partition: null })}>{focusedGroup.label}</button> : <span>{focusedGroup.label}</span>}</>}
+      {scope.replica && instances[0] && <><span className="muted">›</span>{scope.partition ? <button onClick={() => setScope({ ...scope, partition: null })}>{instances[0].host}</button> : <span>{instances[0].host}</span>}</>}
+      {scope.partition && <><span className="muted">›</span><span>partition <span className="mono">{scope.partition}</span></span></>}
+      {logical && !scope.replica && (() => {
+        const shardLevel = scope.group === 'all' && groups.length > 1;
+        const group = focusedGroup ?? groups[0];
+        const options = shardLevel ? groups.map(item => ({ key: item.key, label: item.label, host: item.instances[0].host, pick: () => setScope({ group: item.key, replica: null, partition: null }) }))
+          : (group?.instances.length ?? 0) > 1 ? group.instances.map(instance => ({ key: instanceKey(instance), label: instance.host, host: instance.host, pick: () => setScope({ group: group.key, replica: instanceKey(instance), partition: null }) })) : [];
+        return options.length > 0 && <><span className="muted">›</span>{options.map(option => { const count = hostParts?.value?.get(option.host);
+          return <button key={option.key} className="pill" onClick={option.pick} title="active parts">{option.label} <b>{count === undefined ? '…' : countLabel(count)}</b></button>; })}</>;
+      })()}
+      {logical && !scope.partition && flow?.data.partitions && flow.data.partitions.length > 0 && <>{scope.replica && <span className="muted">›</span>}
+        <select aria-label="Partition" value="" onChange={event => { const p = flow.data.partitions![Number(event.target.value)]; if (p) openPartition(p.host, p.partition); }}>
+          <option value="">Partition…</option>
+          {flow.data.partitions.map((p, i) => <option key={`${p.host}-${p.partition}`} value={i}>{p.partition}{scope.replica ? '' : ` · ${p.host}`} · {countLabel(p.total)} active parts</option>)}
+        </select></>}
+    </div>
+
 
     {catalog?.error && <PermissionGate error={catalog.error} title="Tables" />}
     {resolved?.error && <PermissionGate error={resolved.error} title="Table topology" />}
     {resolved?.topology?.unsupported && <p className="muted">{resolved.topology.unsupported}</p>}
-    {(!catalog || (logical && !resolved) || (loading && !flow)) && <p role="status" className="muted">Loading part activity…</p>}
+    {!logical && (overview?.error ? <PermissionGate error={overview.error} title="Tables" /> : !overview ? <p role="status" className="muted">Loading tables…</p> :
+      <TablesOverview rows={overview.value?.rows ?? []} minutes={minutes} canOpen={row => !!tableFor(row)} onOpen={row => openTable(tableFor(row)!.key)} />)}
+    {logical && (!catalog || !resolved || (loading && !flow)) && <p role="status" className="muted">Loading part activity…</p>}
 
-    {flow && <>
+    {logical && flow && <>
       {finding && <div className={`finding ${finding.level}`}>{finding.text}</div>}
       {Object.entries(flow.data.errors).map(([name, error]) => <details key={name} className="err"><summary>{name} unavailable</summary>{error}</details>)}
-      <div className="canvas"><FlowScene flow={flow} selectedGroup={selectedGroup} onSelectGroup={setSelectedGroup} /></div>
+      <div className="canvas"><FlowScene flow={flow} selectedGroup={selectedGroup} onSelectGroup={setSelectedGroup} partition={scope.partition} /></div>
       {selectedGroup !== null && <section className="detail" aria-label={`${GROUPS[selectedGroup]} details`}>
         <h3>{GROUPS[selectedGroup]} · details</h3>
         <div className="strip" style={{ marginTop: 0, border: 'none', padding: '0 0 10px' }}>
@@ -140,7 +178,7 @@ export default function PartFlow() {
         <div><b style={{ color: '#278d81' }}>−{(summary?.removedPerMinute ?? 0).toFixed(1)}</b><span>active parts / min from merges (MergeParts: merged_from → 1)</span></div>
         <div><b style={{ color: summary?.failedMerges ? '#c64c59' : undefined }}>{summary?.failedMerges === null ? '—' : countLabel(summary?.failedMerges ?? 0)}</b><span>failed merges</span></div>
         <div><b>{flow.data.merging ? countLabel(flow.data.merging.running) : '—'}</b><span>merges running now</span></div>
-        <div><b style={{ color: flow.data.merging && flow.data.merging.poolTask >= flow.data.merging.poolSize ? '#a87525' : undefined }}>{flow.data.merging ? `${countLabel(flow.data.merging.poolTask)}/${countLabel(flow.data.merging.poolSize)}` : '—'}</b><span>merge pool in use{flow.data.merging ? ` · busiest server ${flow.data.merging.poolHost}` : ''}</span></div>
+        <div><b style={{ color: flow.data.merging && flow.data.merging.poolTask >= flow.data.merging.poolSize ? '#a87525' : undefined }}>{flow.data.merging ? `${countLabel(flow.data.merging.poolTask)}/${countLabel(flow.data.merging.poolSize)}` : '—'}</b><span>merge pool in use{flow.data.merging ? ` · max on ${flow.data.merging.poolHost}` : ''}</span></div>
       </div>
       <p className="muted" style={{ fontSize: 11 }}>Active parts: system.parts now; earlier minutes estimated back using part_log. Size groups: L0 = level 0, others by bytes_on_disk. All shards: one replica per shard, because replicas hold copies. Limits: parts_to_delay_insert / parts_to_throw_insert from the table settings or server default, per partition on each replica. Inserts and SELECT: query_log on the same servers.</p>
     </>}
