@@ -1,0 +1,233 @@
+import { escapeValue, tagQuery, utcDateTimeLiteral } from '@tracehouse/core';
+import type { Scope } from '../part-lifecycle/model';
+
+/**
+ * Feature-local SQL. `instances` are the physical table instances being counted (one replica per shard in the
+ * all-shards view); `peers[i]` are all replicas of the shard of `instances[i]`, itself included.
+ */
+const q = (value: string) => `'${escapeValue(value)}'`;
+const tagged = (sql: string, operation: string) => tagQuery(sql, `TraceHouse:Analytics:partFlow:${operation}`);
+const MiB = 1024 * 1024;
+const PART_CREATED = `('NewPart', 'MergeParts', 'MutatePart', 'DownloadPart')`;
+
+function clusterOf(instances: Scope[]) {
+  const cluster = instances[0]?.cluster;
+  if (instances.some(instance => instance.cluster !== cluster)) throw new Error('Part flow instances must share a discovery cluster');
+  return cluster;
+}
+/** A system table on every node, or the local one without a cluster. */
+const table = (name: string, cluster?: string) => cluster ? `clusterAllReplicas(${q(cluster)}, system.${name})` : `system.${name}`;
+const instancesIn = (instances: Scope[], tableColumn = 'table') =>
+  `(hostName(), database, ${tableColumn}) IN (${instances.map(i => `(${q(i.host)}, ${q(i.database)}, ${q(i.table)})`).join(', ')})`;
+const hostsIn = (instances: Scope[]) => `hostName() IN (${[...new Set(instances.map(i => i.host))].map(q).join(', ')})`;
+/** Shard index of a host: the position of its shard among the counted instances. Block numbers, and so part names, are per shard. */
+function shardOf(peers: Scope[][], host = 'hostName()') {
+  const pairs = peers.flatMap((replicas, shard) => replicas.map(replica => [replica.host, shard] as const));
+  return `transform(${host}, [${pairs.map(([h]) => q(h)).join(', ')}], [${pairs.map(([, s]) => s).join(', ')}], -1)`;
+}
+const range = (start: Date, end: Date) => `event_date >= toDate(${utcDateTimeLiteral(new Date(start.getTime() - 86400000))}) AND event_time > ${utcDateTimeLiteral(start)} AND event_time <= ${utcDateTimeLiteral(end)}`;
+const fill = (start: Date, end: Date) => `WITH FILL FROM toStartOfMinute(${utcDateTimeLiteral(new Date(start.getTime() + 60000))}) TO toStartOfMinute(${utcDateTimeLiteral(end)}) + toIntervalMinute(1) STEP toIntervalMinute(1)`;
+/** Level from a part name: <partition>_<min>_<max>_<level>[_<mutation>]. */
+const levelOf = (name: string, partition: string) => `toUInt32OrZero(splitByChar('_', substring(${name}, length(${partition}) + 2))[3])`;
+/** L0 plus fixed size groups, same boundaries as Part lifecycle. */
+const sizeGroup = (level: string, bytes: string) =>
+  `multiIf(${level} = 0, 0, ${bytes} < ${10 * MiB}, 1, ${bytes} < ${100 * MiB}, 2, ${bytes} < ${1024 * MiB}, 3, ${bytes} < ${10240 * MiB}, 4, 5)`;
+
+/**
+ * Shared CTEs. A replica that fetches a merged part logs DownloadPart without sources; the replica that ran the merge
+ * logged MergeParts with the same part name and its sources, so `merges` takes the sources from there.
+ * - created: parts created on the counted instances (each adds one active part)
+ * - merges: successful merges whose result is on the counted instances (run locally or fetched), with sources
+ * - failed: failed merge attempts on any replica of the counted shards
+ * - sizes: source part sizes, from creation events up to 8 days back or parts still on disk, within the same shard
+ */
+function ctes(instances: Scope[], peers: Scope[][], start: Date, end: Date) {
+  const cluster = clusterOf(instances), all = peers.flat();
+  return `WITH
+created AS (
+  SELECT ${shardOf(peers)} AS shard, database, table, partition_id, event_type, event_time, part_name, size_in_bytes, merged_from, ${levelOf('part_name', 'partition_id')} AS level
+  FROM ${table('part_log', cluster)} WHERE ${instancesIn(instances)} AND ${range(start, end)} AND error = 0 AND event_type IN ${PART_CREATED}),
+ran AS (
+  SELECT ${shardOf(peers)} AS shard, database, table, part_name, any(merged_from) AS merged_from
+  FROM ${table('part_log', cluster)} WHERE ${instancesIn(all)} AND ${range(new Date(start.getTime() - 3600000), end)} AND error = 0 AND event_type = 'MergeParts'
+    AND part_name GLOBAL IN (SELECT part_name FROM created WHERE event_type = 'DownloadPart' AND level > 0)
+  GROUP BY shard, database, table, part_name),
+merges AS (
+  SELECT shard, database, table, partition_id, event_time, part_name, size_in_bytes, level, merged_from, 0 AS error, '' AS exception FROM created WHERE event_type = 'MergeParts'
+  UNION ALL
+  SELECT c.shard, c.database, c.table, c.partition_id, c.event_time, c.part_name, c.size_in_bytes, c.level, r.merged_from, 0 AS error, '' AS exception
+  FROM (SELECT * FROM created WHERE event_type = 'DownloadPart' AND level > 0) AS c
+  INNER JOIN ran AS r ON r.shard = c.shard AND r.database = c.database AND r.table = c.table AND r.part_name = c.part_name),
+failed AS (
+  SELECT ${shardOf(peers)} AS shard, database, table, partition_id, event_time, part_name, size_in_bytes, ${levelOf('part_name', 'partition_id')} AS level, merged_from, error, exception
+  FROM ${table('part_log', cluster)} WHERE ${instancesIn(all)} AND ${range(start, end)} AND event_type = 'MergeParts' AND error NOT IN (0, 236)),
+sources AS (
+  SELECT shard, database, table, partition_id, event_time, arrayJoin(merged_from) AS src FROM merges
+  UNION ALL
+  SELECT shard, database, table, partition_id, event_time, arrayJoin(merged_from) AS src FROM created WHERE event_type = 'MutatePart'),
+sizes AS (
+  SELECT shard, database, table, name, any(bytes) AS bytes FROM (
+    SELECT ${shardOf(peers)} AS shard, database, table, part_name AS name, size_in_bytes AS bytes FROM ${table('part_log', cluster)}
+    WHERE ${instancesIn(all)} AND event_date >= toDate(${utcDateTimeLiteral(new Date(start.getTime() - 8 * 86400000))}) AND event_time <= ${utcDateTimeLiteral(end)}
+      AND error = 0 AND event_type IN ${PART_CREATED}
+      AND part_name GLOBAL IN (SELECT src FROM sources UNION ALL SELECT arrayJoin(merged_from) FROM failed)
+    UNION ALL
+    SELECT ${shardOf(peers)} AS shard, database, table, name, bytes_on_disk AS bytes FROM ${table('parts', cluster)}
+    WHERE ${instancesIn(all)} AND name GLOBAL IN (SELECT src FROM sources UNION ALL SELECT arrayJoin(merged_from) FROM failed)
+  ) GROUP BY shard, database, table, name)`;
+}
+
+/** The server's current time; every interval ends here. */
+export const serverNowQuery = () => tagged(`SELECT toUnixTimestamp64Milli(now64(3)) AS now_ms`, 'serverNow');
+
+/** Active parts now, per size group. */
+export function currentQuery(instances: Scope[]) {
+  const cluster = clusterOf(instances);
+  return tagged(`SELECT ${sizeGroup('level', 'bytes_on_disk')} AS grp, count() AS parts, sum(bytes_on_disk) AS bytes
+FROM ${table('parts', cluster)} WHERE active AND ${instancesIn(instances)}
+GROUP BY grp ORDER BY grp`, 'current');
+}
+
+/**
+ * Active parts per size group at the end of each minute. The last minute is system.parts now; earlier minutes subtract
+ * later changes: each created part adds one to its group, each merge or mutation source removes one from its group.
+ * `end` should be the current time so the last minute's changes match system.parts.
+ */
+export function historyQuery(instances: Scope[], peers: Scope[][], start: Date, end: Date) {
+  const cluster = clusterOf(instances);
+  const minutes = Math.round((end.getTime() - start.getTime()) / 60000);
+  return tagged(`${ctes(instances, peers, start, end)},
+deltas AS (
+  SELECT toStartOfMinute(event_time) AS minute, grp, sum(delta) AS delta FROM (
+    SELECT event_time, ${sizeGroup('level', 'size_in_bytes')} AS grp, 1 AS delta FROM created
+    UNION ALL
+    SELECT s.event_time, multiIf(s.src_level = 0, 0, z.bytes > 0, ${sizeGroup('s.src_level', 'z.bytes')}, -1) AS grp, -1 AS delta
+    FROM (SELECT *, ${levelOf('src', 'partition_id')} AS src_level FROM sources) AS s
+    LEFT JOIN sizes AS z ON z.shard = s.shard AND z.database = s.database AND z.table = s.table AND z.name = s.src
+  ) GROUP BY minute, grp)
+SELECT g.grp AS grp, toUnixTimestamp(g.minute) * 1000 AS minute_ms,
+  toInt64(c.parts) - sum(toInt64(d.delta)) OVER (PARTITION BY g.grp ORDER BY g.minute DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS parts
+FROM (SELECT arrayJoin([0, 1, 2, 3, 4, 5]) AS grp, arrayJoin(arrayMap(i -> toStartOfMinute(${utcDateTimeLiteral(new Date(start.getTime() + 60000))}) + toIntervalMinute(i), range(${minutes}))) AS minute) AS g
+LEFT JOIN deltas AS d ON d.grp = g.grp AND d.minute = g.minute
+LEFT JOIN (SELECT ${sizeGroup('level', 'bytes_on_disk')} AS grp, count() AS parts FROM ${table('parts', cluster)} WHERE active AND ${instancesIn(instances)} GROUP BY grp) AS c ON c.grp = g.grp
+ORDER BY grp, minute_ms`, 'history');
+}
+
+/**
+ * Per minute, on the counted instances: parts created by inserts (NewPart, or a DownloadPart that no merge produced;
+ * inserted parts can already be level 1, so level does not identify them) and parts removed by merges (sources − 1).
+ * On all replicas of the counted shards: NewPart (`inserted_parts`, every insert creates it on the replica that received it)
+ * and failed merges.
+ */
+export function ratesQuery(instances: Scope[], peers: Scope[][], start: Date, end: Date) {
+  const cluster = clusterOf(instances);
+  return tagged(`${ctes(instances, peers, start, end)}
+SELECT toUnixTimestamp(minute) * 1000 AS minute_ms, new_parts, downloaded, removed, failed, inserted_parts FROM (
+  SELECT minute, sum(new_parts) AS new_parts, sum(downloaded) AS downloaded, sum(removed) AS removed, sum(failed) AS failed, sum(inserted_parts) AS inserted_parts FROM (
+    SELECT toStartOfMinute(event_time) AS minute, countIf(event_type = 'NewPart') AS new_parts, countIf(event_type = 'DownloadPart' AND (shard, database, table, part_name) NOT IN (SELECT shard, database, table, part_name FROM ran)) AS downloaded, 0 AS removed, 0 AS failed, 0 AS inserted_parts FROM created GROUP BY minute
+    UNION ALL
+    SELECT toStartOfMinute(event_time) AS minute, 0, 0, sum(length(merged_from) - 1), 0, 0 FROM merges GROUP BY minute
+    UNION ALL
+    SELECT toStartOfMinute(event_time) AS minute, 0, 0, 0, count(), 0 FROM failed GROUP BY minute
+    UNION ALL
+    SELECT toStartOfMinute(event_time) AS minute, 0, 0, 0, 0, count() FROM ${table('part_log', cluster)}
+    WHERE ${instancesIn(peers.flat())} AND ${range(start, end)} AND event_type = 'NewPart' AND error = 0 GROUP BY minute
+  ) GROUP BY minute ORDER BY minute ${fill(start, end)})`, 'rates');
+}
+
+/** Merges between size groups: largest source part's group → result group. from_grp = -1 when a source size is unknown. */
+export function transitionsQuery(instances: Scope[], peers: Scope[][], start: Date, end: Date) {
+  return tagged(`${ctes(instances, peers, start, end)}
+SELECT from_grp, to_grp, countIf(error = 0) AS merges, countIf(error != 0) AS failed_merges, anyIf(exception, error != 0) AS exception,
+  toUnixTimestamp(minIf(event_time, error != 0)) * 1000 AS first_failed_ms
+FROM (
+  SELECT m.event_time AS event_time, m.error AS error, any(m.exception) AS exception,
+    if(m.error = 0, ${sizeGroup('any(m.level)', 'any(m.size_in_bytes)')}, -1) AS to_grp,
+    if(min(m.src_level = 0 OR z.bytes > 0) = 1, ${sizeGroup('argMax(m.src_level, z.bytes)', 'max(z.bytes)')}, -1) AS from_grp
+  FROM (SELECT *, arrayJoin(merged_from) AS src, ${levelOf('src', 'partition_id')} AS src_level FROM (SELECT * FROM merges UNION ALL SELECT * FROM failed)) AS m
+  LEFT JOIN sizes AS z ON z.shard = m.shard AND z.database = m.database AND z.table = m.table AND z.name = m.src
+  GROUP BY m.shard, m.event_time, m.part_name, m.error
+) GROUP BY from_grp, to_grp ORDER BY from_grp, to_grp`, 'transitions');
+}
+
+/**
+ * Insert queries writing to the counted shards (any replica), per minute, with DelayedInserts / RejectedInserts.
+ * An INSERT into a Distributed table is logged on the initiator for its own shard and as a secondary INSERT on the others.
+ */
+export function insertsQuery(peers: Scope[][], start: Date, end: Date) {
+  const all = peers.flat(), cluster = clusterOf(all);
+  const writes = all.map(i => `(hostName() = ${q(i.host)} AND has(tables, ${q(`${i.database}.${i.table}`)}))`).join(' OR ');
+  return tagged(`SELECT toUnixTimestamp(minute) * 1000 AS minute_ms, inserts, delayed, rejected FROM (
+  SELECT toStartOfMinute(event_time) AS minute, countIf(type = 'QueryFinish') AS inserts,
+    sum(ProfileEvents['DelayedInserts']) AS delayed, sum(ProfileEvents['RejectedInserts']) AS rejected
+  FROM ${table('query_log', cluster)}
+  WHERE (${writes}) AND query_kind = 'Insert' AND type IN ('QueryFinish', 'ExceptionWhileProcessing') AND ${range(start, end)}
+  GROUP BY minute ORDER BY minute ${fill(start, end)})`, 'inserts');
+}
+
+/**
+ * SELECT entries that read the table on any replica of the counted shards: per-minute p95 of SelectedParts and duration,
+ * plus the preceding equal interval. Shard queries of a Distributed SELECT are logged per shard (secondary); the initiator's
+ * own entry is included too, and whether its counters also contain other shards' reads is not established.
+ */
+export function readsQuery(peers: Scope[][], start: Date, end: Date) {
+  const instances = peers.flat(), cluster = clusterOf(instances);
+  const previous = new Date(start.getTime() - (end.getTime() - start.getTime()));
+  const reads = instances.map(i => `(hostName() = ${q(i.host)} AND has(tables, ${q(`${i.database}.${i.table}`)}))`).join(' OR ');
+  const where = `(${reads}) AND query_kind = 'Select' AND type = 'QueryFinish'`;
+  return {
+    series: tagged(`SELECT toUnixTimestamp(minute) * 1000 AS minute_ms, queries, p95_parts, p95_ms FROM (
+  SELECT toStartOfMinute(event_time) AS minute, count() AS queries,
+    quantileIf(0.95)(ProfileEvents['SelectedParts'], mapContains(ProfileEvents, 'SelectedParts')) AS p95_parts,
+    quantile(0.95)(query_duration_ms) AS p95_ms
+  FROM ${table('query_log', cluster)} WHERE ${where} AND ${range(start, end)}
+  GROUP BY minute ORDER BY minute ${fill(start, end)})`, 'readsSeries'),
+    summary: tagged(`SELECT event_time > ${utcDateTimeLiteral(start)} AS current, count() AS queries,
+  quantileIf(0.95)(ProfileEvents['SelectedParts'], mapContains(ProfileEvents, 'SelectedParts')) AS p95_parts,
+  quantile(0.95)(query_duration_ms) AS p95_ms
+FROM ${table('query_log', cluster)} WHERE ${where} AND ${range(previous, end)}
+GROUP BY current`, 'readsSummary'),
+  };
+}
+
+/**
+ * Busiest partition on any replica of the counted shards (a lagging replica can hold more parts; limits apply on each replica),
+ * its parts per size group, and the effective part limits for that table instance.
+ */
+export function limitsQuery(instances: Scope[]) {
+  const cluster = clusterOf(instances);
+  // Table-level SETTINGS override the server default; the leading character class keeps inactive_parts_to_* out.
+  const override = (name: string) => `toUInt64OrZero(extract(engine_full, '[^_a-z]${name} = ([0-9]+)'))`;
+  return tagged(`SELECT p.host AS host, p.database AS database, p.table AS table, p.partition_id AS partition_id, p.total AS total,
+  [p.g0, p.g1, p.g2, p.g3, p.g4, p.g5] AS groups,
+  if(t.delay_override > 0, t.delay_override, s.delay_default) AS parts_to_delay_insert,
+  if(t.throw_override > 0, t.throw_override, s.throw_default) AS parts_to_throw_insert
+FROM (
+  SELECT host, database, table, partition_id, count() AS total,
+    countIf(grp = 0) AS g0, countIf(grp = 1) AS g1, countIf(grp = 2) AS g2, countIf(grp = 3) AS g3, countIf(grp = 4) AS g4, countIf(grp = 5) AS g5
+  FROM (SELECT hostName() AS host, database, table, partition_id, ${sizeGroup('level', 'bytes_on_disk')} AS grp FROM ${table('parts', cluster)} WHERE active AND ${instancesIn(instances)})
+  GROUP BY host, database, table, partition_id ORDER BY total DESC LIMIT 1
+) AS p
+LEFT JOIN (SELECT hostName() AS host, database, name AS table, ${override('parts_to_delay_insert')} AS delay_override, ${override('parts_to_throw_insert')} AS throw_override
+  FROM ${table('tables', cluster)} WHERE ${instancesIn(instances, 'name')}) AS t ON t.host = p.host AND t.database = p.database AND t.table = p.table
+LEFT JOIN (SELECT hostName() AS host, toUInt64OrZero(anyIf(value, name = 'parts_to_delay_insert')) AS delay_default, toUInt64OrZero(anyIf(value, name = 'parts_to_throw_insert')) AS throw_default
+  FROM ${table('merge_tree_settings', cluster)} WHERE ${hostsIn(instances)} GROUP BY host) AS s ON s.host = p.host`, 'limits');
+}
+
+/** Merges running now on the counted shards and the busiest server's background merge pool. */
+export function mergeStateQuery(instances: Scope[], peers: Scope[][]) {
+  const cluster = clusterOf(instances), all = peers.flat();
+  return tagged(`SELECT
+  (SELECT count() FROM ${table('merges', cluster)} WHERE ${instancesIn(all)}) AS running,
+  pool.host AS pool_host, pool.task AS pool_task, pool.size AS pool_size
+FROM (SELECT hostName() AS host, sumIf(value, metric = 'BackgroundMergesAndMutationsPoolTask') AS task, sumIf(value, metric = 'BackgroundMergesAndMutationsPoolSize') AS size
+  FROM ${table('metrics', cluster)} WHERE ${hostsIn(all)} GROUP BY host ORDER BY task DESC, host LIMIT 1) AS pool`, 'mergeState');
+}
+
+/** Largest active parts of one size group. */
+export function groupPartsQuery(instances: Scope[], group: number) {
+  const cluster = clusterOf(instances);
+  return tagged(`SELECT hostName() AS host, name, partition_id, bytes_on_disk AS bytes, rows, level, toUnixTimestamp(modification_time) * 1000 AS modified_ms
+FROM ${table('parts', cluster)} WHERE active AND ${instancesIn(instances)} AND ${sizeGroup('level', 'bytes_on_disk')} = ${Math.trunc(group)}
+ORDER BY bytes_on_disk DESC LIMIT 10`, 'groupParts');
+}

@@ -1,0 +1,104 @@
+import { GROUPS, type Row, type Scope } from '../part-lifecycle/model';
+import { instanceKey, type StorageGroup } from '../part-lifecycle/topology';
+
+export { GROUPS };
+export const num = (value: unknown): number => Number(value ?? 0);
+
+/** 'all' = one replica per storage group (replicas hold copies); otherwise one group, on the chosen replica. */
+export interface FlowScope { group: 'all' | string; replica: string | null }
+export function selectInstances(groups: StorageGroup[], scope: FlowScope): Scope[] {
+  if (scope.group === 'all') return groups.flatMap(group => group.instances.slice(0, 1));
+  const group = groups.find(item => item.key === scope.group);
+  if (!group) return [];
+  return [group.instances.find(instance => instanceKey(instance) === scope.replica) ?? group.instances[0]];
+}
+
+/** All replicas of each selected instance's shard, itself included. */
+export function selectPeers(groups: StorageGroup[], instances: Scope[]): Scope[][] {
+  return instances.map(instance => groups.find(group => group.instances.some(item => instanceKey(item) === instanceKey(instance)))?.instances ?? [instance]);
+}
+
+export interface Transition { from: number; to: number; merges: number; failed: number; exception: string; firstFailedMs: number | null }
+export interface Limits { host: string; partition: string; total: number; groups: number[]; delay: number; throw: number }
+export interface FlowData {
+  minutes: number[];
+  /** Active parts at the end of each minute, per group: groups[minute][group]. */
+  history: number[][] | null;
+  current: { parts: number; bytes: number }[] | null;
+  rates: { newParts: number; downloaded: number; removed: number; failed: number; insertedParts: number }[] | null;
+  inserts: { inserts: number; delayed: number; rejected: number }[] | null;
+  reads: { queries: number; p95Parts: number; p95Ms: number }[] | null;
+  readsNow: { queries: number; p95Parts: number; p95Ms: number } | null;
+  readsPrevious: { queries: number; p95Parts: number; p95Ms: number } | null;
+  transitions: Transition[] | null;
+  limits: Limits | null;
+  merging: { running: number; poolHost: string; poolTask: number; poolSize: number } | null;
+  errors: Record<string, string>;
+}
+
+export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, merging: null, errors });
+
+export function mapHistory(rows: Row[]): { minutes: number[]; history: number[][] } {
+  const minutes = [...new Set(rows.map(row => num(row.minute_ms)))].sort((a, b) => a - b);
+  const index = new Map(minutes.map((minute, i) => [minute, i]));
+  const history = minutes.map(() => GROUPS.map(() => 0));
+  for (const row of rows) history[index.get(num(row.minute_ms))!][num(row.grp)] = num(row.parts);
+  return { minutes, history };
+}
+export const mapCurrent = (rows: Row[]) => GROUPS.map((_, g) => {
+  const row = rows.find(item => num(item.grp) === g);
+  return { parts: num(row?.parts), bytes: num(row?.bytes) };
+});
+export const mapRates = (rows: Row[]) => rows.map(row => ({ newParts: num(row.new_parts), downloaded: num(row.downloaded), removed: num(row.removed), failed: num(row.failed), insertedParts: num(row.inserted_parts) }));
+export const mapInserts = (rows: Row[]) => rows.map(row => ({ inserts: num(row.inserts), delayed: num(row.delayed), rejected: num(row.rejected) }));
+export const mapReads = (rows: Row[]) => rows.map(row => ({ queries: num(row.queries), p95Parts: num(row.p95_parts), p95Ms: num(row.p95_ms) }));
+export function mapReadsSummary(rows: Row[]) {
+  const pick = (current: number) => { const row = rows.find(item => num(item.current) === current); return row ? { queries: num(row.queries), p95Parts: num(row.p95_parts), p95Ms: num(row.p95_ms) } : null; };
+  return { readsNow: pick(1), readsPrevious: pick(0) };
+}
+export const mapTransitions = (rows: Row[]): Transition[] => rows.map(row => ({
+  from: num(row.from_grp), to: num(row.to_grp), merges: num(row.merges), failed: num(row.failed_merges),
+  exception: String(row.exception ?? ''), firstFailedMs: num(row.failed_merges) > 0 ? num(row.first_failed_ms) : null,
+}));
+export function mapLimits(rows: Row[]): Limits | null {
+  const row = rows[0];
+  if (!row) return null;
+  return { host: String(row.host), partition: String(row.partition_id), total: num(row.total), groups: (row.groups as unknown[]).map(num), delay: num(row.parts_to_delay_insert), throw: num(row.parts_to_throw_insert) };
+}
+export function mapMerging(rows: Row[]) {
+  const row = rows[0];
+  return row ? { running: num(row.running), poolHost: String(row.pool_host), poolTask: num(row.pool_task), poolSize: num(row.pool_size) } : null;
+}
+
+/** Totals over the interval and per-minute averages for the headline numbers. */
+export function summarize(data: FlowData) {
+  const minutes = Math.max(1, data.minutes.length);
+  const sum = <T,>(rows: T[] | null, pick: (row: T) => number) => rows ? rows.reduce((total, row) => total + pick(row), 0) : null;
+  const added = sum(data.rates, row => row.newParts + row.downloaded), removed = sum(data.rates, row => row.removed);
+  const inserts = sum(data.inserts, row => row.inserts);
+  return {
+    addedPerMinute: added === null ? null : added / minutes,
+    removedPerMinute: removed === null ? null : removed / minutes,
+    newParts: sum(data.rates, row => row.newParts),
+    downloaded: sum(data.rates, row => row.downloaded),
+    insertsPerMinute: inserts === null ? null : inserts / minutes,
+    // Both over all replicas of the counted shards: each insert creates NewPart on the replica that received it.
+    partsPerInsert: inserts && data.rates ? (sum(data.rates, row => row.insertedParts) ?? 0) / inserts : null,
+    delayed: sum(data.inserts, row => row.delayed),
+    rejected: sum(data.inserts, row => row.rejected),
+    failedMerges: sum(data.transitions, row => row.failed),
+    unattributedMerges: sum(data.transitions?.filter(row => row.from < 0) ?? null, row => row.merges + row.failed),
+    totalNow: data.current ? data.current.reduce((total, row) => total + row.parts, 0) : null,
+  };
+}
+
+export type StageState = 'ok' | 'warn' | 'bad';
+/** Measured state per stage. These flag where an observation is; they do not claim a cause. */
+export function stageStates(data: FlowData) {
+  const s = summarize(data);
+  const insert: StageState = (s.rejected ?? 0) > 0 ? 'bad' : (s.delayed ?? 0) > 0 ? 'warn' : 'ok';
+  const pressure = data.limits ? data.limits.total / Math.max(1, data.limits.delay) : 0;
+  const merges: StageState = (s.failedMerges ?? 0) > 0 || pressure >= 1 ? 'bad' : pressure >= .7 || (data.merging && data.merging.poolTask >= data.merging.poolSize) ? 'warn' : 'ok';
+  const select: StageState = data.readsNow && data.readsPrevious && data.readsPrevious.p95Parts > 0 && data.readsNow.p95Parts > data.readsPrevious.p95Parts * 1.5 ? 'warn' : 'ok';
+  return { insert, merges, select };
+}

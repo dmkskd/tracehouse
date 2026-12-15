@@ -1,0 +1,22 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it } from 'vitest';
+import { OperationRecords } from './OperationRecords';
+import type { Operation } from './model';
+afterEach(cleanup);
+it('keeps raw records collapsed, paginates five at a time and labels downloads without fake missing sources', () => {
+  const operations: Operation[] = Array.from({ length: 7 }, (_, index) => ({ name: `p_${index}_${index}_0`, partition: 'p', time: index, duration: 10, bytes: 10, rows: 1, sources: [], sourceGroups: [], workGroup: null, resultGroup: 0, sourceAges: [], kind: 'download', outcome: index === 6 ? 'failed' : 'success', code: index === 6 ? 241 : 0, error: '' }));
+  render(<OperationRecords operations={operations} />);
+  expect(screen.getByText('Operation records (7)').closest('details')).not.toHaveAttribute('open');
+  expect(screen.getByRole('table', { hidden: true })).not.toBeVisible();
+  fireEvent.click(screen.getByText('Operation records (7)'));
+  expect(screen.getByText('1–5 of 7 events')).toBeInTheDocument();
+  expect(screen.getAllByRole('row')).toHaveLength(6);
+  expect(screen.getAllByText('No local merge inputs')).toHaveLength(5);
+  expect(screen.queryByText(/Unattributed/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Next operation records' }));
+  expect(screen.getByText('6–7 of 7 events')).toBeInTheDocument();
+  expect(screen.getAllByRole('row')).toHaveLength(3);
+  fireEvent.change(screen.getByRole('combobox', { name: 'Operation filter' }), { target: { value: 'failed' } });
+  expect(screen.getByText('1–1 of 1 events')).toBeInTheDocument();
+  expect(screen.getAllByRole('row')).toHaveLength(2);
+});
