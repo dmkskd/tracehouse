@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import type { IClickHouseAdapter } from '@tracehouse/core';
 import type { Row, Scope } from '../part-lifecycle/model';
 import { instanceKey } from '../part-lifecycle/topology';
-import { serverNowQuery, currentQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, ratesQuery, readsQuery, transitionsQuery } from './queries';
-import { emptyFlow, mapCurrent, mapHistory, mapInserts, mapLimits, mapMerging, mapRates, mapReads, mapReadsSummary, mapTransitions, type FlowData } from './model';
+import { levelsQuery, serverNowQuery, currentQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, ratesQuery, readsQuery, transitionsQuery } from './queries';
+import { emptyFlow, mapLevels, mapCurrent, mapHistory, mapInserts, mapLimits, mapMerging, mapRates, mapReads, mapReadsSummary, mapTransitions, type FlowData } from './model';
 
 export interface LoadedFlow { key: string; data: FlowData; start: Date; end: Date }
 
@@ -35,12 +35,13 @@ export function usePartFlow(adapter: IClickHouseAdapter | undefined, instances: 
       read('Merges between groups', transitionsQuery(instances, peers, start, end), mapTransitions),
       read('Limits', limitsQuery(peers.flat()), mapLimits),
       read('Merge state', mergeStateQuery(instances, peers), mapMerging),
-    ]).then(([history, current, rates, inserts, readSeries, summary, transitions, limits, merging]) => {
+      read('Levels', levelsQuery(instances), mapLevels),
+    ]).then(([history, current, rates, inserts, readSeries, summary, transitions, limits, merging, levels]) => {
       if (cancelled) return;
       const minuteList = history?.minutes ?? Array.from({ length: minutes }, (_, i) => start.getTime() + (i + 1) * 60000);
       setLoaded({ key, start, end, data: {
         minutes: minuteList, history: history?.history ?? null, current, rates, inserts, reads: readSeries,
-        readsNow: summary?.readsNow ?? null, readsPrevious: summary?.readsPrevious ?? null, transitions, limits, merging, errors,
+        readsNow: summary?.readsNow ?? null, readsPrevious: summary?.readsPrevious ?? null, transitions, limits, levels, merging, errors,
       } });
     });
     })().catch(error => { if (!cancelled) setLoaded({ key, start: new Date(), end: new Date(), data: emptyFlow({ 'Server time': error instanceof Error ? error.message : String(error) }) }); });

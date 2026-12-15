@@ -11,10 +11,17 @@ is imported from `../part-lifecycle/topology`.
 - **Active parts per minute:** worked back from now. Each created part (NewPart, MergeParts, MutatePart, DownloadPart)
   adds one to its group; each merge or mutation source removes one from its group. The interval ends at the server's
   current time, so the last minute matches `system.parts`.
-- **Downloaded merges.** A replica that fetches a merged part logs DownloadPart without sources. The sources come from
-  the MergeParts event with the same part name on another replica of the same shard. Inserted parts can already be
-  level 1 (seen on ReplacingMergeTree here), so level does not identify a merged part.
-- **In / out per minute:** NewPart plus DownloadPart that no merge produced; parts removed by merges = sources − 1.
+- **Downloaded merges and mutations.** A replica that fetches a merged or mutated part logs DownloadPart without
+  sources. The sources come from the MergeParts / MutatePart event with the same part name on another replica of the
+  same shard. Inserted parts can already be level 1 (seen on ReplacingMergeTree here), so level does not identify a
+  merged part.
+- **Drops.** DROP PARTITION and TRUNCATE log RemovePart for the dropped parts at the drop, and create empty covering
+  parts (0 rows) that are never active. Parts with 0 rows are not counted; a RemovePart for a part that no merge or
+  mutation on the shard consumed in the preceding day is subtracted at its time.
+- **Safeguard.** If the history still goes negative (a removal with no logged event), the chart marks every minute up
+  to that point as unknown instead of drawing it.
+- **In / out per minute:** NewPart plus DownloadPart that no merge or mutation produced; parts removed by merges =
+  sources − 1; dropped parts separately.
 - **Inserts, SELECT, limits, failed merges, merge pool:** every replica of the counted shards. Limits use the busiest
   partition on any of them and the table's own `parts_to_delay_insert` / `parts_to_throw_insert`, else the server default.
 
@@ -26,8 +33,9 @@ is imported from `../part-lifecycle/topology`.
       npx vitest run src/features/part-flow
 
 It checks that history ends at the current counts, never goes negative, and that the change in total active parts
-equals parts added minus parts removed (conservation). Passes on the 4-node 26.9 dev cluster for synthetic_data,
-nyc_taxi, uk_price_paid and replacing_test.
+equals parts added minus parts removed by merges or drops (conservation). Passes on the 4-node 26.9 dev cluster for
+synthetic_data, nyc_taxi, uk_price_paid, replacing_test and web_analytics, and on a 26.11 scratch table with inserts,
+merges, DROP PARTITION and TRUNCATE.
 
 ## Open points
 
@@ -36,6 +44,7 @@ nyc_taxi, uk_price_paid and replacing_test.
   1,717 queries, is lower for 419 and higher for 84.
 - **Sources older than 8 days** have no size; their merges count as "unknown source size" and their removals are not
   placed in a group.
-- **Mutations fetched by a replica** (DownloadPart of a mutated part) add a part without removing its source.
-- **DROP PARTITION, TRUNCATE and TTL part drops** remove parts without a merge event and are not subtracted.
+- **Drop timing.** A drop is placed at its RemovePart time. TTL part drops (`ttl_only_drop_parts`) are expected to
+  follow the same path but have not been observed in a test.
+- **Replicated DROP PARTITION** has been tested on a single node only.
 - **"Pick a time"** and a rule for which stage is the cause are not built.

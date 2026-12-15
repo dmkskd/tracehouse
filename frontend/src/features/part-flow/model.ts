@@ -25,18 +25,21 @@ export interface FlowData {
   /** Active parts at the end of each minute, per group: groups[minute][group]. */
   history: number[][] | null;
   current: { parts: number; bytes: number }[] | null;
-  rates: { newParts: number; downloaded: number; removed: number; failed: number; insertedParts: number }[] | null;
+  rates: { newParts: number; downloaded: number; removed: number; failed: number; insertedParts: number; dropped: number; merges: number; mergedParts: number }[] | null;
   inserts: { inserts: number; delayed: number; rejected: number }[] | null;
   reads: { queries: number; p95Parts: number; p95Ms: number }[] | null;
   readsNow: { queries: number; p95Parts: number; p95Ms: number } | null;
   readsPrevious: { queries: number; p95Parts: number; p95Ms: number } | null;
   transitions: Transition[] | null;
   limits: Limits | null;
+  /** Active parts per merge level in each size group: levels[group] = [{ level, parts }]. */
+  levels: { level: number; parts: number }[][] | null;
   merging: { running: number; poolHost: string; poolTask: number; poolSize: number } | null;
   errors: Record<string, string>;
 }
 
-export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, merging: null, errors });
+export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, levels: null, merging: null, errors });
+export const mapLevels = (rows: Row[]) => GROUPS.map((_, g) => rows.filter(row => num(row.grp) === g).map(row => ({ level: num(row.level), parts: num(row.parts) })));
 
 export function mapHistory(rows: Row[]): { minutes: number[]; history: number[][] } {
   const minutes = [...new Set(rows.map(row => num(row.minute_ms)))].sort((a, b) => a - b);
@@ -45,11 +48,25 @@ export function mapHistory(rows: Row[]): { minutes: number[]; history: number[][
   for (const row of rows) history[index.get(num(row.minute_ms))!][num(row.grp)] = num(row.parts);
   return { minutes, history };
 }
+/**
+ * Index of the first minute from which the reconstruction is consistent. A negative count means parts left without a
+ * logged event (for example removed on another path); every earlier minute is then unknown.
+ */
+export function firstConsistentMinute(history: number[][]): number {
+  for (let i = history.length - 1; i >= 0; i--) if (history[i].some(count => count < 0)) return i + 1;
+  return 0;
+}
+/** Axis ticks 0, step, 2·step with step a 1/2/2.5/5 multiple, so the top tick is at or above the peak. */
+export function axisTicks(peak: number): number[] {
+  const raw = Math.max(peak, 1) / 2, power = 10 ** Math.floor(Math.log10(raw)), m = raw / power;
+  const step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * power;
+  return [0, step, 2 * step];
+}
 export const mapCurrent = (rows: Row[]) => GROUPS.map((_, g) => {
   const row = rows.find(item => num(item.grp) === g);
   return { parts: num(row?.parts), bytes: num(row?.bytes) };
 });
-export const mapRates = (rows: Row[]) => rows.map(row => ({ newParts: num(row.new_parts), downloaded: num(row.downloaded), removed: num(row.removed), failed: num(row.failed), insertedParts: num(row.inserted_parts) }));
+export const mapRates = (rows: Row[]) => rows.map(row => ({ newParts: num(row.new_parts), downloaded: num(row.downloaded), removed: num(row.removed), failed: num(row.failed), insertedParts: num(row.inserted_parts), dropped: num(row.dropped), merges: num(row.merges), mergedParts: num(row.merged_parts) }));
 export const mapInserts = (rows: Row[]) => rows.map(row => ({ inserts: num(row.inserts), delayed: num(row.delayed), rejected: num(row.rejected) }));
 export const mapReads = (rows: Row[]) => rows.map(row => ({ queries: num(row.queries), p95Parts: num(row.p95_parts), p95Ms: num(row.p95_ms) }));
 export function mapReadsSummary(rows: Row[]) {
@@ -79,6 +96,9 @@ export function summarize(data: FlowData) {
   return {
     addedPerMinute: added === null ? null : added / minutes,
     removedPerMinute: removed === null ? null : removed / minutes,
+    merges: sum(data.rates, row => row.merges),
+    mergedParts: sum(data.rates, row => row.mergedParts),
+    dropped: sum(data.rates, row => row.dropped),
     newParts: sum(data.rates, row => row.newParts),
     downloaded: sum(data.rates, row => row.downloaded),
     insertsPerMinute: inserts === null ? null : inserts / minutes,

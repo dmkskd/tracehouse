@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { IClickHouseAdapter } from '@tracehouse/core';
 import { selectInstances, selectPeers } from './model';
 import { loadCatalog, logicalTables, resolveTopology, type StorageGroup } from '../part-lifecycle/topology';
-import { serverNowQuery, currentQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, ratesQuery, readsQuery, transitionsQuery } from './queries';
+import { activeAtQuery, serverNowQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, ratesQuery, readsQuery, transitionsQuery } from './queries';
 import type { Scope } from '../part-lifecycle/model';
 
 // Opt in with a reachable server holding a busy MergeTree table, for example:
@@ -40,7 +40,7 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
 
   it('ends the reconstructed history at the current per-group counts', async () => {
     const scope = await discover();
-    const [current, history] = await Promise.all([run(currentQuery(scope)), run(historyQuery(scope, peers(), start, end))]);
+    const [current, history] = await Promise.all([run(activeAtQuery(scope, end)), run(historyQuery(scope, peers(), start, end))]);
     const last = Math.max(...history.map(row => Number(row.minute_ms)));
     for (const row of current) {
       const final = history.find(h => Number(h.grp) === Number(row.grp) && Number(h.minute_ms) === last);
@@ -51,7 +51,7 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
     const rates = await run(ratesQuery(scope, peers(), start, end));
     const minutes = [...new Set(history.map(row => Number(row.minute_ms)))].sort((a, b) => a - b);
     const total = (minute: number) => history.filter(row => Number(row.minute_ms) === minute).reduce((sum, row) => sum + Number(row.parts), 0);
-    const flow = rates.filter(row => Number(row.minute_ms) > minutes[0]).reduce((sum, row) => sum + Number(row.new_parts) + Number(row.downloaded) - Number(row.removed), 0);
+    const flow = rates.filter(row => Number(row.minute_ms) > minutes[0]).reduce((sum, row) => sum + Number(row.new_parts) + Number(row.downloaded) - Number(row.removed) - Number(row.dropped), 0);
     expect(total(minutes[minutes.length - 1]) - total(minutes[0])).toBe(flow);
     const negative = history.filter(row => Number(row.parts) < 0);
     expect(negative, `negative reconstructed counts: ${JSON.stringify(negative.slice(0, 5))}`).toEqual([]);
@@ -63,6 +63,8 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
     const [rates, inserts, series, summary] = await Promise.all([run(ratesQuery(scope, peers(), start, end)), run(insertsQuery(peers(), start, end)), run(reads.series), run(reads.summary)]);
     for (const rows of [rates, inserts, series]) expect(rows).toHaveLength(60);
     expect(rates.reduce((sum, row) => sum + Number(row.new_parts) + Number(row.downloaded), 0)).toBeGreaterThan(0);
+    // Every merge counted has at least one source part on the instance.
+    expect(rates.reduce((sum, row) => sum + Number(row.merged_parts) - Number(row.merges), 0)).toBeGreaterThanOrEqual(0);
     expect(summary.length).toBeLessThanOrEqual(2);
   }, 60000);
 

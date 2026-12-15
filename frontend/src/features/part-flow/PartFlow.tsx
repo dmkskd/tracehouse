@@ -32,6 +32,7 @@ const page = css`
   .detail th { color: var(--text-muted); font-weight: 500; }
   .err { color: #c64c59; overflow-wrap: anywhere; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .flow-card:hover .flow-card-frame, .flow-card:focus-visible .flow-card-frame { stroke: #417cdf; stroke-width: 2; }
 `;
 
 export default function PartFlow() {
@@ -77,7 +78,9 @@ export default function PartFlow() {
   const finding = (() => {
     if (!flow || !summary) return null;
     const { limits } = flow.data;
-    const parts = [`+${(summary.addedPerMinute ?? 0).toFixed(1)}/min new parts`, `−${(summary.removedPerMinute ?? 0).toFixed(1)}/min removed by merges`];
+    const per = (v: number | null) => ((v ?? 0) / Math.max(1, flow.data.minutes.length)).toFixed(1);
+    const parts = [`+${(summary.addedPerMinute ?? 0).toFixed(1)}/min new parts`, `${per(summary.merges)} merges/min: ${per(summary.mergedParts)} → ${per(summary.merges)} parts (−${(summary.removedPerMinute ?? 0).toFixed(1)}/min)`];
+    if (summary.dropped) parts.push(`${countLabel(summary.dropped)} parts dropped`);
     if (summary.failedMerges) parts.push(`${countLabel(summary.failedMerges)} failed merges`);
     if (summary.delayed || summary.rejected) parts.push(`${countLabel(summary.delayed ?? 0)} delayed · ${countLabel(summary.rejected ?? 0)} rejected inserts`);
     if (limits) parts.push(`busiest partition ${countLabel(limits.total)} active parts (parts_to_delay_insert ${countLabel(limits.delay)})`);
@@ -93,7 +96,7 @@ export default function PartFlow() {
       </select></label>
       <span style={{ marginLeft: 12 }}>Window</span>
       {WINDOWS.map(([value, label]) => <button key={value} aria-pressed={minutes === value} onClick={() => setMinutes(value)}>{label}</button>)}
-      <span className="muted">ending now</span>
+      <span className="muted" title="part_log is written in batches; ending 15 s back keeps it complete">ending 15 s ago</span>
       <button onClick={() => setRevision(value => value + 1)} disabled={loading}>Refresh</button>
       {flow && <span className="muted">{flow.start.toLocaleString()} → {flow.end.toLocaleTimeString()} · every chart, count and arrow uses this interval</span>}
     </div>
@@ -134,7 +137,7 @@ export default function PartFlow() {
               {!groupParts.rows?.length && <tr><td colSpan={7} className="muted">No active parts in this group</td></tr>}</tbody></table>}
       </section>}
       <div className="strip">
-        <div><b style={{ color: '#278d81' }}>−{(summary?.removedPerMinute ?? 0).toFixed(1)}</b><span>parts removed by merges / min</span></div>
+        <div><b style={{ color: '#278d81' }}>−{(summary?.removedPerMinute ?? 0).toFixed(1)}</b><span>active parts / min from merges (MergeParts: merged_from → 1)</span></div>
         <div><b style={{ color: summary?.failedMerges ? '#c64c59' : undefined }}>{summary?.failedMerges === null ? '—' : countLabel(summary?.failedMerges ?? 0)}</b><span>failed merges</span></div>
         <div><b>{flow.data.merging ? countLabel(flow.data.merging.running) : '—'}</b><span>merges running now</span></div>
         <div><b style={{ color: flow.data.merging && flow.data.merging.poolTask >= flow.data.merging.poolSize ? '#a87525' : undefined }}>{flow.data.merging ? `${countLabel(flow.data.merging.poolTask)}/${countLabel(flow.data.merging.poolSize)}` : '—'}</b><span>merge pool in use{flow.data.merging ? ` · busiest server ${flow.data.merging.poolHost}` : ''}</span></div>
