@@ -335,3 +335,11 @@ LEFT JOIN (SELECT arrayJoin(tables) AS name, sum(ProfileEvents['DelayedInserts']
   FROM ${table('query_log', cluster)} WHERE ${range(start, end)} AND query_kind = 'Insert' AND type IN ('QueryFinish', 'ExceptionWhileProcessing')
   GROUP BY name) AS d ON d.name = concat(p.database, '.', p.table)`, 'tables');
 }
+
+/** Partitions (up to 200) by max active parts on any of the instances, with that max and the replica holding it. */
+export function partitionsQuery(instances: Scope[]) {
+  const cluster = clusterOf(instances);
+  return tagged(`SELECT partition_id, max(parts) AS parts, argMax(host, parts) AS host FROM (
+  SELECT hostName() AS host, partition_id, count() AS parts FROM ${table('parts', cluster)} WHERE active AND ${instancesIn(instances)} GROUP BY host, partition_id)
+GROUP BY partition_id ORDER BY parts DESC, partition_id LIMIT 200`, 'partitions');
+}

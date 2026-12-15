@@ -10,12 +10,12 @@ export const flowKey = (instance: FlowInstance) => `${instanceKey(instance)}${in
 
 /**
  * 'all' = one replica per storage group (replicas hold copies); otherwise one group, on the chosen replica.
- * A partition narrows every part_log / system.parts read to that partition_id; it belongs to one replica's limits.
+ * A partition narrows every part_log / system.parts read to that partition_id, in any shard or replica scope.
  */
 export interface FlowScope { group: 'all' | string; replica: string | null; partition?: string | null }
 export function selectInstances(groups: StorageGroup[], scope: FlowScope): FlowInstance[] {
   const narrow = (instance: Scope): FlowInstance => scope.partition ? { ...instance, partition: scope.partition } : instance;
-  if (scope.group === 'all') return groups.flatMap(group => group.instances.slice(0, 1));
+  if (scope.group === 'all') return groups.flatMap(group => group.instances.slice(0, 1).map(narrow));
   const group = groups.find(item => item.key === scope.group);
   if (!group) return [];
   return [narrow(group.instances.find(instance => instanceKey(instance) === scope.replica) ?? group.instances[0])];
@@ -95,6 +95,9 @@ export function mapLimits(rows: Row[]): Limits | null {
 export function mapPartitions(rows: Row[]): Limits[] {
   return rows.map(row => ({ host: String(row.host), partition: String(row.partition_id), total: num(row.total), groups: (row.groups as unknown[]).map(num), delay: num(row.parts_to_delay_insert), throw: num(row.parts_to_throw_insert) }));
 }
+
+/** One read shown in the loading modal. */
+export interface LoadStep { label: string; detail: string; state: 'pending' | 'running' | 'done' | 'error'; ms: number | null }
 
 export type TableState = 'bad' | 'warn' | 'ok';
 export interface TableRow { database: string; table: string; maxParts: number; host: string; partition: string; delay: number; throw: number; newParts: number; failedMerges: number; delayedInserts: number; state: TableState }

@@ -17,10 +17,11 @@ describe('part flow model', () => {
     expect(selectInstances(groups, { group: 'missing', replica: null })).toEqual([]);
   });
 
-  it('narrows the chosen replica and its peers to one partition', () => {
+  it('narrows any scope, and the peers, to one partition', () => {
     const narrowed = selectInstances(groups, { group: 's2', replica: JSON.stringify(['c', 'd', 'app', 'events', 'd']), partition: '202612' });
     expect(narrowed.map(i => [i.host, i.partition])).toEqual([['d', '202612']]);
     expect(selectPeers(groups, narrowed)[0].map(i => [i.host, i.partition])).toEqual([['c', '202612'], ['d', '202612']]);
+    expect(selectInstances(groups, { group: 'all', replica: null, partition: '202612' }).map(i => [i.host, i.partition])).toEqual([['a', '202612'], ['c', '202612']]);
   });
 
   it('ranks tables: failed merges or at parts_to_delay_insert first, then half of it or DelayedInserts', () => {
