@@ -57,7 +57,7 @@ function Spark({ x, y, w, h, values, colour, reference, start, end, hover, onHov
   </g>;
 }
 function Stage({ x, w, title, note, value, state, colour, tip, first, hint }: { x: number; w: number; title: string; note: string; value?: string; state: StageState; colour: string; tip: boolean; first: boolean; hint: string }) {
-  const y = 6, h = 40, c = STATE_COLOUR[state], filled = state === 'bad';
+  const y = 6, h = 40, c = STATE_COLOUR[state], filled = false;
   const d = `M${x},${y} L${x + w - (tip ? 14 : 0)},${y} L${x + w},${y + h / 2} L${x + w - (tip ? 14 : 0)},${y + h} L${x},${y + h} ${first ? '' : `L${x + 14},${y + h / 2}`} Z`;
   const tx = x + (first ? 12 : 24);
   return <g>
@@ -120,15 +120,15 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scope
     {/* Stage strip: measured state of each stage. */}
     <Stage x={20} w={230 - 20 + 14} first tip title={`INSERT · in +${rate(s.addedPerMinute)}/min`} note={s.rejected ? `${countLabel(s.rejected)} rejected inserts` : s.delayed ? `${countLabel(s.delayed)} delayed inserts` : 'no delayed inserts'} state={states.insert} colour={BLUE} hint={insertHint} />
     <Stage x={midL - 6} w={midR - (midL - 6) + 14} tip first={false} title="ACTIVE PARTS · MERGES" value={`out −${rate(s.removedPerMinute)}/min`}
-      note={s.failedMerges ? `${countLabel(s.failedMerges)} failed merges` : limits && limits.total >= limits.delay ? 'over parts_to_delay_insert' : states.merges === 'warn' ? 'close to limit or merge pool full' : 'merges keeping up'} state={states.merges} colour={TEAL} hint={mergeHint} />
+      note={s.failedMerges ? `${countLabel(s.failedMerges)} failed merge${s.failedMerges === 1 ? '' : 's'}` : limits && limits.total >= limits.delay ? 'over parts_to_delay_insert' : states.merges === 'warn' ? 'close to limit or merge pool full' : 'merges keeping up'} state={states.merges} colour={TEAL} hint={mergeHint} />
     <Stage x={selL - 10} w={1220 - (selL - 10)} tip={false} first={false} title="SELECT" note={readsWorse ? 'more parts per query than before' : 'parts per query unchanged'} state={states.select} colour={PURPLE} hint={selectHint} />
 
-    <rect x={midL} y={lane} width={midR - midL} height={laneH} rx={10} fill="rgba(36,50,72,.035)" stroke={states.merges === 'ok' ? 'none' : STATE_COLOUR[states.merges]} strokeWidth={2} />
+    <rect x={midL} y={lane} width={midR - midL} height={laneH} rx={10} fill="rgba(36,50,72,.035)" />
     {/* Limits: max active parts per partition, on one replica. */}
     {limits ? <g>
       <T x={x0} y={by - 7} size={10} fill={MUTED}><title>Max active parts per partition. Limits apply per partition on each replica.</title>{`partition_id ${limits.partition} · ${limits.host}`}</T>
       <rect x={x0} y={by} width={right - x0} height={bh} rx={4} fill="none" stroke={LINE} />
-      {limits.groups.map((count, g) => { const from = limits.groups.slice(0, g).reduce((a, b) => a + b, 0); return <rect key={g} x={lx(from)} y={by} width={Math.max(0, lx(from + count) - lx(from))} height={bh} fill={COLOURS[g]} stroke={failedFrom[g] ? RED : 'none'} strokeWidth={2} />; })}
+      {limits.groups.map((count, g) => { const from = limits.groups.slice(0, g).reduce((a, b) => a + b, 0); return <rect key={g} x={lx(from)} y={by} width={Math.max(0, lx(from + count) - lx(from))} height={bh} fill={COLOURS[g]} />; })}
       {([[limits.delay, 'parts_to_delay_insert', AMBER, 'middle'], [limits.throw, 'parts_to_throw_insert', RED, 'end']] as const).map(([v, name, colour, anchor]) => <g key={name}>
         <line x1={lx(v)} x2={lx(v)} y1={by - 5} y2={by + bh + 5} stroke={colour} strokeWidth={2.5} />
         <T x={lx(v)} y={by + bh + 17} size={10} weight={600} fill={colour} anchor={anchor}>{`${name} ${countLabel(v)}`}</T>
@@ -154,7 +154,7 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scope
       <rect x={cx} y={cy} width={cpx(0) - cx} height={ch} fill="var(--bg-secondary)" opacity={.8} />
       <T x={cx + 8} y={cy + ch / 2} size={10} fill={MUTED}><title>Parts removed without a logged event</title>{`unknown before ${clock(data.minutes[from])}`}</T>
     </g>}
-    {bands.map((d, g) => <path key={g} clipPath={`url(#${id}-chart)`} d={d} fill={COLOURS[g]} opacity={selectedGroup === null || selectedGroup === g ? .92 : .3} stroke={failedFrom[g] ? RED : 'none'} strokeWidth={1.5} />)}
+    {bands.map((d, g) => <path key={g} clipPath={`url(#${id}-chart)`} d={d} fill={COLOURS[g]} opacity={selectedGroup === null || selectedGroup === g ? .92 : .3} stroke="none" />)}
     {!data.history && <T x={cx + cw / 2} y={cy + ch / 2} anchor="middle" fill={MUTED}>Active-part history unavailable</T>}
     {axisTicks(Math.max(1, ...totals)).map(t => <g key={t}>
       <line x1={cx} x2={cx + cw} y1={cpy(t)} y2={cpy(t)} stroke={LINE} strokeDasharray={t === 0 ? undefined : '2 3'} />
@@ -211,14 +211,14 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scope
       const into = jumps.filter(t => t.to === g).map(t => `${countLabel(t.merges)} merges from ${GROUPS[t.from]}`);
       return <g key={name} role="button" tabIndex={0} aria-pressed={sel} aria-label={`${name}: ${sel ? 'close' : 'open'} details`} className="flow-card" style={{ cursor: 'pointer' }} onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }}>
         <title>{`${data.current ? `${bytesLabel(data.current[g].bytes)} · ` : ''}${into.length ? `${into.join(' · ')} · ` : ''}${sel ? 'close details' : 'click for details'}`}</title>
-        <rect className="flow-card-frame" x={x} y={ky} width={kw} height={kh} rx={8} fill={failing ? 'rgba(198,76,89,.07)' : sel ? 'rgba(65,124,223,.08)' : 'var(--bg-secondary)'} stroke={sel ? BLUE : failing ? RED : LINE} strokeWidth={sel || failing ? 2 : 1} />
+        <rect className="flow-card-frame" x={x} y={ky} width={kw} height={kh} rx={8} fill={sel ? 'rgba(65,124,223,.08)' : 'var(--bg-secondary)'} stroke={sel ? BLUE : failing ? RED : LINE} strokeWidth={sel || failing ? 2 : 1} />
         <rect x={x + 10} y={ky + 10} width={24} height={4} rx={2} fill={COLOURS[g]} />
-        <T x={x + 10} y={ky + 30} size={11} weight={600} fill={failing ? RED : TEXT}>{name}</T>
-        <T x={x + 10} y={ky + 56} size={22} weight={600} fill={failing ? RED : TEXT}>{data.current ? countLabel(nowN) : '—'}</T>
-        <T x={x + 10} y={ky + 72} size={10} weight={growing ? 600 : 400} fill={growing ? (failing ? RED : AMBER) : MUTED}>{values.length ? `${delta >= 0 ? '+' : ''}${countLabel(delta)} in window` : ''}</T>
+        <T x={x + 10} y={ky + 30} size={11} weight={600} fill={TEXT}>{name}</T>
+        <T x={x + 10} y={ky + 56} size={22} weight={600} fill={TEXT}>{data.current ? countLabel(nowN) : '—'}</T>
+        <T x={x + 10} y={ky + 72} size={10} weight={growing ? 600 : 400} fill={growing ? AMBER : MUTED}>{values.length ? `${delta >= 0 ? '+' : ''}${countLabel(delta)} in window` : ''}</T>
         {/* Active parts per minute in the window, between the count and the level bars. */}
         {values.length > 1 && (() => { const lo = Math.min(...values, 0), hi = Math.max(...values, lo + 1), sx = x + 70, sw = Math.max(20, hx - 10 - sx);
-          return <path d={`M${values.map((v, i) => `${sx + (i / (values.length - 1)) * sw},${ky + 60 - ((v - lo) / (hi - lo)) * 20}`).join(' L')}`} fill="none" stroke={growing ? (failing ? RED : AMBER) : LINE_COLOURS[g]} strokeWidth={1.5} />; })()}
+          return <path d={`M${values.map((v, i) => `${sx + (i / (values.length - 1)) * sw},${ky + 60 - ((v - lo) / (hi - lo)) * 20}`).join(' L')}`} fill="none" stroke={growing ? AMBER : LINE_COLOURS[g]} strokeWidth={1.5} />; })()}
         {/* Active parts by merge level, right of the count: one bar per level present. */}
         {levels.length > 0 && <g>
           {levels.map((l, i) => { const h = Math.max(2, (l.parts / most) * 26); return <rect key={l.level} x={hx + i * bw} y={hb - h} width={bw - 2} height={h} fill={COLOURS[g]}><title>{`L${l.level}: ${countLabel(l.parts)} active parts`}</title></rect>; })}

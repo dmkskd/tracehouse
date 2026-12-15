@@ -27,7 +27,7 @@ export function selectPeers(groups: StorageGroup[], instances: FlowInstance[]): 
     .map(peer => instance.partition ? { ...peer, partition: instance.partition } : peer));
 }
 
-export interface Transition { from: number; to: number; merges: number; failed: number; exception: string; firstFailedMs: number | null }
+export interface Transition { from: number; to: number; merges: number; failed: number; errorName: string; exception: string; firstFailedMs: number | null }
 export interface Limits { host: string; partition: string; total: number; groups: number[]; delay: number; throw: number }
 export interface FlowData {
   minutes: number[];
@@ -86,7 +86,7 @@ export function mapReadsSummary(rows: Row[]) {
 }
 export const mapTransitions = (rows: Row[]): Transition[] => rows.map(row => ({
   from: num(row.from_grp), to: num(row.to_grp), merges: num(row.merges), failed: num(row.failed_merges),
-  exception: String(row.exception ?? ''), firstFailedMs: num(row.failed_merges) > 0 ? num(row.first_failed_ms) : null,
+  errorName: String(row.error_name ?? ''), exception: String(row.exception ?? ''), firstFailedMs: num(row.failed_merges) > 0 ? num(row.first_failed_ms) : null,
 }));
 export function mapLimits(rows: Row[]): Limits | null {
   return mapPartitions(rows)[0] ?? null;
@@ -97,7 +97,7 @@ export function mapPartitions(rows: Row[]): Limits[] {
 }
 
 /** One read shown in the loading modal. */
-export interface LoadStep { label: string; detail: string; state: 'pending' | 'running' | 'done' | 'error'; ms: number | null }
+export interface LoadStep { label: string; detail: string; state: 'pending' | 'running' | 'done' | 'error'; ms: number | null; startedAt?: number }
 
 export type TableState = 'bad' | 'warn' | 'ok';
 export interface TableRow { database: string; table: string; maxParts: number; host: string; partition: string; delay: number; throw: number; newParts: number; failedMerges: number; delayedInserts: number; state: TableState }

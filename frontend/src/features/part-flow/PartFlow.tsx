@@ -126,6 +126,7 @@ export default function PartFlow() {
         {replicas.length > 1 && <><span className="sep" /><div className={segmentsStyle} role="group" aria-label="Replica">
           {replicas.map(instance => <button key={instanceKey(instance)} aria-pressed={counted.has(instanceKey(instance))} title={`${instance.host}${parts(instance.host) ? ` · ${parts(instance.host)}` : ''}${counted.has(instanceKey(instance)) ? ' · counted' : ''}`} onClick={() => pickReplica(instance)}>{instance.host.slice(prefix.length) || instance.host}</button>)}
         </div></>}
+        {partitionList?.error && <><span className="sep" /><span className="err" title={partitionList.error}>partitions: query failed</span></>}
         {shown.length > 0 && <><span className="sep" /><PartitionPicker options={shown} value={scope.partition ?? null} onChange={partition => setScope({ ...scope, partition })} /></>}
       </div>;
   })() : null;
@@ -168,7 +169,7 @@ export default function PartFlow() {
           <div><b>{countLabel((flow.data.transitions ?? []).filter(t => t.from === selectedGroup).reduce((sum, t) => sum + t.merges, 0))}</b><span>merges from this group</span></div>
         </div>
         {(flow.data.transitions ?? []).filter(t => t.from === selectedGroup && t.failed > 0).map((t, i) =>
-          <p key={i} className="err"><b>{countLabel(t.failed)} failed merges</b>{t.firstFailedMs ? ` since ${new Date(t.firstFailedMs).toLocaleTimeString()}` : ''}: <span className="mono">{t.exception}</span></p>)}
+          <p key={i} className="err" title={t.exception}><b>{countLabel(t.failed)} failed merge{t.failed === 1 ? '' : 's'}</b>{t.firstFailedMs ? ` since ${new Date(t.firstFailedMs).toLocaleTimeString()}` : ''} · <span className="mono">{t.errorName}</span></p>)}
         {!groupParts ? <p className="muted">Loading largest parts…</p> : groupParts.error ? <p className="err">{groupParts.error}</p> :
           <table><thead><tr><th>Largest active parts</th><th>Host</th><th>Partition</th><th>Size</th><th>Rows</th><th>Level</th><th>Modified</th></tr></thead>
             <tbody>{(groupParts.rows ?? []).map(row => <tr key={`${row.host}-${row.name}`}><td className="mono">{String(row.name)}</td><td>{String(row.host)}</td><td>{String(row.partition_id)}</td><td>{bytesLabel(num(row.bytes))}</td><td>{countLabel(num(row.rows))}</td><td>{num(row.level)}</td><td>{new Date(num(row.modified_ms)).toLocaleString()}</td></tr>)}

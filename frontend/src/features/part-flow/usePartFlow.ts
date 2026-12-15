@@ -32,9 +32,10 @@ export function usePartFlow(adapter: IClickHouseAdapter | undefined, instances: 
     let cancelled = false;
     const errors: Record<string, string> = {};
     const mark = (name: string, state: LoadStep['state'], ms: number | null = null) => {
+      const startedAt = state === 'running' ? performance.now() : undefined;
       if (!cancelled) setProgress(current => {
         const steps = current?.key === key ? current.steps : pendingSteps();
-        return { key, steps: { ...steps, [name]: { ...steps[name], state, ms } } };
+        return { key, steps: { ...steps, [name]: { ...steps[name], state, ms, startedAt } } };
       });
     };
     const read = async <T,>(name: string, sql: Parameters<IClickHouseAdapter['executeQuery']>[0], map: (rows: Row[]) => T): Promise<T | null> => {

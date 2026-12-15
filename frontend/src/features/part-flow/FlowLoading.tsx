@@ -12,6 +12,9 @@ const MARKER = { done: ['✓', 'var(--color-success)'], error: ['✕', '#c64c59'
 export function FlowLoading({ title, steps }: { title: string; steps: LoadStep[] }) {
   const [visible, setVisible] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setVisible(true), SHOW_AFTER_MS); return () => clearTimeout(timer); }, []);
+  // Running reads show their elapsed seconds, ticking.
+  const [now, setNow] = useState(() => performance.now());
+  useEffect(() => { const timer = setInterval(() => setNow(performance.now()), 100); return () => clearInterval(timer); }, []);
   if (!visible) return null;
   return <ModalWrapper isOpen onClose={noop} maxWidth={480} height="auto" backdropBackground="rgba(0, 0, 0, 0.45)" backdropBlur={2} ariaLabel={title}>
     <div style={{ padding: '20px 24px' }}>
@@ -23,7 +26,7 @@ export function FlowLoading({ title, steps }: { title: string; steps: LoadStep[]
             <span style={{ fontSize: 12, color: 'var(--text-primary)' }}>{step.label}</span>
             <span style={{ fontSize: 11, color: 'var(--text-tertiary)', marginLeft: 8 }}>{step.detail}</span>
           </span>
-          <span style={{ fontSize: 11, color: 'var(--text-tertiary)', fontFamily: 'monospace' }}>{step.ms !== null ? `${(step.ms / 1000).toFixed(1)}s` : ''}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-tertiary)', fontFamily: 'monospace' }}>{step.ms !== null ? `${(step.ms / 1000).toFixed(1)}s` : step.state === 'running' && step.startedAt !== undefined ? `${(Math.max(0, now - step.startedAt) / 1000).toFixed(1)}s` : ''}</span>
         </li>)}
       </ol>
     </div>

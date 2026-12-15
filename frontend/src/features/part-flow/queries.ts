@@ -198,7 +198,8 @@ SELECT toUnixTimestamp(minute) * 1000 AS minute_ms, new_parts, downloaded, remov
 /** Merges between size groups: largest source part's group → result group. from_grp = -1 when a source size is unknown. */
 export function transitionsQuery(instances: Scope[], peers: Scope[][], start: Date, end: Date) {
   return tagged(`${ctes(instances, peers, start, end)}
-SELECT from_grp, to_grp, countIf(error = 0) AS merges, countIf(error != 0) AS failed_merges, anyIf(exception, error != 0) AS exception,
+SELECT from_grp, to_grp, countIf(error = 0) AS merges, countIf(error != 0) AS failed_merges, errorCodeToName(toUInt32(anyIf(error, error != 0))) AS error_name,
+  trim(TRAILING ' ,' FROM splitByString(' Stack trace', anyIf(exception, error != 0))[1]) AS exception,
   toUnixTimestamp(minIf(event_time, error != 0)) * 1000 AS first_failed_ms
 FROM (
   SELECT m.event_time AS event_time, m.error AS error, any(m.exception) AS exception,
@@ -339,7 +340,7 @@ LEFT JOIN (SELECT arrayJoin(tables) AS name, sum(ProfileEvents['DelayedInserts']
 /** Partitions (up to 200) by max active parts on any of the instances, with that max and the replica holding it. */
 export function partitionsQuery(instances: Scope[]) {
   const cluster = clusterOf(instances);
-  return tagged(`SELECT partition_id, max(parts) AS parts, argMax(host, parts) AS host FROM (
-  SELECT hostName() AS host, partition_id, count() AS parts FROM ${table('parts', cluster)} WHERE active AND ${instancesIn(instances)} GROUP BY host, partition_id)
+  return tagged(`SELECT partition_id, max(host_parts) AS parts, argMax(host, host_parts) AS host FROM (
+  SELECT hostName() AS host, partition_id, count() AS host_parts FROM ${table('parts', cluster)} WHERE active AND ${instancesIn(instances)} GROUP BY host, partition_id)
 GROUP BY partition_id ORDER BY parts DESC, partition_id LIMIT 200`, 'partitions');
 }
