@@ -42,11 +42,30 @@ WHERE ${where} AND event_date >= toDate(${at(t - 8 * day)}) AND event_time <= ${
         AND event_type IN ('MergeParts', 'MutatePart'))))`, 'snapshotEvents');
 }
 
-export function snapshotPartsQuery(instances: PartFlowScope[]) {
+const MiB = 1024 * 1024;
+/**
+ * system.parts of every replica and partition, `parts` per row. Active parts with rows, modified by `end` and not created
+ * in the interval are counted per host, partition_id, level and size group, with name '' (a table can hold hundreds of
+ * thousands of them). Other parts have one row each: inactive parts, parts with 0 rows or modified after `end`, and parts
+ * with a creation event in (start, end].
+ * size_group: L0 = level 0, then bytes_on_disk < 10 MiB, < 100 MiB, < 1 GiB, < 10 GiB, ≥ 10 GiB.
+ */
+export function snapshotPartsQuery(instances: PartFlowScope[], start: Date, end: Date) {
   const { from, where } = source(instances);
-  return tagged(`SELECT hostName() AS host, database, table, partition_id, name, bytes_on_disk AS bytes, rows, level, active,
-  toUnixTimestamp(modification_time) * 1000 AS modified_ms, toUnixTimestamp(remove_time) * 1000 AS removed_ms
-FROM ${from('parts')} WHERE ${where}`, 'snapshotParts');
+  const at = (ms: number) => utcDateTimeLiteral(new Date(ms));
+  const created = `(hostName(), database, table, name) GLOBAL IN (
+      SELECT hostName(), database, table, part_name FROM ${from('part_log')}
+      WHERE ${where} AND event_date >= toDate(${at(start.getTime() - day)}) AND event_time > ${at(start.getTime())} AND event_time <= ${at(end.getTime())}
+        AND error = 0 AND event_type IN ('NewPart', 'MergeParts', 'MutatePart', 'DownloadPart'))`;
+  return tagged(`SELECT host, database, table, partition_id, part_name AS name, sum(bytes_on_disk) AS bytes, sum(rows) AS rows, level, active, size_group,
+  count() AS parts, max(modified_ms) AS modified_ms, max(removed_ms) AS removed_ms
+FROM (
+  SELECT hostName() AS host, database, table, partition_id, bytes_on_disk, rows, level, active,
+    multiIf(level = 0, 0, bytes_on_disk < ${10 * MiB}, 1, bytes_on_disk < ${100 * MiB}, 2, bytes_on_disk < ${1024 * MiB}, 3, bytes_on_disk < ${10240 * MiB}, 4, 5) AS size_group,
+    toUnixTimestamp(modification_time) * 1000 AS modified_ms, toUnixTimestamp(remove_time) * 1000 AS removed_ms,
+    if(NOT active OR rows = 0 OR modification_time > ${at(end.getTime())} OR ${created}, name, '') AS part_name
+  FROM ${from('parts')} WHERE ${where})
+GROUP BY host, database, table, partition_id, part_name, level, active, size_group`, 'snapshotParts');
 }
 
 /** Lossless histogram for exact weighted p95 after selecting hosts. Query logs do not identify partitions. */

@@ -1,4 +1,4 @@
-import type { FlowData, FlowInstance, Limits, PartFlowRow as Row, PartFlowScope, StorageGroup, Transition } from '../../types/part-flow.js';
+import type { FlowData, FlowInstance, HostLoad, Limits, PartFlowRow as Row, PartFlowScope, PartitionOption, StorageGroup, Transition } from '../../types/part-flow.js';
 import { GROUPS, num } from './model.js';
 
 export interface FlowSnapshot {
@@ -19,12 +19,16 @@ const group = (l: number, bytes: number) => l === 0 ? 0 : bytes < 10 * 1024 ** 2
 const created = new Set(['NewPart', 'MergeParts', 'MutatePart', 'DownloadPart']);
 const replaces = (r: Row) => r.kind === 'MergeParts' || r.kind === 'MutatePart';
 const sources = (r: Row) => (r.merged_from ?? []) as string[];
+/** Rows of the parts query: one part, or (name '') a count of parts. */
+const weight = (p: Row) => p.parts === undefined ? 1 : num(p.parts);
+const unpartitioned = (instances: FlowInstance[]) => instances.map(i => ({ ...i, partition: undefined }));
 const inScope = (instances: FlowInstance[]) => {
   const keys = new Set(instances.map(instanceId)), partition = instances[0]?.partition;
   return (r: Row) => keys.has(instanceId(r)) && (partition === undefined || r.partition_id === partition);
 };
 
-interface Life { grp: number; born?: number; died?: number; alive: boolean }
+/** One part's lifetime, or `n` parts active through the whole interval. */
+interface Life { grp: number; born?: number; died?: number; alive: boolean; n?: number; row?: Row }
 /** Reconstruct each second jointly before taking minute extrema; per-partition extrema cannot be added. Ties keep the earliest state. */
 export function snapshotHistory(lives: Iterable<Life>, minutes: number[]) {
   const changes = new Map<number, number[]>(), before = minutes[0] / 1000 - 1;
@@ -33,8 +37,8 @@ export function snapshotHistory(lives: Iterable<Life>, minutes: number[]) {
     values[grp] += delta; changes.set(t, values);
   };
   for (const p of lives) if (p.grp >= 0 && (p.died !== undefined || p.alive)) {
-    change(p.born ?? 0, p.grp, 1);
-    if (p.died !== undefined) change(p.died, p.grp, -1);
+    change(p.born ?? 0, p.grp, p.n ?? 1);
+    if (p.died !== undefined) change(p.died, p.grp, -(p.n ?? 1));
   }
   const sorted = [...changes].sort(([a], [b]) => a - b);
   const out: NonNullable<FlowData['history']> = { avg: [], max: [], min: [] };
@@ -73,26 +77,31 @@ function querySummary(rows: Row[]) {
   return { queries, p95Ms: percentile('duration', rows), p95Parts: percentile('selected_parts', rows.filter(r => num(r.has_selected_parts))) };
 }
 
-export function snapshotHostParts(snapshot: FlowSnapshot): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const p of snapshot.parts ?? []) if (num(p.active)) out.set(String(p.host), (out.get(String(p.host)) ?? 0) + 1);
-  return out;
+/** A table's parts_to_delay_insert / parts_to_throw_insert on a host: its own setting, else the server default. */
+function limitOf(meta: FlowSnapshot['metadata'], r: { host?: unknown; database?: unknown; table?: unknown }, name: string) {
+  const definition = String(meta?.tables.find(t => instanceId(t) === instanceId(r))?.engine_full ?? '');
+  return num(definition.match(new RegExp(`[^_a-z]${name} = ([0-9]+)`))?.[1]) || num(meta?.settings.find(row => row.host === r.host && row.name === name)?.value);
 }
-export function snapshotPartitions(snapshot: FlowSnapshot, instances: FlowInstance[]) {
-  const counts = new Map<string, { partition: string; host: string; parts: number }>();
-  const match = inScope(instances.map(i => ({ ...i, partition: undefined })));
-  for (const p of snapshot.parts ?? []) if (num(p.active) && match(p)) {
-    const key = id(p.host, p.database, p.table, p.partition_id), item = counts.get(key) ?? { partition: String(p.partition_id), host: String(p.host), parts: 0 };
-    item.parts++; counts.set(key, item);
+
+/** Per host and per storage group: active parts, and max active parts per partition (the replica holding it, for a group) against its limits. */
+export function snapshotLoad(snapshot: FlowSnapshot, groups: StorageGroup[]): { hosts: Map<string, HostLoad>; shards: Map<string, HostLoad> } {
+  const perPartition = new Map<string, { row: Row; parts: number }>(), hosts = new Map<string, HostLoad>();
+  for (const p of snapshot.parts ?? []) if (num(p.active)) {
+    const key = id(p.host, p.database, p.table, p.partition_id), item = perPartition.get(key) ?? { row: p, parts: 0 };
+    item.parts += weight(p); perPartition.set(key, item);
   }
-  const best = new Map<string, { partition: string; host: string; parts: number }>();
-  for (const row of counts.values()) if (row.parts > (best.get(row.partition)?.parts ?? -1)) best.set(row.partition, row);
-  return [...best.values()].sort((a, b) => b.parts - a.parts || a.partition.localeCompare(b.partition));
-}
-export function snapshotGroupParts(snapshot: FlowSnapshot, instances: FlowInstance[], grp: number): Row[] {
-  const match = inScope(instances);
-  return (snapshot.parts ?? []).filter(p => num(p.active) && match(p) && group(num(p.level), num(p.bytes)) === grp)
-    .sort((a, b) => num(b.bytes) - num(a.bytes)).slice(0, 10);
+  for (const { row, parts } of perPartition.values()) {
+    const host = String(row.host), load = hosts.get(host) ?? { host, parts: 0, maxParts: 0, partition: '', delay: limitOf(snapshot.metadata, row, 'parts_to_delay_insert'), throw: limitOf(snapshot.metadata, row, 'parts_to_throw_insert') };
+    load.parts += parts;
+    if (parts > load.maxParts || (parts === load.maxParts && String(row.partition_id) < load.partition)) { load.maxParts = parts; load.partition = String(row.partition_id); }
+    hosts.set(host, load);
+  }
+  const shards = new Map<string, HostLoad>();
+  for (const group of groups) {
+    const loads = group.instances.map(i => hosts.get(i.host)).filter((l): l is HostLoad => !!l);
+    if (loads.length) shards.set(group.key, loads.reduce((best, l) => l.maxParts > best.maxParts ? l : best));
+  }
+  return { hosts, shards };
 }
 
 /** Pure projection: no adapter access. A snapshot covers all table replicas and partitions. */
@@ -100,6 +109,9 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
   const start = snapshot.start.getTime(), end = snapshot.end.getTime();
   const minutes = Array.from({ length: Math.round((end - start) / 60000) }, (_, i) => Math.floor(start / 60000) * 60000 + (i + 1) * 60000);
   const match = inScope(instances), peerMatch = inScope(peers.flat()), limitMatch = inScope(limitsOn);
+  // Lifetimes and partition stats cover every partition of the counted replicas; the partition, if any, filters them after.
+  const tableMatch = inScope(unpartitioned(instances)), partition = instances[0]?.partition;
+  const inPartition = (r: { partition_id?: unknown }) => partition === undefined || r.partition_id === partition;
   // Table level, like the INSERT queries it is divided by (query_log has no partition_id).
   const peerTableMatch = inScope(peers.flat().map(i => ({ ...i, partition: undefined })));
   const shardByInstance = new Map(groups.flatMap((g, s) => g.instances.map(i => [instanceId(i), s] as const)));
@@ -116,7 +128,7 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
       if (num(e.time_ms) > start - 86400000) for (const src of sources(e)) consumed.add(shardKey(e, src));
     }
   }
-  for (const p of parts) { if (!sizes.has(shardKey(p))) sizes.set(shardKey(p), num(p.bytes)); present.add(partId(p)); }
+  for (const p of parts) if (p.name) { if (!sizes.has(shardKey(p))) sizes.set(shardKey(p), num(p.bytes)); present.add(partId(p)); }
   const sourceGroup = (r: Row, src: string) => {
     const l = level(src, r.partition_id), bytes = sizes.get(shardKey(r, src)) ?? 0;
     return l === 0 ? 0 : bytes > 0 ? group(l, bytes) : -1;
@@ -125,11 +137,21 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
   const at = (ms: number) => rates[Math.floor(ms / 60000) - minutes[0] / 60000];
   const lives = new Map<string, Life>();
   const life = (r: Row, name: unknown, grp: number, mode: 'born' | 'died' | 'alive') => {
-    const key = id(r.host, r.database, r.table, name), p = lives.get(key) ?? { grp: -1, alive: false };
+    const key = id(r.host, r.database, r.table, name), p = lives.get(key) ?? { grp: -1, alive: false, row: r };
     if (p.grp < 0 && grp >= 0) p.grp = grp;
     if (mode === 'alive') p.alive = true;
     else p[mode] = Math.min(p[mode] ?? Infinity, num(r.time_ms) / 1000);
     lives.set(key, p);
+  };
+  const stats = new Map<string, PartitionOption>();
+  const stat = (r: Row) => {
+    const key = id(r.host, r.partition_id);
+    let item = stats.get(key);
+    if (!item) {
+      item = { host: String(r.host), partition: String(r.partition_id), parts: 0, delta: 0, newParts: 0, failed: 0, delay: limitOf(snapshot.metadata, r, 'parts_to_delay_insert') };
+      stats.set(key, item);
+    }
+    return item;
   };
   const transitions = new Map<string, Transition>(), seenMerges = new Set<string>(), seenFailures = new Set<string>();
   const transition = (e: Row, failed: boolean) => {
@@ -154,15 +176,15 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
   };
   for (const e of events) {
     if (num(e.time_ms) <= start || num(e.time_ms) > end) continue;
-    const r = at(num(e.time_ms)), success = num(e.error) === 0;
-    if (success && e.kind === 'NewPart' && num(e.rows) > 0 && r && peerTableMatch(e)) r.insertedParts++;
-    if (peerMatch(e)) {
-      if (e.kind === 'MergeParts' && !success && num(e.error) !== 236) transition(e, true);
-    }
-    if (!match(e)) continue;
+    const slot = at(num(e.time_ms)), success = num(e.error) === 0, failedMerge = e.kind === 'MergeParts' && !success && num(e.error) !== 236;
+    if (success && e.kind === 'NewPart' && num(e.rows) > 0 && slot && peerTableMatch(e)) slot.insertedParts++;
+    if (peerMatch(e) && failedMerge) transition(e, true);
+    if (!tableMatch(e)) continue;
+    if (failedMerge) stat(e).failed++;
+    const here = inPartition(e), r = here ? slot : undefined;
     if (success && created.has(String(e.kind))) {
       if (num(e.rows) > 0) life(e, e.name, group(level(e.name, e.partition_id), num(e.bytes)), 'born');
-      if (e.kind === 'NewPart' && num(e.rows) > 0 && r) r.newParts++;
+      if (e.kind === 'NewPart' && num(e.rows) > 0) { stat(e).newParts++; if (r) r.newParts++; }
       const fetched = e.kind === 'DownloadPart', replacement = fetched ? ran.get(shardKey(e)) : replaces(e) ? e : undefined;
       if (fetched && !replacement && num(e.rows) > 0 && r) r.downloaded++;
       if (replacement) {
@@ -173,7 +195,7 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
           r.removed += held.length - (held.length && num(e.rows) > 0 ? 1 : 0);
           if (replacement.kind === 'MergeParts') { if (held.length) r.merges++; r.mergedParts += held.length; }
         }
-        if (replacement.kind === 'MergeParts') transition({ ...e, merged_from: replacement.merged_from }, false);
+        if (here && replacement.kind === 'MergeParts') transition({ ...e, merged_from: replacement.merged_from }, false);
       }
     }
     if (e.kind === 'RemovePart' && num(e.rows) > 0 && !consumed.has(shardKey(e))) {
@@ -182,22 +204,34 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
   }
   const current = GROUPS.map(() => ({ parts: 0, bytes: 0 })), levels = GROUPS.map(() => new Map<number, number>()), partitions = new Map<string, Limits>();
   const meta = snapshot.metadata;
-  const defaults = (host: unknown, name: string) => num(meta?.settings.find(r => r.host === host && r.name === name)?.value);
-  const limit = (p: Row, name: string) => {
-    const definition = String(meta?.tables.find(t => instanceId(t) === instanceId(p))?.engine_full ?? '');
-    return num(definition.match(new RegExp(`[^_a-z]${name} = ([0-9]+)`))?.[1]) || defaults(p.host, name);
-  };
   for (const p of parts) {
-    const grp = group(num(p.level), num(p.bytes));
-    if (match(p)) {
-      if (num(p.rows) > 0 && num(p.modified_ms) <= end && (num(p.active) || num(p.removed_ms) > end)) life(p, p.name, grp, 'alive');
-      if (num(p.active)) { current[grp].parts++; current[grp].bytes += num(p.bytes); levels[grp].set(num(p.level), (levels[grp].get(num(p.level)) ?? 0) + 1); }
+    const grp = num(p.size_group), n = weight(p), active = num(p.active) > 0;
+    if (tableMatch(p)) {
+      if (num(p.rows) > 0 && num(p.modified_ms) <= end && (active || num(p.removed_ms) > end)) {
+        // A count row: n parts active through the whole interval.
+        if (p.name) life(p, p.name, grp, 'alive');
+        else lives.set(id('count', p.host, p.database, p.table, p.partition_id, p.level, grp), { grp, alive: true, n, row: p });
+      }
+      if (active) stat(p).parts += n;
     }
-    if (num(p.active) && limitMatch(p)) {
-      const key = id(p.host, p.database, p.table, p.partition_id), item = partitions.get(key) ?? { host: String(p.host), partition: String(p.partition_id), total: 0, groups: zeros(), delay: limit(p, 'parts_to_delay_insert'), throw: limit(p, 'parts_to_throw_insert') };
-      item.total++; item.groups[grp]++; partitions.set(key, item);
+    if (match(p) && active) { current[grp].parts += n; current[grp].bytes += num(p.bytes); levels[grp].set(num(p.level), (levels[grp].get(num(p.level)) ?? 0) + n); }
+    if (active && limitMatch(p)) {
+      const key = id(p.host, p.database, p.table, p.partition_id), item = partitions.get(key) ?? { host: String(p.host), partition: String(p.partition_id), total: 0, groups: zeros(), delay: limitOf(meta, p, 'parts_to_delay_insert'), throw: limitOf(meta, p, 'parts_to_throw_insert') };
+      item.total += n; item.groups[grp] += n; partitions.set(key, item);
     }
   }
+  // Δ active parts over the interval: parts created in it minus parts removed in it, per counted replica and partition.
+  for (const l of lives.values()) if (l.row && l.grp >= 0 && (l.died !== undefined || l.alive)) {
+    if (l.born !== undefined) stat(l.row).delta += l.n ?? 1;
+    if (l.died !== undefined) stat(l.row).delta -= l.n ?? 1;
+  }
+  // Each partition on the counted replica holding the most active parts of it.
+  const byPartition = new Map<string, PartitionOption>();
+  for (const item of stats.values()) {
+    const best = byPartition.get(item.partition);
+    if (!best || item.parts > best.parts || (item.parts === best.parts && item.host < best.host)) byPartition.set(item.partition, item);
+  }
+  const partitionOptions = [...byPartition.values()].sort((a, b) => b.parts - a.parts || a.partition.localeCompare(b.partition));
   const limits = [...partitions.values()].sort((a, b) => b.total - a.total || a.partition.localeCompare(b.partition)).slice(0, 5);
   const peerHosts = new Set(peers.flat().map(i => i.host));
   const queries = (snapshot.queries ?? []).filter(r => peerHosts.has(String(r.host)));
@@ -213,10 +247,11 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
   const pool = [...peerHosts].sort((a, b) => metrics(b, 'BackgroundMergesAndMutationsPoolTask') - metrics(a, 'BackgroundMergesAndMutationsPoolTask') || a.localeCompare(b))[0] ?? '';
   const partLogAvailable = snapshot.events !== null && snapshot.parts !== null;
   return {
-    minutes, current: snapshot.parts ? current : null, history: partLogAvailable ? snapshotHistory(lives.values(), minutes) : null,
+    minutes, current: snapshot.parts ? current : null, history: partLogAvailable ? snapshotHistory([...lives.values()].filter(l => !l.row || inPartition(l.row)), minutes) : null,
     rates: partLogAvailable ? rates : null, transitions: partLogAvailable ? [...transitions.values()].sort((a, b) => a.from - b.from || a.to - b.to) : null,
     levels: snapshot.parts ? levels.map(v => [...v].sort(([a], [b]) => a - b).map(([level, parts]) => ({ level, parts }))) : null,
     limits: snapshot.parts && meta ? limits[0] ?? null : null, partitions: snapshot.parts && meta ? limits : null,
+    partitionOptions: snapshot.parts ? partitionOptions : null,
     inserts: snapshot.queries ? minutes.map(minute => (insertsByMinute.get(minute) ?? []).reduce<{ inserts: number; delayed: number; rejected: number }>((s, r) => ({ inserts: s.inserts + (r.status === 'QueryFinish' ? num(r.executions) : 0), delayed: s.delayed + num(r.delayed) * num(r.executions), rejected: s.rejected + num(r.rejected) * num(r.executions) }), { inserts: 0, delayed: 0, rejected: 0 })) : null,
     reads: snapshot.queries ? minutes.map(minute => querySummary(readsByMinute.get(minute) ?? [])) : null,
     readsNow: snapshot.queries && now.length ? querySummary(now) : null, readsPrevious: snapshot.queries && previous.length ? querySummary(previous) : null,

@@ -15,13 +15,17 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
+  // All workers share one ClickHouse container and one Vite server. CPU-based
+  // defaults can overload them and consume the form's 10s connection timeout.
+  // Explicit --workers still overrides this limit when testing concurrency.
+  workers: process.env.CI ? 1 : 4,
   reporter: process.env.CI ? 'github' : 'html',
   timeout: 30_000,
 
   use: {
     baseURL: E2E_FRONTEND_ORIGIN,
-    trace: 'on-first-retry',
+    // Local runs have no retries, so on-first-retry leaves failures untraced.
+    trace: process.env.CI ? 'on-first-retry' : 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'on-first-retry',
     // SLOWMO=500 npx playwright test --headed  → 500ms pause between actions
@@ -55,7 +59,7 @@ export default defineConfig({
       command: `npm run dev -- --port ${E2E_FRONTEND_PORT} --strictPort`,
       cwd: '../../frontend',
       url: E2E_FRONTEND_ORIGIN,
-      env: { VITE_CACHE_DIR: E2E_VITE_CACHE_DIR },
+      env: { VITE_CACHE_DIR: E2E_VITE_CACHE_DIR, VITE_E2E: '1' },
       reuseExistingServer: false,
       timeout: 30_000,
     },

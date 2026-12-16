@@ -3,7 +3,7 @@ import type { IClickHouseAdapter } from '../../adapters/types.js';
 import { instanceKey, loadCatalog, logicalTables, resolveTopology } from '../../services/part-flow/topology.js';
 import { mapTables, selectInstances, selectLimitInstances, selectPeers } from '../../services/part-flow/model.js';
 import { PartFlowService } from '../../services/part-flow/part-flow-service.js';
-import { projectSnapshot, snapshotHostParts, type FlowSnapshot } from '../../services/part-flow/snapshot.js';
+import { projectSnapshot, snapshotLoad, type FlowSnapshot } from '../../services/part-flow/snapshot.js';
 import { TABLE_SERIES_BUCKETS, tablesQuery } from '../../queries/part-flow-queries.js';
 import type { FlowScope, StorageGroup } from '../../types/part-flow.js';
 
@@ -47,7 +47,8 @@ describe.skipIf(!url)('Part flow snapshot on a live server', { tags: ['merge-eng
     const counted = new Set(instances.map(i => JSON.stringify([i.host, i.database, i.table])));
     const end = s.end.getTime();
     const atEnd = s.parts!.filter(p => counted.has(JSON.stringify([p.host, p.database, p.table])) && (instances[0].partition === undefined || p.partition_id === instances[0].partition)
-      && Number(p.rows) > 0 && Number(p.modified_ms) <= end && (Number(p.active) === 1 || Number(p.removed_ms) > end)).length;
+      && Number(p.rows) > 0 && Number(p.modified_ms) <= end && (Number(p.active) === 1 || Number(p.removed_ms) > end))
+      .reduce((n, p) => n + Number(p.parts), 0);
     const total = (groups: number[]) => groups.reduce((a, b) => a + b, 0), h = data.history!;
     expect(h.avg).toHaveLength(60);
     expect(atEnd).toBeGreaterThanOrEqual(total(h.min[h.min.length - 1]));
@@ -92,7 +93,8 @@ describe.skipIf(!url)('Part flow snapshot on a live server', { tags: ['merge-eng
     expect(row.newSeries).toHaveLength(TABLE_SERIES_BUCKETS);
     expect(row.newSeries.reduce((a, b) => a + b, 0)).toBe(row.newParts);
     expect(row.mergedSeries.reduce((a, b) => a + b, 0)).toBe(row.mergedParts);
-    const hosts = snapshotHostParts(s);
-    expect([...hosts.values()].reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(groups.length);
+    // The shard holding the largest partition reports it on its scope button; the picker lists it first on that replica.
+    expect(snapshotLoad(s, groups).shards.get(group.key)).toMatchObject({ host: top.host, maxParts: top.total, partition: top.partition });
+    expect(project(s, { group: group.key, replica: instanceKey(replica) }).data.partitionOptions![0]).toMatchObject({ host: top.host, partition: top.partition, parts: top.total });
   }, 60000);
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { projectSnapshot, snapshotPartitions, snapshotGroupParts, snapshotHistory, type FlowSnapshot } from '../snapshot.js';
+import { projectSnapshot, snapshotHistory, snapshotLoad, type FlowSnapshot } from '../snapshot.js';
 import type { PartFlowRow as Row, StorageGroup } from '../../../types/part-flow.js';
 
 const start = new Date('2026-01-01T00:00:00Z'), end = new Date('2026-01-01T00:10:00Z');
@@ -7,7 +7,9 @@ const time = (minute: number) => +start + minute * 60000;
 const instance = (host: string) => ({ host, database: 'db', table: 't', uuid: host, engine: 'ReplicatedMergeTree' });
 const groups: StorageGroup[] = [{ key: 's1', label: 's1', evidence: '', instances: [instance('a'), instance('b')] }, { key: 's2', label: 's2', evidence: '', instances: [instance('c')] }];
 const event = (host: string, name: string, minute: number, extra: Row = {}): Row => ({ host, database: 'db', table: 't', name, partition_id: name.split('_')[0], kind: 'NewPart', rows: 10, bytes: 100, error: 0, time_ms: time(minute), merged_from: [], ...extra });
-const part = (host: string, name: string, extra: Row = {}): Row => ({ ...event(host, name, 0), level: 0, active: 1, modified_ms: time(0), removed_ms: 0, ...extra });
+const part = (host: string, name: string, extra: Row = {}): Row => ({ ...event(host, name, 0), level: 0, size_group: 0, parts: 1, active: 1, modified_ms: time(0), removed_ms: 0, ...extra });
+/** A parts-query count row: `parts` active parts of one host, partition, level and size group. */
+const counted = (host: string, partition: string, parts: number, extra: Row = {}): Row => ({ ...part(host, '', { partition_id: partition, parts, bytes: 100 * parts, rows: 10 * parts, modified_ms: time(-60) }), ...extra });
 function snapshot(events: Row[] = [], parts: Row[] = []): FlowSnapshot {
   return { start, end, events, parts, queries: [], metadata: { tables: [], settings: [], metrics: [], merges: [] }, errors: {} };
 }
@@ -33,8 +35,37 @@ describe('Part flow snapshot projections', () => {
     expect(project(s).current![0].parts).toBe(2);
     expect(project(s, 'a', 'p').current![0].parts).toBe(1);
     expect(project(s, 'c').current![0].bytes).toBe(200);
-    expect(snapshotPartitions(s, [instance('a')]).map(r => r.partition)).toEqual(['p', 'q']);
-    expect(snapshotGroupParts(s, [{ ...instance('a'), partition: 'p' }], 0)).toHaveLength(1);
+    expect(project(s).partitionOptions!.map(r => r.partition)).toEqual(['p', 'q']);
+  });
+
+  it('counts parts from count rows and per partition: active parts, Δ over the window, NewPart and failed merges', () => {
+    const s = snapshot([
+      event('a', 'p_5_5_0', 2), event('a', 'p_6_6_0', 3),
+      event('a', 'p_1_6_1', 4, { kind: 'MergeParts', merged_from: ['p_5_5_0', 'p_6_6_0'], bytes: 200 }),
+      event('a', 'q_1_2_1', 6, { kind: 'MergeParts', error: 241, error_name: 'MEMORY_LIMIT_EXCEEDED', merged_from: ['q_1_1_0', 'q_2_2_0'] }),
+    ], [
+      counted('a', 'p', 1000), counted('a', 'q', 40), counted('b', 'p', 1200), counted('c', 'p', 7),
+      part('a', 'p_1_6_1', { level: 1, size_group: 1, bytes: 200, modified_ms: time(4) }),
+      part('a', 'p_5_5_0', { active: 0, modified_ms: time(2), removed_ms: time(4) }), part('a', 'p_6_6_0', { active: 0, modified_ms: time(3), removed_ms: time(4) }),
+    ]);
+    s.metadata!.settings = [{ host: 'a', name: 'parts_to_delay_insert', value: '1000' }, { host: 'a', name: 'parts_to_throw_insert', value: '3000' }];
+    const data = project(s);
+    expect(data.current![0].parts).toBe(1040);
+    expect(data.history!.avg[0][0]).toBe(1040);
+    expect(data.history!.avg[9]).toEqual([1040, 1, 0, 0, 0, 0]);
+    expect(project(s, 'a', 'q').history!.avg[9][0]).toBe(40);
+    // Limits look at every replica of the shard: b holds more parts of p than a.
+    expect(data.limits).toMatchObject({ host: 'b', partition: 'p', total: 1200 });
+    expect(data.partitionOptions).toEqual([
+      { host: 'a', partition: 'p', parts: 1001, delta: 1, newParts: 2, failed: 0, delay: 1000 },
+      { host: 'a', partition: 'q', parts: 40, delta: 0, newParts: 0, failed: 1, delay: 1000 },
+    ]);
+    // A partition scope keeps every partition of the counted replica in the picker.
+    expect(project(s, 'a', 'q').partitionOptions).toEqual(data.partitionOptions);
+    const load = snapshotLoad(s, groups);
+    expect(load.hosts.get('a')).toMatchObject({ parts: 1041, maxParts: 1001, partition: 'p', delay: 1000 });
+    expect(load.shards.get('s1')).toMatchObject({ host: 'b', maxParts: 1200 });
+    expect(load.shards.get('s2')).toMatchObject({ host: 'c', maxParts: 7 });
   });
 
   it('counts inserted parts at table level in a partition scope, like the INSERT queries they are divided by', () => {
@@ -48,7 +79,7 @@ describe('Part flow snapshot projections', () => {
       event('a', 'p_1_1_0', -1),
       event('b', 'p_1_2_1', 2, { kind: 'MergeParts', merged_from: ['p_1_1_0', 'p_2_2_0'] }),
       event('a', 'p_1_2_1', 3, { kind: 'DownloadPart' }),
-    ], [part('a', 'p_1_2_1', { level: 1, modified_ms: time(3) })]);
+    ], [part('a', 'p_1_2_1', { level: 1, size_group: 1, modified_ms: time(3) })]);
     const data = project(s);
     expect(data.rates![2]).toMatchObject({ removed: 0, merges: 1, mergedParts: 1, downloaded: 0 });
     expect(data.history!.avg[0][0]).toBe(1);

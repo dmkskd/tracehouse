@@ -37,6 +37,8 @@ export interface FlowData {
   limits: Limits | null;
   /** The partitions with max active parts in scope. */
   partitions: Limits[] | null;
+  /** Every partition of the counted replicas, by active parts; Δ, NewPart and failed merges need part_log. */
+  partitionOptions: PartitionOption[] | null;
   /** Active parts per merge level in each size group: levels[group] = [{ level, parts }]. */
   levels: { level: number; parts: number }[][] | null;
   merging: { running: number; poolHost: string; poolTask: number; poolSize: number } | null;
@@ -47,4 +49,7 @@ export interface LoadStep { label: string; detail: string; state: 'pending' | 'r
 
 export type TableState = 'bad' | 'warn' | 'ok';
 export interface TableRow { database: string; table: string; maxParts: number; host: string; partition: string; delay: number; throw: number; newParts: number; mergedParts: number; newSeries: number[]; mergedSeries: number[]; failedMerges: number; delayedInserts: number; state: TableState }
-export interface PartitionOption { partition: string; parts: number; host: string }
+/** A partition on one replica: active parts now, Δ active parts over the interval, NewPart and failed MergeParts in it, parts_to_delay_insert. */
+export interface PartitionOption { partition: string; host: string; parts: number; delta: number; newParts: number; failed: number; delay: number }
+/** Active parts of a replica, and its max active parts per partition against the limits. */
+export interface HostLoad { host: string; parts: number; maxParts: number; partition: string; delay: number; throw: number }

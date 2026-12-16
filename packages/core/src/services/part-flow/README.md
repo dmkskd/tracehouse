@@ -15,16 +15,19 @@ Opening a table loads one snapshot of every replica and partition for the window
 query_log and limits, four queries in parallel. Shard, replica and partition choices are computed from it in the browser
 (`projectSnapshot`) without new queries; Refresh and a new window load a new snapshot. part_log events before the window
 are read only where the window needs them: a day of merges and mutations, and the creation events of the parts merged in
-the window or the hour before it, up to 8 days back.
+the window or the hour before it, up to 8 days back. system.parts comes back as counts per host, partition_id, level and
+size group for active parts not created in the window; other parts (inactive, created in the window, 0 rows) one row
+each. The largest active parts of a size group are a separate query, run when a size group is picked.
 
 ## What is counted
 
 - **Entry: all tables.** Every MergeTree table on the cluster: max active parts per partition on any replica
   (`MaxPartCountForPartition`, per table) against its limits, NewPart per minute, failed MergeParts, DelayedInserts.
   Every table is listed, red and amber first; the name opens the table.
-- **Drill-down path:** All tables › table › Shard › replica › partition. Shard and replica buttons show their active
-  parts. The 5 partitions with max active parts are listed; opening one also picks its replica (limits are per partition
-  on each replica). At partition level every part_log / system.parts count is filtered by `partition_id`; INSERT and
+- **Drill-down path:** All tables › table › Shard › replica › partition. Shard and replica buttons carry a bar of max
+  active parts per partition against `parts_to_delay_insert` (a shard: its replica with the most). The partition picker
+  lists every partition of the counted replicas (each on the replica with the most active parts of it): active parts, Δ
+  active parts over the window, NewPart per minute and failed MergeParts, sortable by the first three. At partition level every part_log / system.parts count is filtered by `partition_id`; INSERT and
   SELECT stay table level, because query_log has no partition. So does the NewPart count behind new parts per INSERT.
 - **Scope.** All shards counts one replica per shard, because replicas hold copies. A shard view counts one chosen replica.
 - **Active parts now:** `system.parts`, active, on the counted replicas. Size groups: L0 = `level = 0`, others by `bytes_on_disk`.

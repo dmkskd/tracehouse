@@ -1,5 +1,5 @@
 import type { IClickHouseAdapter } from '../../adapters/types.js';
-import { groupPartsAtQuery, serverNowQuery, tablesQuery } from '../../queries/part-flow-queries.js';
+import { groupPartsAtQuery, largestPartsQuery, serverNowQuery, tablesQuery } from '../../queries/part-flow-queries.js';
 import { snapshotEventsQuery, snapshotMetadataQuery, snapshotPartsQuery, snapshotQueriesQuery } from '../../queries/part-flow-snapshot-queries.js';
 import type { FlowInstance, LoadStep, LogicalTable, PartFlowCatalog, PartFlowRow as Row, PartFlowScope, PartFlowTopology, TableRow } from '../../types/part-flow.js';
 import { mapTables, num } from './model.js';
@@ -64,7 +64,7 @@ export class PartFlowService {
     }
     const [events, parts, queries, metadataRows] = await Promise.all([
       read(['Active parts history', 'Part log rates', 'Merges between groups'], snapshotEventsQuery(instances, start, end)),
-      read(['Active parts', 'Levels'], snapshotPartsQuery(instances)),
+      read(['Active parts', 'Levels'], snapshotPartsQuery(instances, start, end)),
       read(['Inserts', 'SELECT per minute', 'SELECT, previous interval'], snapshotQueriesQuery(instances, start, end)),
       read(['Limits', 'Merge state'], snapshotMetadataQuery(instances)),
     ]);
@@ -77,6 +77,11 @@ export class PartFlowService {
   async loadTables(cluster: string | undefined, minutes: number): Promise<{ rows: TableRow[]; start: Date; end: Date }> {
     const { start, end } = await this.interval(minutes);
     return { rows: mapTables(await this.adapter.executeQuery<Row>(tablesQuery(cluster, start, end))), start, end };
+  }
+
+  /** The largest active parts of one size group now. */
+  largestParts(instances: FlowInstance[], group: number, limit = 10): Promise<Row[]> {
+    return this.adapter.executeQuery<Row>(largestPartsQuery(instances, group, limit));
   }
 
   /** One page of the parts of one size group active at some point in [start, end); each row carries the total. */

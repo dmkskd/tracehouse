@@ -1,4 +1,4 @@
-import type { FlowData, FlowInstance, FlowScope, Limits, PartsValue, PartFlowRow as Row, PartFlowScope as Scope, StorageGroup, TableRow, TableState, Transition } from '../../types/part-flow.js';
+import type { FlowData, FlowInstance, FlowScope, Limits, PartitionOption, PartsValue, PartFlowRow as Row, PartFlowScope as Scope, StorageGroup, TableRow, TableState, Transition } from '../../types/part-flow.js';
 import { instanceKey } from './topology.js';
 
 /** Size groups: L0 (level 0), then by bytes. Index = group number in every query and series. */
@@ -31,7 +31,7 @@ export function limitsMatchHistory(instances: FlowInstance[], partition: string 
   return instances.length === 1 && !!partition && limits?.host === instances[0].host;
 }
 
-export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, levels: null, merging: null, errors });
+export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, partitionOptions: null, levels: null, merging: null, errors });
 
 /**
  * Index of the first minute from which the reconstruction is consistent. A negative count means parts left without a
@@ -147,6 +147,12 @@ export function lastMergeByGroup(transitions: Transition[] | null) {
 }
 
 /** Largest partition against parts_to_delay_insert: bad at the limit, warn from 70% of it. */
+export type PartitionSort = 'parts' | 'delta' | 'newParts';
+/** Partitions by the chosen column, highest first; ties by partition_id. */
+export function sortPartitions(options: PartitionOption[], by: PartitionSort): PartitionOption[] {
+  return [...options].sort((a, b) => b[by] - a[by] || a.partition.localeCompare(b.partition));
+}
+
 export function limitState(parts: number, delay: number): TableState {
   if (delay > 0 && parts >= delay) return 'bad';
   if (delay > 0 && parts >= delay * .7) return 'warn';

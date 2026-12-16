@@ -47,6 +47,12 @@ export function useGroupPartsAt(service: PartFlowService | undefined, instances:
     () => service!.groupPartsAt(instances, group!, new Date(window!.startMs), new Date(window!.endMs), page, pageSize));
 }
 
+/** The largest active parts of one size group; `loadedAt` (the snapshot's end) reloads them with the snapshot. */
+export function useLargestParts(service: PartFlowService | undefined, instances: FlowInstance[], group: number | null, loadedAt: number | null) {
+  return useLoaded<PartFlowRow[]>(service && instances.length && group !== null && loadedAt !== null ? JSON.stringify([instances.map(flowKey), group, loadedAt]) : null,
+    () => service!.largestParts(instances, group!));
+}
+
 /** One table snapshot per window and refresh; selecting a scope only projects retained data. */
 export function usePartFlow(service: PartFlowService | undefined, groups: StorageGroup[], instances: FlowInstance[], peers: FlowInstance[][], limitsOn: FlowInstance[], minutes: number, revision: number) {
   const all = useMemo(() => groups.flatMap(group => group.instances), [groups]);

@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { Link, useLocation } from 'react-router-dom';
-import { GROUPS, flowColumns, groupMerges, instanceKey, limitsMatchHistory, logicalTables, num, selectInstances, selectLimitInstances, selectPeers, sharedHostPrefix, snapshotGroupParts, snapshotHostParts, snapshotPartitions, type FlowScope, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
+import { GROUPS, flowColumns, groupMerges, instanceKey, limitsMatchHistory, logicalTables, num, selectInstances, selectLimitInstances, selectPeers, sharedHostPrefix, snapshotLoad, type FlowScope, type HostLoad, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
 import { useUrlState } from '../../hooks/useUrlState';
 import { defineShareSchema } from '../../share/shareSchema';
-import { useGroupPartsAt, usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology } from '../../hooks/usePartFlow';
+import { useGroupPartsAt, useLargestParts, usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology } from '../../hooks/usePartFlow';
 import { PermissionGate } from '../shared/PermissionGate';
 import { segmentsStyle } from '../timeline/TimeTravelSegments.styles';
 import { FlowScene, type BlockSelection } from './FlowScene';
-import { TablesOverview } from './TablesOverview';
+import { LoadBar, TablesOverview } from './TablesOverview';
 import { FlowLoading } from './FlowLoading';
 import { PartitionPicker } from './PartitionPicker';
 import { bytesLabel, columnTimeLabel, countLabel } from './format';
@@ -72,6 +72,7 @@ const page = css`
   .gauge .track { position: relative; height: 6px; border-radius: 3px; background: var(--bg-tertiary); }
   .gauge .fill { position: absolute; left: 0; top: 0; height: 6px; border-radius: 3px; }
   .gauge .tick { position: absolute; top: -4px; width: 2px; height: 14px; border-radius: 1px; }
+  .scope-box button.loaded { display: inline-flex; flex-direction: column; justify-content: center; gap: 3px; padding-top: 3px; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 10px; vertical-align: 1px; }
 `;
 
@@ -107,9 +108,10 @@ export default function PartFlow() {
   const limitsOn = useMemo(() => selectLimitInstances(scope, instances, peers), [scope, instances, peers]);
   // One snapshot of every replica and partition; shard, replica and partition choices project it without reloading.
   const { flow, snapshot, loading, steps } = usePartFlow(service, groups, logical ? instances : [], peers, limitsOn, minutes, revision);
-  const hostParts = useMemo(() => snapshot ? { value: snapshotHostParts(snapshot) } : null, [snapshot]);
-  // Partitions offered for the current shard / replica choice, on every replica whose limits apply.
-  const partitionList = useMemo(() => snapshot ? { value: snapshotPartitions(snapshot, limitsOn), error: snapshot.errors['Active parts'] ?? null } : null, [snapshot, limitsOn]);
+  // Active parts and max active parts per partition of every replica and shard, for the scope buttons.
+  const load = useMemo(() => snapshot ? snapshotLoad(snapshot, groups) : null, [snapshot, groups]);
+  // Partitions of the counted replicas, with their activity in the window.
+  const partitionList = flow ? { value: flow.data.partitionOptions, error: flow.data.errors['Active parts'] ?? null } : null;
   // The selection from the URL: a size group, and a block's column by its start; a column no longer in the window drops it.
   const selected = useMemo<BlockSelection | null>(() => {
     if (url.pf_group === undefined || url.pf_group < 0 || url.pf_group >= GROUPS.length) return null;
@@ -121,8 +123,7 @@ export default function PartFlow() {
   useEffect(() => { if (selected) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [selected]);
   // A block's minute: the parts of its size group active in that minute; a legend size group: its active parts now.
   const minute = selected?.column ? { startMs: selected.column.startMs, endMs: selected.column.endMs + 60_000 } : null;
-  const groupParts = useMemo(() => snapshot && selectedGroup !== null && !minute ? { value: snapshotGroupParts(snapshot, instances, selectedGroup), error: snapshot.errors['Active parts'] ?? null } : null,
-    [snapshot, instances, selectedGroup, minute]);
+  const groupParts = useLargestParts(service, instances, minute ? null : selectedGroup, snapshot ? snapshot.end.getTime() : null);
   // Parts of the block's minute, one page at a time; another block starts again at the first page.
   const PAGE_SIZE = 20;
   const pageKey = `${selectedGroup}-${minute?.startMs}`;
@@ -151,22 +152,23 @@ export default function PartFlow() {
   // Replica names without the prefix all hosts share; the full name is in the hover.
   const prefix = sharedHostPrefix(groups.flatMap(group => group.instances.map(instance => instance.host)));
   const scopeControls = logical && groups.length > 0 ? (() => {
-      const parts = (host: string) => { const count = hostParts?.value?.get(host); return count === undefined ? '' : `${countLabel(count)} active parts`; };
+      const hint = (l: HostLoad | undefined) => l ? `${countLabel(l.parts)} active parts · max ${countLabel(l.maxParts)} per partition (partition_id ${l.partition}${l.host ? ` on ${l.host}` : ''}) · parts_to_delay_insert ${countLabel(l.delay)}` : '';
+      const bar = (l: HostLoad | undefined) => l ? <LoadBar parts={l.maxParts} delay={l.delay} scale={Math.max(l.throw, l.maxParts)} /> : null;
       const counted = new Set(instances.map(instanceKey));
       const replicas = scope.group === 'all' ? groups.flatMap(group => group.instances) : focusedGroup?.instances ?? [];
       const pickReplica = (instance: PartFlowScope) => { const group = groups.find(item => item.instances.some(other => instanceKey(other) === instanceKey(instance))); if (group) setScope({ group: group.key, replica: instanceKey(instance), partition: scope.partition }); };
       const options = partitionList?.value ?? [];
-      const shown = scope.partition && !options.some(p => p.partition === scope.partition) ? [...options, { partition: scope.partition, parts: 0, host: '' }] : options;
+      const shown = scope.partition && !options.some(p => p.partition === scope.partition) ? [...options, { partition: scope.partition, parts: 0, host: '', delta: 0, newParts: 0, failed: 0, delay: 0 }] : options;
       return <div className="scope-box">
         {groups.length > 1 && <div className={segmentsStyle} role="group" aria-label="Shard">
           <button aria-pressed={scope.group === 'all'} title="one replica per shard" onClick={() => setScope({ group: 'all', replica: null, partition: scope.partition })}>All shards</button>
-          {groups.map(group => <button key={group.key} aria-pressed={scope.group === group.key} title={parts(group.instances[0].host)} onClick={() => setScope({ group: group.key, replica: null, partition: scope.partition })}>{group.label}</button>)}
+          {groups.map(group => <button key={group.key} aria-pressed={scope.group === group.key} className="loaded" title={hint(load?.shards.get(group.key))} onClick={() => setScope({ group: group.key, replica: null, partition: scope.partition })}><span>{group.label}</span>{bar(load?.shards.get(group.key))}</button>)}
         </div>}
         {replicas.length > 1 && <><span className="sep" /><div className={segmentsStyle} role="group" aria-label="Replica">
-          {replicas.map(instance => <button key={instanceKey(instance)} aria-pressed={counted.has(instanceKey(instance))} title={`${instance.host}${parts(instance.host) ? ` · ${parts(instance.host)}` : ''}${counted.has(instanceKey(instance)) ? ' · counted' : ''}`} onClick={() => pickReplica(instance)}>{instance.host.slice(prefix.length) || instance.host}</button>)}
+          {replicas.map(instance => <button key={instanceKey(instance)} aria-pressed={counted.has(instanceKey(instance))} className="loaded" title={`${instance.host}${load?.hosts.get(instance.host) ? ` · ${hint(load.hosts.get(instance.host))}` : ''}${counted.has(instanceKey(instance)) ? ' · counted' : ''}`} onClick={() => pickReplica(instance)}><span>{instance.host.slice(prefix.length) || instance.host}</span>{bar(load?.hosts.get(instance.host))}</button>)}
         </div></>}
         {partitionList?.error && <><span className="sep" /><span className="err" title={partitionList.error}>partitions: query failed</span></>}
-        {shown.length > 0 && <><span className="sep" /><PartitionPicker options={shown} value={scope.partition ?? null} onChange={partition => setScope({ ...scope, partition })} /></>}
+        {shown.length > 0 && <><span className="sep" /><PartitionPicker options={shown} value={scope.partition ?? null} minutes={minutes} onChange={partition => setScope({ ...scope, partition })} /></>}
       </div>;
   })() : null;
   const openTable = (key: string | null) => updateUrl({ pf_table: key ?? undefined, pf_shard: undefined, pf_replica: undefined, pf_partition: undefined, pf_group: undefined, pf_at: undefined }, { push: true });

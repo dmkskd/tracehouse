@@ -7,7 +7,7 @@ const groups: StorageGroup[] = [
   { key: 's1', label: 'Shard 1', evidence: '', instances: [instance('a', 'a'), instance('b', 'b')] },
   { key: 's2', label: 'Shard 2', evidence: '', instances: [instance('c', 'c'), instance('d', 'd')] },
 ];
-const empty: FlowData = { minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, levels: null, merging: null, errors: {} };
+const empty: FlowData = { minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, partitionOptions: null, levels: null, merging: null, errors: {} };
 
 describe('part flow model', () => {
   it('counts one replica per shard for all shards, and the chosen replica for one shard', () => {

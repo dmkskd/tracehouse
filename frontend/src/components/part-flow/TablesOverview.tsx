@@ -17,6 +17,13 @@ export function LimitBar({ parts, delay, max, width = 180 }: { parts: number; de
   </span>;
 }
 
+/** Compact bar of active parts on `scale`, coloured by parts_to_delay_insert. */
+export function LoadBar({ parts, delay, scale, width }: { parts: number; delay: number; scale: number; width?: number }) {
+  return <span aria-hidden="true" style={{ display: 'block', flex: 'none', width: width ?? '100%', height: 3, borderRadius: 2, background: 'var(--bg-tertiary)', overflow: 'hidden' }}>
+    <span style={{ display: 'block', height: 3, width: `${Math.min(100, Math.max(2, parts / Math.max(1, scale) * 100))}%`, background: COLOUR[limitState(parts, delay)] }} />
+  </span>;
+}
+
 /** NewPart (dashed amber) vs MergeParts (blue) per bucket over the window, on one scale. */
 function Spark({ created, merged, width = 130, height = 26 }: { created: number[]; merged: number[]; width?: number; height?: number }) {
   const top = Math.max(1, ...created, ...merged), n = Math.max(2, created.length);

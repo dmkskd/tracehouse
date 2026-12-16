@@ -90,6 +90,14 @@ WHERE born_at IS NOT NULL AND (is_alive = 1 OR died_at >= ${utcDateTimeLiteral(s
 ORDER BY failed DESC, part_bytes DESC, host, name LIMIT ${Math.trunc(pageSize)} OFFSET ${Math.trunc(page) * Math.trunc(pageSize)}`, 'groupPartsAt');
 }
 
+/** The largest active parts of one size group, by bytes_on_disk. */
+export function largestPartsQuery(instances: Scope[], group: number, limit = 10) {
+  return tagged(`SELECT hostName() AS host, database, table, name, partition_id, bytes_on_disk AS bytes, rows, level,
+  toUnixTimestamp(modification_time) * 1000 AS modified_ms
+FROM ${table('parts', clusterOf(instances))} WHERE ${instancesIn(instances)} AND active AND ${sizeGroup('level', 'bytes_on_disk')} = ${Math.trunc(group)}
+ORDER BY bytes_on_disk DESC, host, name LIMIT ${Math.trunc(limit)}`, 'largestParts');
+}
+
 /**
  * Every MergeTree table on the cluster: max active parts per partition on any replica (MaxPartCountForPartition, per table),
  * its effective part limits, and in the interval: new parts (NewPart, rows > 0), failed merges (MergeParts, error not 0 or
