@@ -111,7 +111,7 @@ export function minuteBuckets(minutes: number, columns: number): [number, number
 
 /**
  * Size-group columns for the active-parts blocks, one per bucket of minutes. Active parts, by `value`: avg = mean of the
- * minute averages; max / min = the minute in the bucket with the highest / lowest total (null before the first consistent minute). Rates and INSERT queries: per-minute average. Failed merges, delayed and rejected inserts: totals.
+ * minute averages; max / min = the minute in the bucket with the highest / lowest total (null before the first consistent minute). Rates and INSERT queries: per-minute average. Failed merges, delayed and rejected inserts: totals; failedGroupsPerMinute: failed merges per minute by size group.
  * SELECT: max p95 parts read over minutes with queries (null without queries).
  */
 export function flowColumns(data: FlowData, columns: number, value: PartsValue = 'avg') {
@@ -130,6 +130,7 @@ export function flowColumns(data: FlowData, columns: number, value: PartsValue =
       merged: data.rates ? sum(rates, r => r.removed) / span : null,
       failed: sum(rates, r => r.failed),
       failedGroups: GROUPS.map((_, g) => sum(rates, r => r.failedGroups[g] ?? 0)),
+      failedGroupsPerMinute: GROUPS.map((_, g) => sum(rates, r => r.failedGroups[g] ?? 0) / span),
       insertQueries: data.inserts ? sum(inserts, r => r.inserts) / span : null,
       delayed: sum(inserts, r => r.delayed), rejected: sum(inserts, r => r.rejected),
       p95Parts: reads.length ? Math.max(...reads.map(r => r.p95Parts)) : null,
