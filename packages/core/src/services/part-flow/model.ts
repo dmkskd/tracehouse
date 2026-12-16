@@ -173,6 +173,16 @@ export function flowWindow(range: string | null | undefined): FlowWindow {
   return { minutes: FLOW_WINDOWS.find(w => w.interval === DEFAULT_FLOW_WINDOW)!.minutes };
 }
 
+/**
+ * Custom range of the columns `from` to `to`, in either order: the first column's start to the end of the last
+ * column's last minute. Null when the columns span the whole chart.
+ */
+export function zoomRange(cols: FlowColumn[], from: number, to: number): string | null {
+  const a = Math.max(0, Math.min(from, to)), b = Math.min(cols.length - 1, Math.max(from, to));
+  if (b < a || (a === 0 && b === cols.length - 1)) return null;
+  return `CUSTOM:${new Date(cols[a].startMs).toISOString()},${new Date(cols[b].endMs + 60_000).toISOString()}`;
+}
+
 export type PartitionSort = 'parts' | 'delta' | 'newParts';
 /** Partitions by the chosen column, highest first; ties by partition_id. */
 export function sortPartitions(options: PartitionOption[], by: PartitionSort): PartitionOption[] {

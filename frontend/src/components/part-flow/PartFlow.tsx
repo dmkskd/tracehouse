@@ -21,7 +21,7 @@ const VALUES: [PartsValue, string, string][] = [['avg', 'Avg', 'time-weighted av
 /** Part flow coordinates in the Analytics URL, so a link back (or a shared link) reopens the same chart and block. */
 export const PART_FLOW_URL = defineShareSchema({
   pf_table: { type: 'string' }, pf_shard: { type: 'string' }, pf_replica: { type: 'string' }, pf_partition: { type: 'string' },
-  pf_range: { type: 'string' }, pf_value: { type: 'string' },
+  pf_range: { type: 'string' }, pf_unzoom: { type: 'string' }, pf_value: { type: 'string' },
   pf_group: { type: 'number' }, pf_at: { type: 'number' },
 });
 const page = css`
@@ -40,6 +40,8 @@ const page = css`
   .canvas { border: 1px solid var(--border-primary); border-radius: 10px; background: var(--bg-secondary); box-shadow: 0 1px 3px rgba(0,0,0,.2); overflow-x: auto; padding: 12px 0 4px; }
   .scope-summary { margin: -12px 0 8px; padding: 9px 20px; display: flex; gap: 18px; font-size: 12px; border-bottom: 1px solid var(--border-secondary); background: var(--bg-tertiary, var(--bg-card)); border-radius: 10px 10px 0 0; }
   .scope-summary .k { color: var(--text-muted); margin-right: 6px; }
+  .scope-summary .reset-zoom { margin: -4px 0 -4px auto; display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: none; border-radius: 4px; font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1.4; color: #fff; background: #417cdf; cursor: pointer; }
+  .scope-summary .reset-zoom kbd { font: inherit; font-size: 9px; font-weight: 500; line-height: inherit; padding: 0 4px; border: none; border-radius: 3px; box-shadow: none; color: inherit; background: rgba(0,0,0,.2); }
   .strip { display: flex; flex-wrap: wrap; gap: 10px 48px; padding: 14px 20px; border: 1px solid var(--border-primary); border-radius: 8px; margin-top: 12px; }
   .strip b { display: block; font-size: 24px; font-weight: 600; }
   .strip span { color: var(--text-muted); font-size: 12px; }
@@ -88,7 +90,11 @@ export default function PartFlow() {
   const timeRange = url.pf_range ?? DEFAULT_FLOW_WINDOW;
   const window = useMemo(() => flowWindow(timeRange), [timeRange]);
   const minutes = window.minutes;
-  const setTimeRange = (next: string) => updateUrl({ pf_range: next === DEFAULT_FLOW_WINDOW ? undefined : next });
+  const setTimeRange = (next: string) => updateUrl({ pf_range: next === DEFAULT_FLOW_WINDOW ? undefined : next, pf_unzoom: undefined });
+  // A drag on the chart zooms into a custom range; reset returns to the range before the first zoom. Each is a history entry.
+  const unzoom = url.pf_unzoom;
+  const zoomTo = (next: string) => updateUrl({ pf_range: next, pf_unzoom: unzoom ?? timeRange }, { push: true });
+  const resetZoom = () => { if (unzoom) updateUrl({ pf_range: unzoom === DEFAULT_FLOW_WINDOW ? undefined : unzoom, pf_unzoom: undefined }, { push: true }); };
   const value = VALUES.find(([v]) => v === url.pf_value)?.[0] ?? 'avg';
   const setValue = (next: PartsValue) => updateUrl({ pf_value: next === 'avg' ? undefined : next });
   // Refresh reloads only the view on screen: the open table, or All tables.
@@ -124,6 +130,19 @@ export default function PartFlow() {
   }, [url.pf_group, url.pf_at, flow, value]);
   const selectedGroup = selected?.group ?? null;
   useEffect(() => { if (selected) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [selected]);
+  // Escape resets the zoom, as in Time Travel. On window, after document-level handlers: a key already used
+  // (popovers, dialogs, Grafana's own) or typed in a field is left alone.
+  useEffect(() => {
+    if (!unzoom) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+      if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select')) return;
+      updateUrl({ pf_range: unzoom === DEFAULT_FLOW_WINDOW ? undefined : unzoom, pf_unzoom: undefined }, { push: true });
+    };
+    // `window` here is the flow window: the browser's is globalThis.
+    globalThis.addEventListener('keydown', onKey);
+    return () => globalThis.removeEventListener('keydown', onKey);
+  }, [unzoom, updateUrl]);
   // A block's minute: the parts of its size group active in that minute; a legend size group: its active parts now.
   const minute = selected?.column ? { startMs: selected.column.startMs, endMs: selected.column.endMs + 60_000 } : null;
   const groupParts = useLargestParts(service, instances, minute ? null : selectedGroup, snapshot ? snapshot.end.getTime() : null);
@@ -213,8 +232,9 @@ export default function PartFlow() {
       <div className="canvas">
         <div className="scope-summary" aria-label="Chart scope" title={`Counted: ${hosts}\nInsert limits: per partition, every replica of the shards${scope.replica ? ' (selected replica only)' : ''}\nFailed merges, INSERT, SELECT: every replica of the shards`}>
           {scopeItems.map(([key, text, mono]) => <span key={key}><span className="k">{key}</span><span className={mono ? 'mono' : undefined}>{text}</span></span>)}
+          {unzoom && <button type="button" className="reset-zoom" title="Esc or double-click the chart" onClick={resetZoom}>Reset zoom<kbd>Esc</kbd></button>}
         </div>
-        <FlowScene flow={flow} value={value} selected={selected} onSelect={setSelected} partition={scope.partition} scopeHint={scopeHint} limitAppliesToHistory={limitAppliesToHistory} />
+        <FlowScene flow={flow} value={value} selected={selected} onSelect={setSelected} partition={scope.partition} scopeHint={scopeHint} limitAppliesToHistory={limitAppliesToHistory} onZoom={zoomTo} onResetZoom={resetZoom} />
       </div>
       {selectedGroup !== null && (() => { const merges = groupMerges(flow.data.transitions, selectedGroup); return <section ref={detailRef} className="detail" aria-label={`${GROUPS[selectedGroup]} details`}>
         {selected?.column ? (() => {

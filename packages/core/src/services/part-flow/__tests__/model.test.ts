@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, firstConsistentMinute, flowWindow, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
+import { axisTicks, firstConsistentMinute, flowWindow, zoomRange, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
 import type { FlowData, StorageGroup } from '../../../types/part-flow.js';
 
 const instance = (host: string, replica?: string) => ({ host, database: 'app', table: 'events', uuid: host, engine: 'ReplicatedMergeTree', cluster: 'c', ...(replica ? { replica } : {}) });
@@ -118,5 +118,20 @@ describe('flowWindow', () => {
     expect(flowWindow('CUSTOM:2026-12-10T00:00:00.000Z,2026-12-16T00:00:00.000Z')).toEqual({ minutes: 1440, endMs: Date.parse('2026-12-16T00:00:00.000Z') });
     expect(flowWindow('CUSTOM:2026-12-16T09:00:00.000Z,2026-12-16T08:00:00.000Z')).toEqual({ minutes: 60 });
     expect(flowWindow(undefined)).toEqual({ minutes: 60 });
+  });
+});
+
+describe('zoomRange', () => {
+  // Three 2-minute columns from 08:00.
+  const at = (m: number) => Date.parse('2026-12-16T08:00:00.000Z') + m * 60_000;
+  const cols = [0, 2, 4].map(m => ({ startMs: at(m), endMs: at(m + 1) })) as Parameters<typeof zoomRange>[0];
+  it('spans the dragged columns to the end of the last minute, and round-trips through flowWindow', () => {
+    const range = zoomRange(cols, 2, 1);
+    expect(range).toBe('CUSTOM:2026-12-16T08:02:00.000Z,2026-12-16T08:06:00.000Z');
+    expect(flowWindow(range)).toEqual({ minutes: 4, endMs: at(6) });
+  });
+  it('is null across every column', () => {
+    expect(zoomRange(cols, 0, 2)).toBeNull();
+    expect(zoomRange([], 0, 0)).toBeNull();
   });
 });

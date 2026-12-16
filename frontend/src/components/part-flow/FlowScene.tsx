@@ -1,5 +1,5 @@
-import { useId, useState, type MouseEvent, type ReactNode, type CSSProperties } from 'react';
-import { GROUPS, axisTicks, flowColumns, lastMergeByGroup, limitState, sinceLabel, summarize, windowLabel, type FlowColumn, type LoadedFlow, type PartsValue, type Transition } from '@tracehouse/core';
+import { useId, useRef, useState, type MouseEvent, type ReactNode, type CSSProperties } from 'react';
+import { GROUPS, axisTicks, flowColumns, lastMergeByGroup, limitState, sinceLabel, summarize, windowLabel, zoomRange, type FlowColumn, type LoadedFlow, type PartsValue, type Transition } from '@tracehouse/core';
 import { clock, columnTimeLabel as timeLabel, countLabel, rateLabel as rate } from './format';
 
 /** Size groups, L0 to ≥10 GiB: one hue each so a block's size group reads without the legend. */
@@ -11,7 +11,8 @@ const signedRate = (value: number | null, sign: '+' | '−') => value === null |
 
 /** A size group picked from the legend (column null) or one block: the group in one column. */
 export interface BlockSelection { group: number; column: FlowColumn | null }
-interface Props { flow: LoadedFlow; value: PartsValue; selected: BlockSelection | null; onSelect: (selection: BlockSelection | null) => void; partition?: string | null; scopeHint: string; limitAppliesToHistory?: boolean }
+interface Props { flow: LoadedFlow; value: PartsValue; selected: BlockSelection | null; onSelect: (selection: BlockSelection | null) => void; partition?: string | null; scopeHint: string; limitAppliesToHistory?: boolean;
+  /** A drag across columns: their custom range. */ onZoom?: (range: string) => void; /** Double-click on the chart. */ onResetZoom?: () => void }
 
 function T({ x, y, children, size = 12, weight = 400, fill = TEXT, anchor = 'start', style }: { x: number; y: number; children: ReactNode; size?: number; weight?: number; fill?: string; anchor?: 'start' | 'middle' | 'end'; style?: CSSProperties }) {
   return <text x={x} y={y} fontSize={size} fontWeight={weight} fill={fill} textAnchor={anchor} style={style}>{children}</text>;
@@ -38,13 +39,17 @@ function LaneTitle({ x, y, name, unit, colour, hint }: { x: number; y: number; n
 /** Approximate text width in px at a font size, for laying out inline legends. */
 const textWidth = (text: string, size: number) => text.length * size * .58;
 
-export function FlowScene({ flow, value, selected, onSelect, partition, scopeHint, limitAppliesToHistory = false }: Props) {
+export function FlowScene({ flow, value, selected, onSelect, partition, scopeHint, limitAppliesToHistory = false, onZoom, onResetZoom }: Props) {
   const id = useId().replace(/:/g, '');
   // Pointer column, and the size group when it is over a block; null group: the space above the stack.
   const [hover, setHover] = useState<{ col: number; group: number | null } | null>(null);
   const [pinnedMs, setPinnedMs] = useState<number | null>(null);
   const selectedGroup = selected?.group ?? null;
   const [limitsOpen, setLimitsOpen] = useState(false);
+  // Drag to zoom: first and current column; moved once the pointer travels past a click.
+  const [drag, setDrag] = useState<{ from: number; to: number; x: number; moved: boolean } | null>(null);
+  const dragged = useRef(false);
+  const dragging = !!drag?.moved;
   const { data } = flow;
   const s = summarize(data);
   const limits = data.limits;
@@ -213,11 +218,43 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     {cols.length > 0 && [0, 1, 2, 3, 4].map(j => { const i = Math.round(j * (n - 1) / 4), x = j === 4 ? cx + cw : colX(i) + (j === 0 ? 0 : colW / 2);
       return <T key={j} x={x} y={lane} size={10} fill={MUTED} anchor={j === 0 ? 'start' : j === 4 ? 'end' : 'middle'}>{clock(j === 4 ? cols[n - 1].endMs : cols[i].startMs)}</T>; })}
 
-    {/* Pointer layer: a block shows its size group in that column, click opens its details; elsewhere the column tooltip, click pins the column. */}
-    <rect x={cx} y={I0} width={cw} height={END - I0} fill="transparent" data-pointer-layer style={{ cursor: block ? 'pointer' : 'crosshair' }}
-      onMouseMove={event => { const p = pointAt(event, cx, cw, n); setHover(p ? { col: p.col, group: groupAt(p.col, p.y) } : null); }}
-      onMouseLeave={() => setHover(null)}
+    {/* Zoom band: the columns under a drag. */}
+    {dragging && drag && (() => { const a = Math.min(drag.from, drag.to), b = Math.max(drag.from, drag.to);
+      return <g pointerEvents="none" data-zoom-band>
+        <rect x={colX(a)} y={I0} width={colX(b + 1) - colX(a)} height={END - I0} fill={BLUE} opacity={.12} stroke={BLUE} strokeOpacity={.6} />
+        <T x={(colX(a) + colX(b + 1)) / 2} y={I0 - 4} size={10} weight={600} fill={BLUE} anchor="middle">{`${clock(cols[a].startMs)} – ${clock(cols[b].endMs + 60_000)}`}</T>
+      </g>; })()}
+
+    {/* Pointer layer: a block shows its size group in that column, click opens its details; elsewhere the column tooltip, click pins the column.
+        Drag across columns zooms into them; double-click resets the zoom. */}
+    <rect x={cx} y={I0} width={cw} height={END - I0} fill="transparent" data-pointer-layer style={{ cursor: dragging ? 'ew-resize' : block ? 'pointer' : 'crosshair' }}
+      onPointerDown={event => {
+        dragged.current = false;
+        if (!onZoom || event.button !== 0) return;
+        const p = pointAt(event, cx, cw, n);
+        if (!p) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setDrag({ from: p.col, to: p.col, x: event.clientX, moved: false });
+      }}
+      onPointerMove={event => {
+        const p = pointAt(event, cx, cw, n);
+        if (drag && p && (drag.moved || Math.abs(event.clientX - drag.x) > 4)) { setDrag({ ...drag, to: p.col, moved: true }); setHover(null); return; }
+        setHover(p ? { col: p.col, group: groupAt(p.col, p.y) } : null);
+      }}
+      onPointerUp={() => {
+        if (!drag) return;
+        setDrag(null);
+        if (!drag.moved) return;
+        dragged.current = true;
+        const range = zoomRange(cols, drag.from, drag.to);
+        if (range) onZoom?.(range);
+      }}
+      onPointerCancel={() => setDrag(null)}
+      onPointerLeave={() => { if (!drag) setHover(null); }}
+      onDoubleClick={() => onResetZoom?.()}
       onClick={() => {
+        // The click that ends a drag neither pins nor selects.
+        if (dragged.current) { dragged.current = false; return; }
         if (block) { onSelect(isSelectedBlock(block.col, block.group) ? null : { group: block.group, column: cols[block.col] }); return; }
         if (hover) setPinnedMs(pinned === hover.col ? null : cols[hover.col].startMs);
       }} />
@@ -256,7 +293,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     })()}
 
     {/* Hover: one line across every row; beside it a box with the column's values, numbers right-aligned. */}
-    {hovered && shown !== null && (() => {
+    {hovered && shown !== null && !dragging && (() => {
       const hx = colX(shown) + colW / 2, groups = hovered.groups;
       type Row = { label: string; value: string; chip?: string; colour?: string; bold?: boolean } | 'rule';
       const net = hovered.newParts !== null && hovered.merged !== null ? hovered.newParts - hovered.merged : null;
