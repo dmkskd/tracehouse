@@ -27,14 +27,15 @@ export function selectPeers(groups: StorageGroup[], instances: FlowInstance[]): 
     .map(peer => instance.partition ? { ...peer, partition: instance.partition } : peer));
 }
 
-export interface Transition { from: number; to: number; merges: number; failed: number; errorName: string; exception: string; firstFailedMs: number | null }
+export interface Transition { from: number; to: number; merges: number; failed: number; errorName: string; exception: string; firstFailedMs: number | null; lastMergeMs: number | null }
 export interface Limits { host: string; partition: string; total: number; groups: number[]; delay: number; throw: number }
 export interface FlowData {
   minutes: number[];
   /** Active parts at the end of each minute, per group: groups[minute][group]. */
   history: number[][] | null;
   current: { parts: number; bytes: number }[] | null;
-  rates: { newParts: number; downloaded: number; removed: number; failed: number; insertedParts: number; dropped: number; merges: number; mergedParts: number }[] | null;
+  /** Per minute. failedGroups[g]: failed merges whose largest source part is in size group g. */
+  rates: { newParts: number; downloaded: number; removed: number; failed: number; failedGroups: number[]; insertedParts: number; dropped: number; merges: number; mergedParts: number }[] | null;
   inserts: { inserts: number; delayed: number; rejected: number }[] | null;
   reads: { queries: number; p95Parts: number; p95Ms: number }[] | null;
   readsNow: { queries: number; p95Parts: number; p95Ms: number } | null;
@@ -77,7 +78,14 @@ export const mapCurrent = (rows: Row[]) => GROUPS.map((_, g) => {
   const row = rows.find(item => num(item.grp) === g);
   return { parts: num(row?.parts), bytes: num(row?.bytes) };
 });
-export const mapRates = (rows: Row[]) => rows.map(row => ({ newParts: num(row.new_parts), downloaded: num(row.downloaded), removed: num(row.removed), failed: num(row.failed), insertedParts: num(row.inserted_parts), dropped: num(row.dropped), merges: num(row.merges), mergedParts: num(row.merged_parts) }));
+/** Rows of partLogQuery, split by section and parsed; each section keeps the query's order. */
+export function mapPartLog(rows: Row[]): Record<'history' | 'rates' | 'transitions', Row[]> {
+  const out: Record<'history' | 'rates' | 'transitions', Row[]> = { history: [], rates: [], transitions: [] };
+  for (const row of rows) out[String(row.section) as keyof typeof out].push(JSON.parse(String(row.row)) as Row);
+  return out;
+}
+export const mapRates = (rows: Row[]) => rows.map(row => ({ newParts: num(row.new_parts), downloaded: num(row.downloaded), removed: num(row.removed), failed: num(row.failed),
+  failedGroups: GROUPS.map((_, g) => num((row.failed_groups as unknown[] | undefined)?.[g])), insertedParts: num(row.inserted_parts), dropped: num(row.dropped), merges: num(row.merges), mergedParts: num(row.merged_parts) }));
 export const mapInserts = (rows: Row[]) => rows.map(row => ({ inserts: num(row.inserts), delayed: num(row.delayed), rejected: num(row.rejected) }));
 export const mapReads = (rows: Row[]) => rows.map(row => ({ queries: num(row.queries), p95Parts: num(row.p95_parts), p95Ms: num(row.p95_ms) }));
 export function mapReadsSummary(rows: Row[]) {
@@ -87,6 +95,7 @@ export function mapReadsSummary(rows: Row[]) {
 export const mapTransitions = (rows: Row[]): Transition[] => rows.map(row => ({
   from: num(row.from_grp), to: num(row.to_grp), merges: num(row.merges), failed: num(row.failed_merges),
   errorName: String(row.error_name ?? ''), exception: String(row.exception ?? ''), firstFailedMs: num(row.failed_merges) > 0 ? num(row.first_failed_ms) : null,
+  lastMergeMs: num(row.last_merge_ms) > 0 ? num(row.last_merge_ms) : null,
 }));
 export function mapLimits(rows: Row[]): Limits | null {
   return mapPartitions(rows)[0] ?? null;
@@ -100,7 +109,7 @@ export function mapPartitions(rows: Row[]): Limits[] {
 export interface LoadStep { label: string; detail: string; state: 'pending' | 'running' | 'done' | 'error'; ms: number | null; startedAt?: number }
 
 export type TableState = 'bad' | 'warn' | 'ok';
-export interface TableRow { database: string; table: string; maxParts: number; host: string; partition: string; delay: number; throw: number; newParts: number; failedMerges: number; delayedInserts: number; state: TableState }
+export interface TableRow { database: string; table: string; maxParts: number; host: string; partition: string; delay: number; throw: number; newParts: number; mergedParts: number; newSeries: number[]; mergedSeries: number[]; failedMerges: number; delayedInserts: number; state: TableState }
 /**
  * First rule, to be tuned with use. bad: max active parts per partition at parts_to_delay_insert, or failed merges.
  * warn: at half of parts_to_delay_insert, or DelayedInserts.
@@ -115,7 +124,8 @@ const ORDER: Record<TableState, number> = { bad: 0, warn: 1, ok: 2 };
 export function mapTables(rows: Row[]): TableRow[] {
   return rows.map(row => {
     const base = { database: String(row.database), table: String(row.table), maxParts: num(row.max_parts), host: String(row.host), partition: String(row.partition_id),
-      delay: num(row.parts_to_delay_insert), throw: num(row.parts_to_throw_insert), newParts: num(row.new_parts), failedMerges: num(row.failed_merges), delayedInserts: num(row.delayed_inserts) };
+      delay: num(row.parts_to_delay_insert), throw: num(row.parts_to_throw_insert), newParts: num(row.new_parts), mergedParts: num(row.merged_parts),
+      newSeries: ((row.new_series as unknown[] | undefined) ?? []).map(num), mergedSeries: ((row.merged_series as unknown[] | undefined) ?? []).map(num), failedMerges: num(row.failed_merges), delayedInserts: num(row.delayed_inserts) };
     return { ...base, state: tableState(base) };
   }).sort((a, b) => ORDER[a.state] - ORDER[b.state] || b.maxParts - a.maxParts || `${a.database}.${a.table}`.localeCompare(`${b.database}.${b.table}`));
 }
@@ -158,4 +168,44 @@ export function stageStates(data: FlowData) {
   const merges: StageState = (s.failedMerges ?? 0) > 0 || pressure >= 1 ? 'bad' : pressure >= .7 || (data.merging && data.merging.poolTask >= data.merging.poolSize) ? 'warn' : 'ok';
   const select: StageState = data.readsNow && data.readsPrevious && data.readsPrevious.p95Parts > 0 && data.readsNow.p95Parts > data.readsPrevious.p95Parts * 1.5 ? 'warn' : 'ok';
   return { insert, merges, select };
+}
+
+/** Minute ranges [from, to) for at most `columns` columns over `minutes` minutes, in order, covering every minute once. */
+export function minuteBuckets(minutes: number, columns: number): [number, number][] {
+  const n = Math.max(0, minutes), c = Math.max(1, Math.min(n, columns));
+  return Array.from({ length: n ? c : 0 }, (_, b) => [Math.floor((b * n) / c), Math.floor(((b + 1) * n) / c)] as [number, number]);
+}
+
+/**
+ * Size-group columns for the active-parts blocks, one per bucket of minutes. Active parts: the bucket's last minute
+ * (null before the first consistent minute). Rates and INSERT queries: per-minute average. Failed merges, delayed and rejected inserts: totals.
+ * SELECT: max p95 parts read over minutes with queries (null without queries).
+ */
+export function flowColumns(data: FlowData, columns: number) {
+  const from = data.history ? firstConsistentMinute(data.history) : 0;
+  return minuteBuckets(data.minutes.length, columns).map(([a, b]) => {
+    const span = Math.max(1, b - a);
+    const rates = data.rates?.slice(a, b) ?? [], inserts = data.inserts?.slice(a, b) ?? [], reads = (data.reads?.slice(a, b) ?? []).filter(r => r.queries > 0);
+    const sum = <T,>(rows: T[], pick: (row: T) => number) => rows.reduce((t, row) => t + pick(row), 0);
+    return {
+      startMs: data.minutes[a], endMs: data.minutes[b - 1],
+      groups: data.history && b - 1 >= from ? data.history[b - 1] : null,
+      newParts: data.rates ? sum(rates, r => r.newParts + r.downloaded) / span : null,
+      merged: data.rates ? sum(rates, r => r.removed) / span : null,
+      failed: sum(rates, r => r.failed),
+      failedGroups: GROUPS.map((_, g) => sum(rates, r => r.failedGroups[g] ?? 0)),
+      insertQueries: data.inserts ? sum(inserts, r => r.inserts) / span : null,
+      delayed: sum(inserts, r => r.delayed), rejected: sum(inserts, r => r.rejected),
+      p95Parts: reads.length ? Math.max(...reads.map(r => r.p95Parts)) : null,
+    };
+  });
+}
+export type FlowColumn = ReturnType<typeof flowColumns>[number];
+
+/** Latest successful merge per source size group (null when none in the interval). */
+export function lastMergeByGroup(transitions: Transition[] | null) {
+  return GROUPS.map((_, g) => {
+    const times = (transitions ?? []).filter(t => t.from === g && t.lastMergeMs !== null).map(t => t.lastMergeMs!);
+    return times.length ? Math.max(...times) : null;
+  });
 }

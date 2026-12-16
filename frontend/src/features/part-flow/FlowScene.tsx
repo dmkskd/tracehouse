@@ -1,244 +1,265 @@
-import { useId, useState, type MouseEvent, type ReactNode } from 'react';
-import { bytesLabel, countLabel } from '../part-lifecycle/model';
-import { GROUPS, axisTicks, firstConsistentMinute, stageStates, summarize, type StageState, type Transition } from './model';
+import { useId, useState, type MouseEvent, type ReactNode, type CSSProperties } from 'react';
+import { countLabel } from '../part-lifecycle/model';
+import { GROUPS, axisTicks, flowColumns, lastMergeByGroup, summarize, type Transition } from './model';
 import type { LoadedFlow } from './usePartFlow';
 
-const COLOURS = ['#e0a24a', '#c9d8f2', '#a3bce6', '#7d9fd9', '#5a82c6', '#3d64a8'];
-const LINE_COLOURS = ['#c98a2e', '#9fb6e0', '#8ba6d8', '#6a8fd0', '#5a82c6', '#3d64a8'];
-const BLUE = '#417cdf', TEAL = '#278d81', PURPLE = '#8454ce', RED = '#c64c59', AMBER = '#a87525';
+/** Size groups, L0 to ≥10 GiB: one hue each so a block's size group reads without the legend. */
+const COLOURS = ['#e0a33a', '#9fd3b4', '#4fa79a', '#4a7fc1', '#2f4b8f', '#6a4c93'];
+const BLUE = '#417cdf', TEAL = '#278d81', PURPLE = '#8454ce', RED = '#c64c59', AMBER = '#a87525', NEW = '#d08f2a', MERGED = '#3d6ca8';
 const MUTED = 'var(--text-muted)', TEXT = 'var(--text-primary)', LINE = 'var(--border-primary)';
-const STATE_COLOUR: Record<StageState, string> = { ok: TEAL, warn: AMBER, bad: RED };
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-const rate = (value: number | null) => value === null ? '—' : value < 10 ? value.toFixed(1) : countLabel(Math.round(value));
+const rate = (value: number | null) => value === null ? '—' : value === 0 ? '0' : value < 10 ? value.toFixed(1) : countLabel(Math.round(value));
+/** Rate with a sign; zero has none. */
+const signedRate = (value: number | null, sign: '+' | '−') => value === null || value === 0 ? rate(value) : `${sign}${rate(value)}`;
+const span = (minutes: number) => minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
 
-interface Props { flow: LoadedFlow; selectedGroup: number | null; onSelectGroup: (group: number | null) => void; partition?: string | null; scope: string; scopeHint: string }
+interface Props { flow: LoadedFlow; selectedGroup: number | null; onSelectGroup: (group: number | null) => void; partition?: string | null; scopeHint: string }
 
-function T({ x, y, children, size = 12, weight = 400, fill = TEXT, anchor = 'start' }: { x: number; y: number; children: ReactNode; size?: number; weight?: number; fill?: string; anchor?: 'start' | 'middle' | 'end' }) {
-  return <text x={x} y={y} fontSize={size} fontWeight={weight} fill={fill} textAnchor={anchor}>{children}</text>;
+function T({ x, y, children, size = 12, weight = 400, fill = TEXT, anchor = 'start', style }: { x: number; y: number; children: ReactNode; size?: number; weight?: number; fill?: string; anchor?: 'start' | 'middle' | 'end'; style?: CSSProperties }) {
+  return <text x={x} y={y} fontSize={size} fontWeight={weight} fill={fill} textAnchor={anchor} style={style}>{children}</text>;
 }
-function Pill({ x, y, label, fill }: { x: number; y: number; label: string; fill: string }) {
-  const width = label.length * 6.3 + 16;
-  return <g><rect x={x} y={y - 13} width={width} height={19} rx={9.5} fill={fill} /><T x={x + width / 2} y={y + 1} size={11} weight={600} fill="#fff" anchor="middle">{label}</T></g>;
-}
-/** Minute index under the pointer, from screen to SVG coordinates. */
+/** Column index under the pointer, from screen to SVG coordinates. */
 function indexAt(event: MouseEvent<SVGRectElement>, x: number, w: number, n: number) {
   const svg = event.currentTarget.ownerSVGElement, matrix = svg?.getScreenCTM();
   if (!svg || !matrix) return null;
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-  return Math.round(Math.min(1, Math.max(0, (point.x - x) / w)) * n);
+  return Math.min(n - 1, Math.max(0, Math.floor(((point.x - x) / w) * n)));
 }
-const tickLabel = (v: number) => Number.isInteger(v) ? countLabel(v) : v.toFixed(1);
+/** Lane title above a plot, Time Travel style: spaced capitals, the measure in the lane colour. */
+function LaneTitle({ x, y, name, unit, colour, hint }: { x: number; y: number; name: string; unit: string; colour: string; hint: string }) {
+  return <text x={x} y={y} fontSize={10.5} fontWeight={600} letterSpacing={1.1} fill={MUTED}><title>{hint}</title>{name} <tspan fill={colour}>{unit}</tspan></text>;
+}
+/** Approximate text width in px at a font size, for laying out inline legends. */
+const textWidth = (text: string, size: number) => text.length * size * .58;
 
-/** Small time series with a y axis; tick labels sit on the gridlines inside the chart; minutes without a value (null) break the line. */
-function Spark({ x, y, w, h, values, colour, reference, start, end, hover, onHover, format }: { x: number; y: number; w: number; h: number; values: (number | null)[]; colour: string; reference?: number; start: number; end: number; hover: number | null; onHover: (index: number | null) => void; format: (v: number) => string }) {
-  const known = values.filter((v): v is number => v !== null);
-  const ticks = axisTicks(Math.max(...known, reference ?? 0)), hi = ticks[ticks.length - 1], n = Math.max(1, values.length - 1);
-  const px = (i: number) => x + (i / n) * w, py = (v: number) => y + h - (v / hi) * h;
-  const runs: [number, number][][] = [];
-  values.forEach((v, i) => { if (v === null) return; if (i === 0 || values[i - 1] === null) runs.push([]); runs[runs.length - 1].push([px(i), py(v)]); });
-  return <g>
-    {ticks.map(t => <g key={t}>
-      <line x1={x} x2={x + w} y1={py(t)} y2={py(t)} stroke={LINE} strokeDasharray={t === 0 ? undefined : '2 3'} />
-      {t > 0 && <T x={x + 3} y={py(t) + 11} size={10} fill={MUTED}>{tickLabel(t)}</T>}
-    </g>)}
-    {runs.map((run, i) => <g key={i}>
-      <path d={`M${run[0][0]},${y + h} L${run.map(([a, b]) => `${a},${b}`).join(' L')} L${run[run.length - 1][0]},${y + h} Z`} fill={colour} opacity={.18} />
-      {run.length > 1 ? <path d={`M${run.map(([a, b]) => `${a},${b}`).join(' L')}`} fill="none" stroke={colour} strokeWidth={2} /> : <circle cx={run[0][0]} cy={run[0][1]} r={1.5} fill={colour} />}
-    </g>)}
-    {reference !== undefined && <line x1={x} x2={x + w} y1={py(reference)} y2={py(reference)} stroke={colour} strokeDasharray="5 3" strokeWidth={1.5} opacity={.8} />}
-    {hover !== null && hover < values.length && <g pointerEvents="none">
-      <line x1={px(hover)} x2={px(hover)} y1={y} y2={y + h} stroke={TEXT} strokeWidth={1} opacity={.5} />
-      <T x={Math.min(Math.max(px(hover), x + 30), x + w - 30)} y={y - 4} size={11} weight={600} anchor="middle">{values[hover] === null ? 'no data' : format(values[hover]!)}</T>
-    </g>}
-    <rect x={x} y={y} width={w} height={h} fill="transparent" onMouseMove={event => onHover(indexAt(event, x, w, n))} onMouseLeave={() => onHover(null)} />
-    <T x={x} y={y + h + 20} size={9} fill={MUTED}>{clock(start)}</T>
-    {known.length < values.length && <T x={x + w / 2} y={y + h + 20} size={9} fill={MUTED} anchor="middle">gaps: no queries</T>}
-    <T x={x + w} y={y + h + 20} size={9} fill={MUTED} anchor="end">{clock(end)}</T>
-  </g>;
-}
-function Stage({ x, w, title, note, value, state, colour, tip, first, hint }: { x: number; w: number; title: string; note: string; value?: string; state: StageState; colour: string; tip: boolean; first: boolean; hint: string }) {
-  const y = 6, h = 40, c = STATE_COLOUR[state], filled = false;
-  const d = `M${x},${y} L${x + w - (tip ? 14 : 0)},${y} L${x + w},${y + h / 2} L${x + w - (tip ? 14 : 0)},${y + h} L${x},${y + h} ${first ? '' : `L${x + 14},${y + h / 2}`} Z`;
-  const tx = x + (first ? 12 : 24);
-  return <g>
-    <title>{hint}</title>
-    <path d={d} fill={filled ? c : 'none'} stroke={c} strokeWidth={state === 'ok' ? 1.2 : 2} />
-    <T x={tx} y={y + 17} weight={700} fill={filled ? '#fff' : colour}>{title}</T>
-    <T x={tx} y={y + 32} size={11} weight={600} fill={filled ? '#fff' : c}>{note}</T>
-    {value && <T x={x + w - (tip ? 22 : 12)} y={y + 25} size={15} weight={700} fill={filled ? '#fff' : colour} anchor="end">{value}</T>}
-  </g>;
-}
-
-export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scope, scopeHint }: Props) {
+export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scopeHint }: Props) {
   const id = useId().replace(/:/g, '');
   const [hover, setHover] = useState<number | null>(null);
-  const { data, start, end } = flow;
-  const s = summarize(data), states = stageStates(data);
-  const t0 = data.minutes[0] ?? start.getTime(), t1 = data.minutes[data.minutes.length - 1] ?? end.getTime();
-  const x0 = 272, right = 930, limits = data.limits;
-  // Column boxes: INSERT 20..230, active parts x0-16..right+16, SELECT right+44..1220. Each stage chevron spans its column.
-  const midL = x0 - 16, midR = right + 16, selL = right + 44;
+  const [limitsOpen, setLimitsOpen] = useState(false);
+  const { data } = flow;
+  const s = summarize(data);
+  const limits = data.limits;
+  // One white card, Time Travel style: four lanes on one time axis, a title row above each, y-axis numbers left of the plot.
+  const cx = 64, cw = 1160;
+  const cols = flowColumns(data, 90), n = Math.max(1, cols.length), colW = cw / n, bw = Math.max(2, colW - 2);
+  const colX = (i: number) => cx + i * colW;
+  const TITLE = 26;                           // title row above each plot
+  const it = 16, iy = it + 12, ih = 64;       // INSERT
+  const at = iy + ih + TITLE + 8, ay = at + 14, ah = 240;   // active parts
+  const rt = ay + ah + TITLE + 4, ry = rt + 12, rh = 70;    // NewPart vs MergeParts
+  const st = ry + rh + TITLE + 4, sy = st + 12, sh = 50;    // SELECT
+  const I0 = iy, END = sy + sh;
+  const lane = END + 20;
+  const height = lane + 14;
 
-  // Lane: INSERT and SELECT panels start level with the limits bar; the chart sits below the bar.
-  const lane = 62, laneH = 98 + 192 + 32;
-  const by = lane + 20, bh = 22;
-  const cx = x0, cy = lane + 98, cw = right - x0, ch = 192;
-
-  // Size-group cards, with merge arrows in the gaps between neighbours.
-  const ky = lane + laneH + 40, gap = 46, kw = (1200 - 5 * gap) / 6, kh = 96, kx = (g: number) => 20 + g * (kw + gap);
   const transitions = (data.transitions ?? []).filter(t => t.from >= 0);
   const sumOf = (rows: Transition[], pick: (t: Transition) => number) => rows.reduce((total, t) => total + pick(t), 0);
   const failedFrom = GROUPS.map((_, g) => sumOf(transitions.filter(t => t.from === g), t => t.failed));
-  const next = GROUPS.map((_, g) => sumOf(transitions.filter(t => t.from === g && t.to === g + 1), t => t.merges));
-  const jumps = transitions.filter(t => t.merges > 0 && t.to >= 0 && t.to !== t.from && t.to !== t.from + 1);
+  const endMs = data.minutes[data.minutes.length - 1] ?? flow.end.getTime();
+  const lastMerge = lastMergeByGroup(data.transitions);
+  const window = span(data.minutes.length);
 
-  const from = data.history ? firstConsistentMinute(data.history) : 0;
-  const shown = data.history?.slice(from) ?? null;
-  const totals = shown?.map(row => row.reduce((a, b) => a + b, 0)) ?? [];
-  const max = axisTicks(Math.max(1, ...totals))[2], n = Math.max(1, (data.history?.length ?? 1) - 1);
-  const cpx = (i: number) => cx + ((i + from) / n) * cw, cpy = (v: number) => cy + ch - (v / max) * ch;
-  const bands = shown && shown.length ? GROUPS.map((_, g) => {
-    const lower = shown.map(row => row.slice(0, g).reduce((a, b) => a + b, 0));
-    const upper = shown.map((row, i) => lower[i] + row[g]);
-    return `M${upper.map((v, i) => `${cpx(i)},${cpy(v)}`).join(' L')} L${lower.map((v, i) => `${cpx(i)},${cpy(v)}`).reverse().join(' L')} Z`;
-  }) : [];
-  const delayedMinutes = data.inserts?.map(row => row.delayed + row.rejected > 0) ?? [];
-  const failedMinutes = data.rates?.map(row => row.failed > 0) ?? [];
-  const lmax = limits ? limits.throw * 1.04 : 1, lx = (v: number) => x0 + Math.min(1, v / lmax) * (right - x0);
-  const readsWorse = states.select !== 'ok';
-  const height = ky + kh + 34;
-  const insertHint = `${s.insertsPerMinute === null ? 'insert queries unavailable' : `${rate(s.insertsPerMinute)} insert queries / min`} · ${s.partsPerInsert === null ? `${countLabel(s.downloaded ?? 0)} parts received from replicas` : `${s.partsPerInsert.toFixed(1)} new parts per insert`} · ${countLabel(s.delayed ?? 0)} delayed · ${countLabel(s.rejected ?? 0)} rejected inserts`;
-  const merging = data.merging;
-  const mergeHint = `${countLabel(s.failedMerges ?? 0)} failed merges · ${merging ? `${countLabel(merging.running)} merges running · merge pool ${countLabel(merging.poolTask)}/${countLabel(merging.poolSize)} on ${merging.poolHost}` : 'merge state unavailable'}`;
-  const selectHint = (() => { const now = data.readsNow, previous = data.readsPrevious;
-    return now ? `${countLabel(now.queries)} queries · duration p95 ${countLabel(Math.round(now.p95Ms))} ms${previous ? ` · previous interval: ${countLabel(Math.round(previous.p95Parts))} parts, ${countLabel(Math.round(previous.p95Ms))} ms (dashed)` : ' · no previous interval'}` : 'no SELECT on this table'; })();
+  // Blocks: one block = k active parts. With one partition the dashed insert limits are drawn when within reach.
+  const totals = cols.map(c => c.groups ? c.groups.reduce((a, b) => a + b, 0) : 0);
+  const peak = Math.max(1, ...totals);
+  const showLimits = !!(partition && limits && peak >= limits.delay * .4);
+  const top = Math.max(peak * 1.05, showLimits && limits ? limits.delay * 1.1 : 0);
+  // Blocks resize to fill the height: few parts give tall blocks (up to 10 px), many give 5 px blocks of k parts each.
+  const k = Math.max(1, Math.ceil(top / Math.floor(ah / 5))), blockH = Math.min(10, ah / Math.max(1, Math.ceil(top / k)));
+  const blockY = (parts: number) => ay + ah - (parts / k) * blockH;
+  const unknown = cols.findIndex(c => c.groups !== null);
+  const now = cols[cols.length - 1]?.groups ?? null;
+
+  // Each row's scale ends on a round tick so its y-axis numbers are round.
+  const ceilTick = (v: number) => { const t = axisTicks(Math.max(1, v)); return t[t.length - 1]; };
+  const imax = ceilTick(Math.max(...cols.map(c => c.insertQueries ?? 0)));
+  const rmax = ceilTick(Math.max(...cols.map(c => Math.max(c.newParts ?? 0, c.merged ?? 0))));
+  const smax = ceilTick(Math.max(...cols.map(c => c.p95Parts ?? 0)));
+  /** y-axis numbers left of the plot with dashed gridlines; the zero line solid. */
+  const axis = (y0: number, h: number, hi: number, ticks: number[] = [0, hi / 2, hi]) => ticks.map(v => { const y = y0 + h - (v / hi) * h; return <g key={v}>
+    <line x1={cx} x2={cx + cw} y1={y} y2={y} stroke={LINE} strokeDasharray={v > 0 ? '3 4' : undefined} />
+    <T x={cx - 8} y={y + 3.5} size={10} fill={MUTED} anchor="end">{Number.isInteger(v) ? countLabel(v) : v.toFixed(1)}</T>
+  </g>; });
+  const line = (values: (number | null)[], y0: number, h: number, hi: number) =>
+    values.map((v, i) => v === null ? null : `${colX(i) + colW / 2},${y0 + h - (v / hi) * h}`).filter(Boolean).join(' ');
+
+  const insertHint = `INSERT queries per minute writing to this table (query_log QueryFinish, table level, all replicas of the shards). Each creates one or more new parts, counted in NewPart below. Amber mark: DelayedInserts; red: RejectedInserts. ${s.partsPerInsert === null ? '' : `${s.partsPerInsert.toFixed(1)} new parts per INSERT · `}${countLabel(s.delayed ?? 0)} delayed · ${countLabel(s.rejected ?? 0)} rejected inserts`;
+  const hovered = hover !== null ? cols[hover] : null;
+  const selectHint = [
+    'Parts read per SELECT on this table: ProfileEvents SelectedParts in query_log (QueryFinish).',
+    'Line: 95th percentile per minute; gaps: minutes without SELECT.',
+    'Rises with active parts: each extra part in the read range is one more part to open.',
+    data.readsNow ? `This interval: ${countLabel(data.readsNow.queries)} queries, p95 ${countLabel(Math.round(data.readsNow.p95Parts))} parts, ${countLabel(Math.round(data.readsNow.p95Ms))} ms.` : 'No SELECT in this interval.',
+    data.readsPrevious ? `Previous interval: p95 ${countLabel(Math.round(data.readsPrevious.p95Parts))} parts, ${countLabel(Math.round(data.readsPrevious.p95Ms))} ms.` : '',
+    partition ? 'Table level: query_log has no partition_id.' : '',
+  ].filter(Boolean).join('\n');
 
   return <svg viewBox={`0 0 1240 ${height}`} role="img" aria-label="Inserts add parts, merges remove them, SELECT reads them" style={{ display: 'block', width: '100%', minWidth: 1100 }}>
     <defs>{[['blue', BLUE], ['teal', TEAL], ['purple', PURPLE], ['red', RED]].map(([name, colour]) =>
-      <marker key={name} id={`${id}-${name}`} viewBox="0 0 10 10" refX={8} refY={5} markerWidth={10} markerHeight={10} markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill={colour} /></marker>)}</defs>
+      <marker key={name} id={`${id}-${name}`} viewBox="0 0 10 10" refX={8} refY={5} markerWidth={10} markerHeight={10} markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill={colour} /></marker>)}    </defs>
 
-    {/* Stage strip: measured state of each stage. */}
-    <Stage x={20} w={230 - 20 + 14} first tip title={`INSERT · in +${rate(s.addedPerMinute)}/min`} note={s.rejected ? `${countLabel(s.rejected)} rejected inserts` : s.delayed ? `${countLabel(s.delayed)} delayed inserts` : 'no delayed inserts'} state={states.insert} colour={BLUE} hint={insertHint} />
-    <Stage x={midL - 6} w={midR - (midL - 6) + 14} tip first={false} title="ACTIVE PARTS · MERGES" value={`out −${rate(s.removedPerMinute)}/min`}
-      note={s.failedMerges ? `${countLabel(s.failedMerges)} failed merge${s.failedMerges === 1 ? '' : 's'}` : limits && limits.total >= limits.delay ? 'over parts_to_delay_insert' : states.merges === 'warn' ? 'close to limit or merge pool full' : 'merges keeping up'} state={states.merges} colour={TEAL} hint={mergeHint} />
-    <Stage x={selL - 10} w={1220 - (selL - 10)} tip={false} first={false} title="SELECT" note={readsWorse ? 'more parts per query than before' : 'parts per query unchanged'} state={states.select} colour={PURPLE} hint={selectHint} />
-
-    <rect x={midL} y={lane} width={midR - midL} height={laneH} rx={10} fill="rgba(36,50,72,.035)" />
-    {/* Limits: max active parts per partition, on one replica. */}
-    {limits ? <g>
-      <T x={x0} y={by - 7} size={10} fill={MUTED}><title>Max active parts per partition. Limits apply per partition on each replica.</title>{`partition_id ${limits.partition} · ${limits.host}`}</T>
-      <rect x={x0} y={by} width={right - x0} height={bh} rx={4} fill="none" stroke={LINE} />
-      {limits.groups.map((count, g) => { const from = limits.groups.slice(0, g).reduce((a, b) => a + b, 0); return <rect key={g} x={lx(from)} y={by} width={Math.max(0, lx(from + count) - lx(from))} height={bh} fill={COLOURS[g]} />; })}
-      {([[limits.delay, 'parts_to_delay_insert', AMBER, 'middle'], [limits.throw, 'parts_to_throw_insert', RED, 'end']] as const).map(([v, name, colour, anchor]) => <g key={name}>
-        <line x1={lx(v)} x2={lx(v)} y1={by - 5} y2={by + bh + 5} stroke={colour} strokeWidth={2.5} />
-        <T x={lx(v)} y={by + bh + 17} size={10} weight={600} fill={colour} anchor={anchor}>{`${name} ${countLabel(v)}`}</T>
-      </g>)}
-      <T x={lx(limits.total) + 10} y={by + 16} size={14} weight={700} fill={limits.total >= limits.delay ? RED : limits.total >= limits.delay * .7 ? AMBER : TEXT}>{`${countLabel(limits.total)} active parts`}</T>
-    </g> : <T x={x0} y={by + 16} fill={MUTED}>{data.errors.Limits ? 'Limits unavailable' : 'No active parts'}</T>}
-
-    {/* INSERT panel. */}
-    <rect x={20} y={lane} width={210} height={laneH} rx={10} fill="rgba(65,124,223,.07)" stroke={states.insert === 'ok' ? 'none' : STATE_COLOUR[states.insert]} strokeWidth={2} />
-    <T x={36} y={lane + 26} size={12} weight={700} fill={BLUE}>{partition && <title>query_log: table level</title>}INSERT</T>
-    <T x={36} y={lane + 58} size={24} weight={650} fill={BLUE}><title>{insertHint}</title>{`+${rate(s.addedPerMinute)}`}</T>
-    {(s.delayed || s.rejected) ? (() => { const label = s.rejected ? `${countLabel(s.rejected)} rejected` : `${countLabel(s.delayed ?? 0)} delayed`; return <Pill x={218 - (label.length * 6.3 + 16)} y={lane + 26} label={label} fill={s.rejected ? RED : AMBER} />; })() : null}
-    <T x={36} y={lane + 76} size={11} fill={MUTED}><title>NewPart, or DownloadPart of an inserted part</title>new parts / min</T>
-    {data.rates && <Spark x={36} y={cy} w={178} h={ch} values={data.rates.map(r => r.newParts + r.downloaded)} colour={BLUE} start={t0} end={t1} hover={hover} onHover={setHover} format={v => `${countLabel(v)} parts`} />}
-    {delayedMinutes.map((on, i) => on ? <rect key={i} x={36 + (i / Math.max(1, delayedMinutes.length - 1)) * 178 - 1.5} y={cy + ch + 4} width={3} height={5} fill={AMBER} /> : null)}
-
-    {/* Stacked active parts, all size groups. */}
-    <T x={cx} y={cy - 10} size={13} weight={600}><title>{`${scopeHint}. Stacked by size group. Before now: estimated back from system.parts using part_log.`}</title>{`Active parts · ${scope}`}</T>
-    <T x={cx + cw} y={cy - 10} size={13} weight={700} anchor="end">{s.totalNow === null ? '—' : `${countLabel(s.totalNow)} now`}</T>
-    <rect x={cx} y={cy} width={cw} height={ch} fill="none" stroke={LINE} />
-    <clipPath id={`${id}-chart`}><rect x={cx} y={cy} width={cw} height={ch} /></clipPath>
-    {from > 0 && <g>
-      <rect x={cx} y={cy} width={cpx(0) - cx} height={ch} fill="var(--bg-secondary)" opacity={.8} />
-      <T x={cx + 8} y={cy + ch / 2} size={10} fill={MUTED}><title>Parts removed without a logged event</title>{`unknown before ${clock(data.minutes[from])}`}</T>
-    </g>}
-    {bands.map((d, g) => <path key={g} clipPath={`url(#${id}-chart)`} d={d} fill={COLOURS[g]} opacity={selectedGroup === null || selectedGroup === g ? .92 : .3} stroke="none" />)}
-    {!data.history && <T x={cx + cw / 2} y={cy + ch / 2} anchor="middle" fill={MUTED}>Active-part history unavailable</T>}
-    {axisTicks(Math.max(1, ...totals)).map(t => <g key={t}>
-      <line x1={cx} x2={cx + cw} y1={cpy(t)} y2={cpy(t)} stroke={LINE} strokeDasharray={t === 0 ? undefined : '2 3'} />
-      {t > 0 && <T x={cx + 5} y={cpy(t) + 12} size={10} fill={MUTED}>{tickLabel(t)}</T>}
+    {/* INSERT queries per minute; DelayedInserts / RejectedInserts marked at the foot of the bar. */}
+    <LaneTitle x={cx} y={it} name="INSERT" unit="QUERIES/MIN" colour={NEW} hint={insertHint} />
+    {data.inserts && axis(iy, ih, imax)}
+    {cols.map((c, i) => <g key={i}>
+      {c.insertQueries !== null && c.insertQueries > 0 && <rect x={colX(i) + 1} y={iy + ih - (c.insertQueries / imax) * ih} width={bw} height={(c.insertQueries / imax) * ih} rx={1.5} fill={NEW} opacity={.8} />}
+      {(c.rejected > 0 || c.delayed > 0) && <rect x={colX(i) + 1} y={iy + ih - 5} width={bw} height={4} fill={c.rejected > 0 ? RED : AMBER}><title>{c.rejected > 0 ? `${countLabel(c.rejected)} RejectedInserts` : `${countLabel(c.delayed)} DelayedInserts`}</title></rect>}
     </g>)}
-    {delayedMinutes.map((on, i) => on ? <rect key={i} x={cx + (i / Math.max(1, delayedMinutes.length - 1)) * cw - 3} y={cy + ch + 4} width={6} height={6} fill={AMBER} /> : null)}
-    {failedMinutes.map((on, i) => on ? <rect key={i} x={cx + (i / Math.max(1, failedMinutes.length - 1)) * cw - 1} y={cy + ch + 12} width={2} height={6} fill={RED} /> : null)}
-    {(() => {
-      const n = Math.max(1, (data.history?.length ?? 1) - 1);
-      const box = hover !== null && data.history && hover < data.history.length ? (() => {
-        const hx = cx + (hover / n) * cw, row = data.history[hover], known = hover >= from;
-        const lines = known ? [`${countLabel(row.reduce((a, b) => a + b, 0))} active parts`, ...GROUPS.map((name, g) => `${name}: ${countLabel(row[g])}`).filter((_, g) => row[g] > 0)] : ['unknown'];
-        const rt = data.rates?.[hover];
-        if (rt) {
-          lines.push(`+${countLabel(rt.newParts + rt.downloaded)} new parts`);
-          if (rt.merges) lines.push(`${countLabel(rt.merges)} merges: ${countLabel(rt.mergedParts)} → ${countLabel(rt.merges)} parts`);
-          if (rt.dropped) lines.push(`${countLabel(rt.dropped)} dropped`);
-        }
-        const bw = 170, bx = hx + bw + 12 > cx + cw ? hx - bw - 8 : hx + 8;
-        return <g pointerEvents="none">
-          <line x1={hx} x2={hx} y1={cy} y2={cy + ch} stroke={TEXT} opacity={.5} />
-          <rect x={bx} y={cy + 6} width={bw} height={22 + lines.length * 15} rx={5} fill="var(--bg-primary, #111)" stroke={LINE} opacity={.95} />
-          <T x={bx + 10} y={cy + 22} size={11} weight={700}>{clock(data.minutes[hover])}</T>
-          {lines.map((text, i) => <T key={i} x={bx + 10} y={cy + 38 + i * 15} size={11} fill={i === 0 ? TEXT : MUTED}>{text}</T>)}
+    {!data.inserts && <T x={cx + cw / 2} y={iy + ih / 2} anchor="middle" fill={MUTED}>INSERT queries unavailable</T>}
+
+    {/* Active parts as blocks: one column per bucket, largest size group at the bottom, L0 on top. */}
+    <LaneTitle x={cx} y={at} name="ACTIVE PARTS" unit="BY SIZE GROUP" colour={TEXT} hint={`${scopeHint}. Per minute from part_log: each part counted from its creation to its merge or drop; parts active now from system.parts. Parts with no merge or drop in part_log that are no longer active are left out.`} />
+    {data.history && axisTicks(top).map(v => { const y = blockY(v); return y >= ay - 2 && <g key={v}>
+      <line x1={cx} x2={cx + cw} y1={y} y2={y} stroke={LINE} strokeDasharray={v > 0 ? '3 4' : undefined} />
+      <T x={cx - 8} y={y + 3.5} size={10} fill={MUTED} anchor="end">{countLabel(v)}</T>
+    </g>; })}
+    {cols.map((c, i) => {
+      if (!c.groups) return null;
+      let stacked = 0;
+      return <g key={i}>{[5, 4, 3, 2, 1, 0].map(g => {
+        const blocks = Math.round(c.groups![g] / k), base = stacked;
+        stacked += blocks;
+        if (!blocks) return null;
+        const dim = selectedGroup !== null && selectedGroup !== g;
+        return <g key={g} opacity={dim ? .3 : 1}>
+          {/* One bar per size group; faint lines mark each block; a gap separates groups. */}
+          <rect x={colX(i) + 1} y={ay + ah - (base + blocks) * blockH + 1.5} width={bw} height={blocks * blockH - 1.5} rx={2} fill={COLOURS[g]} />
+          {Array.from({ length: blocks - 1 }, (_, b) => { const y = ay + ah - (base + b + 1) * blockH; return <line key={b} x1={colX(i) + 1} x2={colX(i) + 1 + bw} y1={y} y2={y} stroke="#fff" strokeOpacity={.35} />; })}
+          {c.failedGroups[g] > 0 && <rect x={colX(i) + .5} y={ay + ah - (base + blocks) * blockH} width={bw + 1} height={blocks * blockH} fill="none" stroke={RED} strokeWidth={1.5}><title>{`${countLabel(c.failedGroups[g])} failed merges of ${GROUPS[g]} parts`}</title></rect>}
         </g>;
-      })() : null;
-      return <>{box}<rect x={cx} y={cy} width={cw} height={ch} fill="transparent" onMouseMove={event => setHover(indexAt(event, cx, cw, n))} onMouseLeave={() => setHover(null)} /></>;
-    })()}
-    <T x={cx} y={cy + ch + 20} size={9} fill={MUTED}>{clock(t0)}</T>
-    <T x={cx + cw} y={cy + ch + 20} size={9} fill={MUTED} anchor="end">{clock(t1)}</T>
-    <path d={`M232,${cy + ch - 12} L${midL - 4},${cy + ch - 12}`} stroke={BLUE} strokeWidth={Math.min(12, 3 + (s.addedPerMinute ?? 0) / 12)} opacity={.55} markerEnd={`url(#${id}-blue)`} />
-
-    {/* SELECT panel. */}
+      })}</g>;
+    })}
+    {unknown > 0 && <g><rect x={cx} y={ay} width={colX(unknown) - cx} height={ah} fill="var(--bg-secondary)" opacity={.8} />
+      <T x={cx + 8} y={ay + ah / 2} size={10} fill={MUTED}><title>Parts removed without a logged event</title>{`unknown before ${clock(cols[unknown].startMs)}`}</T></g>}
+    {!data.history && <T x={cx + cw / 2} y={ay + ah / 2} anchor="middle" fill={MUTED}>Active-part history unavailable</T>}
+    {showLimits && limits && ([[limits.delay, 'parts_to_delay_insert', AMBER], [limits.throw, 'parts_to_throw_insert', RED]] as const).map(([v, name, colour]) => blockY(v) >= ay && <g key={name}>
+      <line x1={cx} x2={cx + cw} y1={blockY(v)} y2={blockY(v)} stroke={colour} strokeDasharray="5 4" strokeWidth={1.5} />
+      <T x={cx + 4} y={blockY(v) - 5} size={10} fill={colour}>{`${name} ${countLabel(v)}`}</T>
+    </g>)}
+    {/* Title row, inline: block scale, then per size group colour, name, active parts now and time since its last successful
+        merge (red when its merges failed). Click a group for details. */}
     {(() => {
-      const sx = selL, sw = 1220 - sx, now = data.readsNow, previous = data.readsPrevious;
-      return <g>
-        <rect x={sx} y={lane} width={sw} height={laneH} rx={10} fill="rgba(132,84,206,.07)" stroke={readsWorse ? AMBER : 'none'} strokeWidth={2} />
-        <path d={`M${midR + 2},${cy + ch / 2} L${sx - 4},${cy + ch / 2}`} stroke={PURPLE} strokeWidth={2} strokeDasharray="4 3" markerEnd={`url(#${id}-purple)`} />
-        <T x={sx + 16} y={lane + 26} size={12} weight={700} fill={PURPLE}>{partition && <title>query_log: table level</title>}SELECT</T>
-        <T x={sx + 16} y={lane + 58} size={24} weight={650} fill={readsWorse ? AMBER : PURPLE}><title>{selectHint}</title>{now ? countLabel(Math.round(now.p95Parts)) : '—'}</T>
-        <T x={sx + 16} y={lane + 76} size={11} fill={MUTED}><title>SelectedParts in query_log, all size groups</title>parts read per query, p95</T>
-        {data.reads && <Spark x={sx + 16} y={cy} w={sw - 32} h={ch} values={data.reads.map(r => r.queries > 0 ? r.p95Parts : null)} colour={readsWorse ? AMBER : PURPLE} reference={previous?.p95Parts} start={t0} end={t1} hover={hover} onHover={setHover} format={v => `${countLabel(Math.round(v))} parts / query`} />}
+      let x = cx + textWidth('ACTIVE PARTS BY SIZE GROUP', 10.5) + 36;
+      const scale = <g key="scale"><rect x={x} y={at - 8} width={14} height={Math.min(blockH - 1, 7)} rx={2} fill="#9ca3af" />
+        <T x={x + 19} y={at} size={10.5} fill={MUTED}>{`= ${countLabel(k)} part${k === 1 ? '' : 's'}`}</T></g>;
+      x += 19 + textWidth(`= ${countLabel(k)} parts`, 10.5) + 22;
+      const items = now ? [0, 1, 2, 3, 4, 5].filter(g => now[g] > 0).map(g => {
+        const bad = failedFrom[g] > 0, last = lastMerge[g];
+        const mins = last === null ? null : Math.round((endMs - last) / 60000);
+        const ago = g === 0 ? '' : mins === null ? `>${window}` : mins < 1 ? '<1m' : mins < 120 ? `${mins}m` : mins < 48 * 60 ? `${Math.round(mins / 60)}h` : `${Math.round(mins / 1440)}d`;
+        const sel = selectedGroup === g, activate = () => onSelectGroup(sel ? null : g);
+        const x0 = x, label = `${GROUPS[g]} ${countLabel(now[g])}${ago ? ` · ${ago}` : ''}`, w = 14 + textWidth(label, 10.5) + 8;
+        x += w + 10;
+        return <g key={g} role="button" tabIndex={0} aria-pressed={sel} aria-label={`${GROUPS[g]}: ${sel ? 'close' : 'open'} details`} style={{ cursor: 'pointer' }}
+          onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }}>
+          <title>{`${GROUPS[g]}: ${countLabel(now[g])} active parts${g > 0 ? ` · ${last === null ? `no successful merge in the last ${window}` : `last successful merge ${clock(last)}`}` : ''}${bad ? ` · ${countLabel(failedFrom[g])} failed merges` : ''} · click for details`}</title>
+          <rect x={x0 - 4} y={at - 12} width={w + 4} height={17} rx={4} fill={sel ? 'rgba(65,124,223,.14)' : 'transparent'} />
+          <rect x={x0} y={at - 8} width={9} height={9} rx={2} fill={COLOURS[g]} />
+          <T x={x0 + 14} y={at} size={10.5} fill={bad ? RED : TEXT}>{`${GROUPS[g]} `}<tspan fontWeight={700}>{countLabel(now[g])}</tspan>{ago && <tspan fill={bad ? RED : MUTED} fontWeight={bad ? 700 : 400}>{` · ${ago}`}</tspan>}</T>
+        </g>;
+      }) : [];
+      return <g>{scale}{items}</g>;
+    })()}
+
+    {/* New parts vs merged parts per minute: merged as a line over a soft area, new dashed on top. */}
+    <LaneTitle x={cx} y={rt} name="NEWPART VS" unit="MERGEPARTS · PARTS/MIN" colour={MERGED} hint={'Dashed amber: new parts per minute (part_log NewPart, and DownloadPart of inserted parts).\nBlue: parts removed by merges per minute (MergeParts: source parts − result parts).'} />
+    <T x={cx + cw} y={rt} size={10.5} anchor="end"><tspan fill={NEW}>- - new</tspan><tspan fill={MERGED}>{'   — merged'}</tspan></T>
+    {data.rates && axis(ry, rh, rmax)}
+    {data.rates && cols.length > 1 && <>
+      <polygon points={`${line(cols.map(c => c.merged ?? 0), ry, rh, rmax)} ${colX(n - 1) + colW / 2},${ry + rh} ${colX(0) + colW / 2},${ry + rh}`} fill={MERGED} opacity={.12} />
+      <polyline points={line(cols.map(c => c.merged), ry, rh, rmax)} fill="none" stroke={MERGED} strokeWidth={1.8} />
+      <polyline points={line(cols.map(c => c.newParts), ry, rh, rmax)} fill="none" stroke={NEW} strokeWidth={1.6} strokeDasharray="4 3" />
+    </>}
+    {!data.rates && <T x={cx + cw / 2} y={ry + rh / 2} anchor="middle" fill={MUTED}>Part log rates unavailable</T>}
+
+    {/* SELECT: parts read per query, p95, as a line over a soft area; gaps where no SELECT ran. */}
+    <LaneTitle x={cx} y={st} name="SELECT" unit="PARTS READ · P95" colour={PURPLE} hint={selectHint} />
+    {data.reads && axis(sy, sh, smax)}
+    {data.reads ? (() => {
+      const runs: { i: number; v: number }[][] = [];
+      cols.forEach((c, i) => { if (c.p95Parts === null) return; const last = runs[runs.length - 1]; if (last && last[last.length - 1].i === i - 1) last.push({ i, v: c.p95Parts }); else runs.push([{ i, v: c.p95Parts }]); });
+      return runs.map((run, r) => { const pts = run.map(p => `${colX(p.i) + colW / 2},${sy + sh - (p.v / smax) * sh}`);
+        return <g key={r}>
+          {run.length > 1 && <polygon points={`${pts.join(' ')} ${colX(run[run.length - 1].i) + colW / 2},${sy + sh} ${colX(run[0].i) + colW / 2},${sy + sh}`} fill={PURPLE} opacity={.12} />}
+          {run.length > 1 ? <polyline points={pts.join(' ')} fill="none" stroke={PURPLE} strokeWidth={1.8} /> : <circle cx={colX(run[0].i) + colW / 2} cy={sy + sh - (run[0].v / smax) * sh} r={2} fill={PURPLE} />}
+        </g>; });
+    })() : <T x={cx + cw / 2} y={sy + sh / 2} anchor="middle" fill={MUTED}>SELECT history unavailable</T>}
+
+    {/* Time axis: five ticks across the window. */}
+    {cols.length > 0 && [0, 1, 2, 3, 4].map(j => { const i = Math.round(j * (n - 1) / 4), x = j === 4 ? cx + cw : colX(i) + (j === 0 ? 0 : colW / 2);
+      return <T key={j} x={x} y={lane} size={10} fill={MUTED} anchor={j === 0 ? 'start' : j === 4 ? 'end' : 'middle'}>{clock(j === 4 ? cols[n - 1].endMs : cols[i].startMs)}</T>; })}
+
+    <rect x={cx} y={I0} width={cw} height={END - I0} fill="transparent" onMouseMove={event => setHover(indexAt(event, cx, cw, n))} onMouseLeave={() => setHover(null)} />
+
+    {/* Insert limits: a chip at the right of the ACTIVE PARTS title row; hover for both limits on a linear gauge. */}
+    {limits && (() => {
+      const pressure = limits.total / Math.max(1, limits.delay), state = pressure >= 1 ? RED : pressure >= .7 ? AMBER : TEAL;
+      const w = 150, x = cx + cw - w, y = at - 14;
+      const pw = 300, px = cx + cw - pw, py = y + 26, gx = px + 16, gw = pw - 32, gy = py + 58;
+      const lx = (v: number) => gx + Math.min(1, v / limits.throw) * gw;
+      const rows = [
+        ['largest partition', countLabel(limits.total), TEXT],
+        ['parts_to_delay_insert', countLabel(limits.delay), AMBER],
+        ['parts_to_throw_insert', countLabel(limits.throw), RED],
+      ] as const;
+      return <g onMouseEnter={() => setLimitsOpen(true)} onMouseLeave={() => setLimitsOpen(false)} style={{ cursor: 'default' }}>
+        <rect x={x} y={y} width={w} height={20} rx={10} fill="var(--bg-secondary)" stroke={LINE} />
+        <circle cx={x + 12} cy={y + 10} r={3.5} fill={state} />
+        <T x={x + 21} y={y + 14} size={10.5}><tspan fontWeight={700}>{countLabel(limits.total)}</tspan>{` / ${countLabel(limits.delay)} delay limit`}</T>
+        {limitsOpen && <g>
+          <rect x={px} y={py} width={pw} height={142} rx={8} fill="var(--bg-secondary)" stroke={LINE} style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.18))' }} />
+          <T x={px + 16} y={py + 20} size={11} weight={700}><title>Limits apply per partition on each replica</title>Insert limits</T>
+          <T x={px + pw - 16} y={py + 20} size={10} fill={MUTED} anchor="end"><title>{limits.host}</title>{`partition_id ${limits.partition} · ${limits.host.split('-').slice(-3).join('-')}`}</T>
+          {/* Linear, 0 to parts_to_throw_insert: the gap to the limits at true scale. */}
+          <rect x={gx} y={gy - 4} width={gw} height={8} rx={4} fill="var(--bg-tertiary, #eceef2)" />
+          <rect x={gx} y={gy - 4} width={Math.max(3, lx(limits.total) - gx)} height={8} rx={4} fill={state} />
+          <line x1={lx(limits.delay)} x2={lx(limits.delay)} y1={gy - 9} y2={gy + 9} stroke={AMBER} strokeWidth={2} />
+          <line x1={lx(limits.throw) - 1} x2={lx(limits.throw) - 1} y1={gy - 9} y2={gy + 9} stroke={RED} strokeWidth={2} />
+          {rows.map(([name, value, colour], i) => { const ry0 = py + 92 + i * 17; return <g key={name}>
+            <rect x={px + 16} y={ry0 - 8} width={8} height={8} rx={2} fill={i === 0 ? state : colour} />
+            <T x={px + 30} y={ry0} size={10.5} fill={i === 0 ? TEXT : colour}>{name}</T>
+            <T x={px + pw - 16} y={ry0} size={10.5} weight={700} fill={i === 0 ? TEXT : colour} anchor="end">{value}</T>
+          </g>; })}
+        </g>}
       </g>;
     })()}
 
-    {/* Size-group cards, click for details. Merges to the next group sit in the gap between cards. */}
-    <T x={20} y={ky - 12} size={12} weight={600} fill={MUTED}><title>{`Colours as in the chart. L0 = level 0, others by bytes_on_disk. Arrows: merges ${clock(t0)}–${clock(t1)}, largest source part's group → result group.`}</title>Size groups</T>
-    {GROUPS.map((name, g) => {
-      const x = kx(g), sel = selectedGroup === g, failing = failedFrom[g] > 0;
-      const values = data.history?.map(row => row[g]) ?? [], nowN = data.current?.[g].parts ?? values[values.length - 1] ?? 0, delta = values.length ? values[values.length - 1] - values[0] : 0;
-      const growing = delta > Math.max(20, (values[0] ?? 0) * .5);
-      const activate = () => onSelectGroup(sel ? null : g);
-      const levels = data.levels?.[g] ?? [], most = Math.max(1, ...levels.map(l => l.parts)), bw = 8, hx = x + kw - 12 - levels.length * bw, hb = ky + 58;
-      const into = jumps.filter(t => t.to === g).map(t => `${countLabel(t.merges)} merges from ${GROUPS[t.from]}`);
-      return <g key={name} role="button" tabIndex={0} aria-pressed={sel} aria-label={`${name}: ${sel ? 'close' : 'open'} details`} className="flow-card" style={{ cursor: 'pointer' }} onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }}>
-        <title>{`${data.current ? `${bytesLabel(data.current[g].bytes)} · ` : ''}${into.length ? `${into.join(' · ')} · ` : ''}${sel ? 'close details' : 'click for details'}`}</title>
-        <rect className="flow-card-frame" x={x} y={ky} width={kw} height={kh} rx={8} fill={sel ? 'rgba(65,124,223,.08)' : 'var(--bg-secondary)'} stroke={sel ? BLUE : failing ? RED : LINE} strokeWidth={sel || failing ? 2 : 1} />
-        <rect x={x + 10} y={ky + 10} width={24} height={4} rx={2} fill={COLOURS[g]} />
-        <T x={x + 10} y={ky + 30} size={11} weight={600} fill={TEXT}>{name}</T>
-        <T x={x + 10} y={ky + 56} size={22} weight={600} fill={TEXT}>{data.current ? countLabel(nowN) : '—'}</T>
-        <T x={x + 10} y={ky + 72} size={10} weight={growing ? 600 : 400} fill={growing ? AMBER : MUTED}>{values.length ? `${delta >= 0 ? '+' : ''}${countLabel(delta)} in window` : ''}</T>
-        {/* Active parts per minute in the window, between the count and the level bars. */}
-        {values.length > 1 && (() => { const lo = Math.min(...values, 0), hi = Math.max(...values, lo + 1), sx = x + 70, sw = Math.max(20, hx - 10 - sx);
-          return <path d={`M${values.map((v, i) => `${sx + (i / (values.length - 1)) * sw},${ky + 60 - ((v - lo) / (hi - lo)) * 20}`).join(' L')}`} fill="none" stroke={growing ? AMBER : LINE_COLOURS[g]} strokeWidth={1.5} />; })()}
-        {/* Active parts by merge level, right of the count: one bar per level present. */}
-        {levels.length > 0 && <g>
-          {levels.map((l, i) => { const h = Math.max(2, (l.parts / most) * 26); return <rect key={l.level} x={hx + i * bw} y={hb - h} width={bw - 2} height={h} fill={COLOURS[g]}><title>{`L${l.level}: ${countLabel(l.parts)} active parts`}</title></rect>; })}
-          <T x={x + kw - 12} y={hb + 12} size={9} fill={MUTED} anchor="end">{levels.length === 1 ? `L${levels[0].level}` : `L${levels[0].level}–${levels[levels.length - 1].level}`}</T>
-        </g>}
-        {/* Footer: the details control. */}
-        <path d={`M${x},${ky + kh - 20} H${x + kw} V${ky + kh - 8} a8,8 0 0 1 -8,8 H${x + 8} a8,8 0 0 1 -8,-8 Z`} fill={sel ? 'rgba(65,124,223,.18)' : 'rgba(65,124,223,.08)'} />
-        <T x={x + kw / 2} y={ky + kh - 6} size={10} weight={600} fill={BLUE} anchor="middle">{sel ? 'close ▴' : 'details ▾'}</T>
+    {/* Hover: one line across every row; beside it a box with the column's values, numbers right-aligned. */}
+    {hovered && hover !== null && (() => {
+      const hx = colX(hover) + colW / 2, groups = hovered.groups;
+      type Row = { label: string; value: string; chip?: string; colour?: string; bold?: boolean } | 'rule';
+      const net = hovered.newParts !== null && hovered.merged !== null ? hovered.newParts - hovered.merged : null;
+      const rows: Row[] = [
+        ...(groups ? [0, 1, 2, 3, 4, 5].filter(g => groups[g] > 0).map(g => ({ label: GROUPS[g], value: countLabel(groups[g]), chip: COLOURS[g] })) : [{ label: 'active parts unknown', value: '' }]),
+        'rule',
+        { label: 'new parts /min', value: signedRate(hovered.newParts, '+'), chip: NEW },
+        { label: 'merged parts /min', value: signedRate(hovered.merged, '−'), chip: MERGED },
+        ...(net !== null ? [{ label: 'net /min', value: signedRate(Math.abs(net), net >= 0 ? '+' : '−'), bold: true }] : []),
+        ...(hovered.failed ? [{ label: 'failed merges', value: countLabel(hovered.failed), colour: RED }] : []),
+        ...(hovered.rejected ? [{ label: 'RejectedInserts', value: countLabel(hovered.rejected), colour: RED }] : hovered.delayed ? [{ label: 'DelayedInserts', value: countLabel(hovered.delayed), colour: AMBER }] : []),
+        'rule',
+        { label: 'SELECT p95 parts read', value: hovered.p95Parts !== null ? countLabel(Math.round(hovered.p95Parts)) : '—', chip: PURPLE },
+      ];
+      const w = 220, lineH = 16, h = 44 + rows.reduce((t, r) => t + (r === 'rule' ? 9 : lineH), 0);
+      const bx = hx + w + 14 > cx + cw ? hx - w - 10 : hx + 10, by0 = I0 + 6;
+      let y = by0 + 42;
+      return <g pointerEvents="none">
+        <line x1={hx} x2={hx} y1={I0} y2={END} stroke={TEXT} opacity={.4} />
+        <rect x={bx} y={by0} width={w} height={h} rx={8} fill="var(--bg-secondary)" stroke={LINE} style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.15))' }} />
+        <T x={bx + 12} y={by0 + 20} size={12} weight={700}>{hovered.startMs === hovered.endMs ? clock(hovered.startMs) : `${clock(hovered.startMs)}–${clock(hovered.endMs)}`}</T>
+        <T x={bx + w - 12} y={by0 + 20} size={12} weight={700} anchor="end">{groups ? `${countLabel(groups.reduce((a, b) => a + b, 0))} active parts` : ''}</T>
+        <line x1={bx + 12} x2={bx + w - 12} y1={by0 + 28} y2={by0 + 28} stroke={LINE} />
+        {rows.map((r, i) => {
+          if (r === 'rule') { y += 9; return <line key={i} x1={bx + 12} x2={bx + w - 12} y1={y - 12} y2={y - 12} stroke={LINE} strokeDasharray="2 3" />; }
+          const at = y; y += lineH;
+          return <g key={i}>
+            {r.chip && <rect x={bx + 12} y={at - 8} width={8} height={8} rx={2} fill={r.chip} />}
+            <T x={bx + (r.chip ? 26 : 12)} y={at} size={11} weight={r.bold ? 700 : 400} fill={r.colour ?? MUTED}>{r.label}</T>
+            <T x={bx + w - 12} y={at} size={11} weight={r.bold ? 700 : 600} fill={r.colour ?? TEXT} anchor="end">{r.value}</T>
+          </g>;
+        })}
       </g>;
-    })}
-    {/* Merges into the next group, and failed merges, in the gap after each card. */}
-    {GROUPS.map((_, g) => {
-      if (g === GROUPS.length - 1 && !failedFrom[g]) return null;
-      const gx = kx(g) + kw, my = ky + kh / 2;
-      return <g key={`gap-${g}`}>
-        {next[g] > 0 && <><path d={`M${gx + 4},${my} L${gx + gap - 4},${my}`} stroke={TEAL} strokeWidth={Math.min(5, 1.5 + Math.log10(next[g] + 1))} markerEnd={`url(#${id}-teal)`} />
-          <T x={gx + gap / 2} y={my - 8} size={10} weight={600} fill={TEAL} anchor="middle">{countLabel(next[g])}</T></>}
-        {failedFrom[g] > 0 && <T x={gx + gap / 2} y={my + 20} size={10} weight={700} fill={RED} anchor="middle">{`✕ ${countLabel(failedFrom[g])}`}</T>}
-      </g>;
-    })}
-    {s.unattributedMerges ? <T x={20} y={height - 6} size={10} fill={MUTED}><title>Source part size unknown (created over 8 days ago)</title>{`${countLabel(s.unattributedMerges)} merges not drawn`}</T> : null}
+    })()}
+    {s.unattributedMerges ? <T x={cx + cw} y={height - 6} size={10} fill={MUTED} anchor="end"><title>Source part size unknown (created over 8 days ago)</title>{`${countLabel(s.unattributedMerges)} merges not drawn`}</T> : null}
   </svg>;
 }

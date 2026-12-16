@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { IClickHouseAdapter } from '@tracehouse/core';
 import type { Row, Scope } from '../part-lifecycle/model';
-import { hostPartsQuery, partitionsQuery, tablesQuery, levelsQuery, serverNowQuery, currentQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, ratesQuery, readsQuery, transitionsQuery } from './queries';
-import { emptyFlow, flowKey, mapLevels, mapCurrent, mapHistory, mapInserts, mapMerging, mapPartitions, mapTables, num, type FlowInstance, type LoadStep, type TableRow, mapRates, mapReads, mapReadsSummary, mapTransitions, type FlowData } from './model';
+import { hostPartsQuery, partLogQuery, partitionsQuery, tablesQuery, levelsQuery, serverNowQuery, currentQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, ratesQuery, readsQuery, transitionsQuery } from './queries';
+import { emptyFlow, flowKey, mapLevels, mapCurrent, mapHistory, mapInserts, mapMerging, mapPartitions, mapTables, num, type FlowInstance, type LoadStep, type TableRow, mapRates, mapPartLog, mapReads, mapReadsSummary, mapTransitions, type FlowData } from './model';
 
 export interface LoadedFlow { key: string; data: FlowData; start: Date; end: Date }
 
@@ -23,8 +23,9 @@ export const FLOW_READS: [string, string][] = [
 const pendingSteps = (): Record<string, LoadStep> => Object.fromEntries(FLOW_READS.map(([label, detail]) => [label, { label, detail, state: 'pending', ms: null }]));
 
 /** `limitsOn`: instances whose partitions are listed against the limits (all replicas of the shards, or the chosen replica). */
-export function usePartFlow(adapter: IClickHouseAdapter | undefined, instances: FlowInstance[], peers: FlowInstance[][], limitsOn: FlowInstance[], minutes: number, revision: number) {
-  const key = JSON.stringify([instances.map(flowKey), limitsOn.map(flowKey), minutes, revision]);
+/** `materialize`: the server accepts MATERIALIZED CTEs (capability materialized_cte). */
+export function usePartFlow(adapter: IClickHouseAdapter | undefined, instances: FlowInstance[], peers: FlowInstance[][], limitsOn: FlowInstance[], minutes: number, revision: number, materialize: boolean) {
+  const key = JSON.stringify([instances.map(flowKey), limitsOn.map(flowKey), minutes, revision, materialize]);
   const [loaded, setLoaded] = useState<LoadedFlow | null>(null);
   const [progress, setProgress] = useState<{ key: string; steps: Record<string, LoadStep> } | null>(null);
   useEffect(() => {
@@ -38,11 +39,13 @@ export function usePartFlow(adapter: IClickHouseAdapter | undefined, instances: 
         return { key, steps: { ...steps, [name]: { ...steps[name], state, ms, startedAt } } };
       });
     };
-    const read = async <T,>(name: string, sql: Parameters<IClickHouseAdapter['executeQuery']>[0], map: (rows: Row[]) => T): Promise<T | null> => {
+    /** One query; `names` are the load steps it covers (several when one query returns several results). */
+    const read = async <T,>(names: string | string[], sql: Parameters<IClickHouseAdapter['executeQuery']>[0], map: (rows: Row[]) => T): Promise<T | null> => {
+      const list = typeof names === 'string' ? [names] : names;
       const began = performance.now();
-      mark(name, 'running');
-      try { const value = map(await adapter.executeQuery<Row>(sql)); mark(name, 'done', performance.now() - began); return value; }
-      catch (error) { errors[name] = error instanceof Error ? error.message : String(error); mark(name, 'error', performance.now() - began); return null; }
+      list.forEach(name => mark(name, 'running'));
+      try { const value = map(await adapter.executeQuery<Row>(sql)); list.forEach(name => mark(name, 'done', performance.now() - began)); return value; }
+      catch (error) { list.forEach(name => { errors[name] = error instanceof Error ? error.message : String(error); mark(name, 'error', performance.now() - began); }); return null; }
     };
     void (async () => {
     // End at the server's current time: the last minute's part_log changes then match system.parts now,
@@ -54,14 +57,20 @@ export function usePartFlow(adapter: IClickHouseAdapter | undefined, instances: 
     if (cancelled) return;
     const end = new Date(Number(clock.now_ms)), start = new Date(end.getTime() - minutes * 60000);
     const reads = readsQuery(peers, start, end);
+    // With MATERIALIZED CTEs one query returns all three part_log results; otherwise three queries.
+    const partLog = materialize
+      ? read(['Active parts history', 'Part log rates', 'Merges between groups'], partLogQuery(instances, peers, start, end), mapPartLog)
+      : null;
+    const fromPartLog = <T,>(name: string, section: 'history' | 'rates' | 'transitions', sql: () => Parameters<IClickHouseAdapter['executeQuery']>[0], map: (rows: Row[]) => T) =>
+      partLog ? partLog.then(result => result && map(result[section])) : read(name, sql(), map);
     await Promise.all([
-      read('Active parts history', historyQuery(instances, peers, start, end), mapHistory),
+      fromPartLog('Active parts history', 'history', () => historyQuery(instances, peers, start, end), mapHistory),
       read('Active parts', currentQuery(instances), mapCurrent),
-      read('Part log rates', ratesQuery(instances, peers, start, end), mapRates),
+      fromPartLog('Part log rates', 'rates', () => ratesQuery(instances, peers, start, end), mapRates),
       read('Inserts', insertsQuery(peers, start, end), mapInserts),
       read('SELECT per minute', reads.series, mapReads),
       read('SELECT, previous interval', reads.summary, mapReadsSummary),
-      read('Merges between groups', transitionsQuery(instances, peers, start, end), mapTransitions),
+      fromPartLog('Merges between groups', 'transitions', () => transitionsQuery(instances, peers, start, end), mapTransitions),
       read('Limits', limitsQuery(limitsOn), mapPartitions),
       read('Merge state', mergeStateQuery(instances, peers), mapMerging),
       read('Levels', levelsQuery(instances), mapLevels),
@@ -75,7 +84,7 @@ export function usePartFlow(adapter: IClickHouseAdapter | undefined, instances: 
     });
     })().catch(error => { if (!cancelled) setLoaded({ key, start: new Date(), end: new Date(), data: emptyFlow({ 'Server time': error instanceof Error ? error.message : String(error) }) }); });
     return () => { cancelled = true; };
-  }, [adapter, instances, peers, limitsOn, minutes, key]);
+  }, [adapter, instances, peers, limitsOn, minutes, materialize, key]);
   const steps = progress?.key === key ? progress.steps : pendingSteps();
   return { flow: loaded?.key === key ? loaded : null, loading: !!adapter && instances.length > 0 && loaded?.key !== key, steps: FLOW_READS.map(([label]) => steps[label]) };
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { css } from '@emotion/css';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
+import { useMonitoringCapabilitiesStore } from '../../stores/monitoringCapabilitiesStore';
 import { PermissionGate } from '../../components/shared/PermissionGate';
 import { bytesLabel, countLabel } from '../part-lifecycle/model';
 import { instanceKey, loadCatalog, logicalTables, resolveTopology, type Catalog, type Topology } from '../part-lifecycle/topology';
@@ -16,7 +17,9 @@ import type { Scope } from '../part-lifecycle/model';
 
 const WINDOWS = [[15, '15 min'], [60, '1 hour'], [180, '3 hours'], [1440, '24 hours']] as const;
 const page = css`
-  flex: 1; overflow: auto; min-height: 0; padding: 12px 24px 32px; color: var(--text-primary); font-size: 13px;
+  flex: 1; overflow: auto; min-height: 0; color: var(--text-primary); font-size: 13px;
+  .pf-header { padding: 12px 16px 10px; border-bottom: 1px solid var(--border-primary); background: var(--bg-secondary); }
+  .pf-body { padding: 16px 16px 32px; }
   > .bar > button, > .bar select, .detail button { font: inherit; color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border-primary); border-radius: 5px; padding: 5px 10px; cursor: pointer; }
   > .bar > button[aria-pressed='true'] { border-color: #417cdf; background: rgba(65,124,223,.12); }
   button:focus-visible, select:focus-visible { outline: 2px solid #417cdf; outline-offset: 2px; }
@@ -26,31 +29,37 @@ const page = css`
   .chip small { display: block; color: var(--text-muted); font-size: 11px; }
   .finding { font-size: 15px; font-weight: 500; padding: 10px 14px; border-left: 4px solid #278d81; background: var(--bg-secondary); margin: 10px 0 12px; }
   .finding.warn { border-color: #a87525; } .finding.bad { border-color: #c64c59; }
-  .canvas { border: 1px solid var(--border-primary); border-radius: 8px; overflow-x: auto; padding: 10px 0; }
+  .canvas { border: 1px solid var(--border-primary); border-radius: 10px; background: var(--bg-secondary); box-shadow: 0 1px 3px rgba(0,0,0,.2); overflow-x: auto; padding: 12px 0 4px; }
   .strip { display: flex; flex-wrap: wrap; gap: 10px 48px; padding: 14px 20px; border: 1px solid var(--border-primary); border-radius: 8px; margin-top: 12px; }
   .strip b { display: block; font-size: 24px; font-weight: 600; }
   .strip span { color: var(--text-muted); font-size: 12px; }
-  .detail { margin-top: 12px; border: 1px solid var(--border-primary); border-radius: 8px; padding: 14px 18px; }
+  .detail { margin-top: 12px; border: 1px solid var(--border-primary); border-radius: 10px; background: var(--bg-secondary); box-shadow: 0 1px 3px rgba(0,0,0,.2); padding: 14px 18px; }
   .detail h3 { margin: 0 0 10px; font-size: 15px; }
   .detail table { width: 100%; border-collapse: collapse; font-size: 12px; }
   .detail th, .detail td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border-primary); }
   .detail th { color: var(--text-muted); font-weight: 500; }
   .err { color: #c64c59; overflow-wrap: anywhere; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .head { gap: 12px; } .head > b { font-size: 16px; } .head .grow { flex: 1; }
+  .head { gap: 12px; } .head h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--text-primary); } .head .grow { flex: 1; }
+  .title-row { min-height: 44px; margin: 0 0 8px; } .toolbar { margin: 0; }
   .head > .back { border: none; background: none; padding: 0; color: #417cdf; font-size: 13px; } .head > .back:hover { text-decoration: underline; }
-  .scope-box { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px; border: 1px solid var(--border-primary); border-radius: 8px; background: var(--bg-tertiary); }
+  .scope-box { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid var(--border-primary); border-radius: 8px; background: var(--bg-card); }
   .scope-box .sep { width: 1px; align-self: stretch; margin: 2px 4px; background: var(--border-primary); }
-  .tables table { border-collapse: collapse; }
-  .tables table { width: 100%; }
-  .tables th, .tables td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border-primary); }
-  .tables th { color: var(--text-muted); font-weight: 500; font-size: 12px; }
-  .tables .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .card { border: 1px solid var(--border-primary); border-radius: 10px; background: var(--bg-secondary); box-shadow: 0 1px 3px rgba(0,0,0,.2); overflow: hidden; }
+  .tables table { width: 100%; border-collapse: collapse; }
+  .tables th { text-align: left; padding: 12px 14px 8px; border-bottom: 1px solid var(--border-primary); font-size: 10.5px; font-weight: 600; letter-spacing: 1.1px; color: var(--text-muted); white-space: nowrap; }
+  .tables td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--border-primary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .tables tr:last-child td { border-bottom: none; }
+  .tables .num { text-align: right; }
   .tables tr.open { cursor: pointer; }
-  .tables tr.open:hover { background: rgba(65,124,223,.08); }
+  .tables tr.open:hover td { background: rgba(65,124,223,.06); }
   .tables .link { color: #417cdf; } .tables tr.open:hover .link { text-decoration: underline; }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; }
-  .flow-card:hover .flow-card-frame, .flow-card:focus-visible .flow-card-frame { stroke: #417cdf; stroke-width: 2; }
+  .tables .muted { color: var(--text-muted); opacity: .8; }
+  .gauge { display: inline-flex; align-items: center; gap: 10px; }
+  .gauge .track { position: relative; height: 6px; border-radius: 3px; background: var(--bg-tertiary); }
+  .gauge .fill { position: absolute; left: 0; top: 0; height: 6px; border-radius: 3px; }
+  .gauge .tick { position: absolute; top: -4px; width: 2px; height: 14px; border-radius: 1px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 10px; vertical-align: 1px; }
 `;
 
 export default function PartFlow() {
@@ -95,7 +104,8 @@ export default function PartFlow() {
   // Partitions offered for the current shard / replica choice, on every replica whose limits apply.
   const partitionScope = useMemo(() => limitsOn.map(instance => ({ ...instance, partition: undefined })), [limitsOn]);
   const partitionList = usePartitions(services?.adapter, logical ? partitionScope : [], revision);
-  const { flow, loading, steps } = usePartFlow(services?.adapter, logical ? instances : [], peers, limitsOn, minutes, revision);
+  const materialize = useMonitoringCapabilitiesStore(state => state.flags.hasMaterializedCte);
+  const { flow, loading, steps } = usePartFlow(services?.adapter, logical ? instances : [], peers, limitsOn, minutes, revision, materialize);
   const groupParts = useGroupParts(services?.adapter, instances, selectedGroup, flow?.key ?? '');
   const focusedGroup = groups.find(group => group.key === scope.group);
 
@@ -106,7 +116,6 @@ export default function PartFlow() {
     : (!catalog || !resolved || (loading && !flow) ? [catalogStep, step('Table topology', 'clusters, replicas', !!resolved, !!resolved?.error),
         ...steps.map(item => resolved ? item : { ...item, state: 'pending' as const })] : null);
   const hosts = instances.map(instance => instance.host).join(', ');
-  const scopeLabel = `${scope.group === 'all' ? (groups.length > 1 ? 'all shards' : 'table') : focusedGroup?.label ?? ''}${scope.partition ? ` · partition_id ${scope.partition}` : ''}`;
   const scopeHint = `${hosts} · ${scope.partition ? `partition_id ${scope.partition}` : 'all partitions'}`;
   const range = logical ? flow : overview?.value ?? null;
   // Replica names without the prefix all hosts share; the full name is in the hover.
@@ -136,8 +145,12 @@ export default function PartFlow() {
 
 
   return <div className={page}>
-    <div className="bar head">
-      {logical ? <><button className="back" onClick={() => openTable(null)}>← All tables</button><b>{logical.database}.{logical.table}</b></> : <b>All tables</b>}
+    <header className="pf-header">
+    <div className="bar head title-row">
+      {logical ? <><button className="back" onClick={() => openTable(null)}>← All tables</button><h2>{logical.database}.{logical.table}</h2></> : <h2>All tables</h2>}
+      <span className="grow" />
+    </div>
+    <div className="bar head toolbar">
       {scopeControls}
       <span className="grow" />
       <div className="scope-box" title={range ? `${range.start.toLocaleString()} → ${range.end.toLocaleTimeString()} · ends 15 s ago: part_log is written in batches` : undefined}>
@@ -148,6 +161,8 @@ export default function PartFlow() {
         <div className={segmentsStyle}><button onClick={() => setRevision(value => value + 1)} disabled={logical ? loading : !overview} title="Refresh">↻</button></div>
       </div>
     </div>
+    </header>
+    <div className="pf-body">
 
 
     {catalog?.error && <PermissionGate error={catalog.error} title="Tables" />}
@@ -159,7 +174,7 @@ export default function PartFlow() {
 
     {logical && flow && <>
       {Object.entries(flow.data.errors).map(([name, error]) => <details key={name} className="err"><summary>{name} unavailable</summary>{error}</details>)}
-      <div className="canvas"><FlowScene flow={flow} selectedGroup={selectedGroup} onSelectGroup={setSelectedGroup} partition={scope.partition} scope={scopeLabel} scopeHint={scopeHint} /></div>
+      <div className="canvas"><FlowScene flow={flow} selectedGroup={selectedGroup} onSelectGroup={setSelectedGroup} partition={scope.partition} scopeHint={scopeHint} /></div>
       {selectedGroup !== null && <section className="detail" aria-label={`${GROUPS[selectedGroup]} details`}>
         <h3>{GROUPS[selectedGroup]} · details</h3>
         <div className="strip" style={{ marginTop: 0, border: 'none', padding: '0 0 10px' }}>
@@ -176,5 +191,6 @@ export default function PartFlow() {
               {!groupParts.rows?.length && <tr><td colSpan={7} className="muted">No active parts in this group</td></tr>}</tbody></table>}
       </section>}
     </>}
+    </div>
   </div>;
 }

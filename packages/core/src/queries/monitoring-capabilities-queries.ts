@@ -203,7 +203,9 @@ WHERE name IN (
     'send_logs_level',
     'query_profiler_cpu_time_period_ns',
     'query_profiler_real_time_period_ns',
-    'allow_introspection_functions'
+    'allow_introspection_functions',
+    'enable_materialized_cte',
+    'readonly'
 )
 ORDER BY name
 `;

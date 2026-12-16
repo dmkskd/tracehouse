@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { IClickHouseAdapter } from '@tracehouse/core';
 import { instanceKey } from '../part-lifecycle/topology';
-import { mapTables, selectInstances, selectPeers, type FlowInstance } from './model';
+import { mapPartLog, mapTables, selectInstances, selectPeers, type FlowInstance } from './model';
 import { loadCatalog, logicalTables, resolveTopology, type StorageGroup } from '../part-lifecycle/topology';
-import { activeAtQuery, hostPartsQuery, tablesQuery, serverNowQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, ratesQuery, readsQuery, transitionsQuery } from './queries';
+import { PART_EVENT_COLUMNS, TABLE_SERIES_BUCKETS, activeAtQuery, historyFromEvents, hostPartsQuery, tablesQuery, serverNowQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, partLogQuery, ratesQuery, readsQuery, transitionsQuery } from './queries';
 import type { Scope } from '../part-lifecycle/model';
 
 // Opt in with a reachable server holding a busy MergeTree table, for example:
@@ -47,12 +47,6 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
       expect(Number(final?.parts)).toBe(Number(row.parts));
     }
     expect(history).toHaveLength(6 * 60);
-    // Conservation: total change across the window equals parts added minus parts removed by merges in between.
-    const rates = await run(ratesQuery(scope, peers(), start, end));
-    const minutes = [...new Set(history.map(row => Number(row.minute_ms)))].sort((a, b) => a - b);
-    const total = (minute: number) => history.filter(row => Number(row.minute_ms) === minute).reduce((sum, row) => sum + Number(row.parts), 0);
-    const flow = rates.filter(row => Number(row.minute_ms) > minutes[0]).reduce((sum, row) => sum + Number(row.new_parts) + Number(row.downloaded) - Number(row.removed) - Number(row.dropped), 0);
-    expect(total(minutes[minutes.length - 1]) - total(minutes[0])).toBe(flow);
     const negative = history.filter(row => Number(row.parts) < 0);
     expect(negative, `negative reconstructed counts: ${JSON.stringify(negative.slice(0, 5))}`).toEqual([]);
   };
@@ -70,6 +64,8 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
     // Every merge counted has at least one source part on the instance.
     expect(rates.reduce((sum, row) => sum + Number(row.merged_parts) - Number(row.merges), 0)).toBeGreaterThanOrEqual(0);
     expect(summary.length).toBeLessThanOrEqual(2);
+    // Failed merges split by source size group never exceed the minute's failed merges (unknown sizes are left out).
+    for (const row of rates) expect((row.failed_groups as number[] ?? []).reduce((a, b) => a + Number(b), 0)).toBeLessThanOrEqual(Number(row.failed));
   }, 60000);
 
   it('attributes merges between groups and finds the effective limits', async () => {
@@ -81,6 +77,19 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
     expect((limits[0].groups as number[]).reduce((a, b) => a + Number(b), 0)).toBe(Number(limits[0].total));
     expect(Number(state[0].pool_size)).toBeGreaterThan(0);
     expect(await run(groupPartsQuery(scope, 1))).toBeInstanceOf(Array);
+  }, 60000);
+
+  it('returns the same rows from the combined part_log query', async () => {
+    const scope = await discover();
+    const [{ present }] = await run(`SELECT count() AS present FROM system.settings WHERE name = 'enable_materialized_cte'`);
+    if (!Number(present)) return;
+    const [combined, history, rates, transitions] = await Promise.all([run(partLogQuery(scope, peers(), start, end)),
+      run(historyQuery(scope, peers(), start, end)), run(ratesQuery(scope, peers(), start, end)), run(transitionsQuery(scope, peers(), start, end))]);
+    const parts = mapPartLog(combined);
+    const numbers = (rows: Record<string, unknown>[]) => rows.map(row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === 'string' && v !== '' && !isNaN(Number(v)) ? Number(v) : v])));
+    expect(numbers(parts.history)).toEqual(numbers(history));
+    expect(numbers(parts.rates)).toEqual(numbers(rates));
+    expect(numbers(parts.transitions)).toEqual(numbers(transitions));
   }, 60000);
 
   it('narrows to one partition on one replica with the same checks, and lists tables with matching counts', async () => {
@@ -100,7 +109,74 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
     const row = tables.find(item => item.database === database && item.table === tableName)!;
     expect(row.maxParts).toBe(Number(top.total));
     expect(row.delay).toBe(Number(top.parts_to_delay_insert));
+    // Per-table series: one value per bucket on the replica holding the largest partition; totals are their sums.
+    expect(row.newSeries).toHaveLength(TABLE_SERIES_BUCKETS);
+    expect(row.newSeries.reduce((a, b) => a + b, 0)).toBe(row.newParts);
+    expect(row.mergedSeries.reduce((a, b) => a + b, 0)).toBe(row.mergedParts);
     const hosts = await run(hostPartsQuery(shards.flatMap(item => item.instances)));
     expect(hosts.reduce((sum, h) => sum + Number(h.parts), 0)).toBeGreaterThanOrEqual(scope.length);
   }, 60000);
+});
+
+// Counting from part events, on fixed events: needs only a reachable server (no tables read).
+describe.skipIf(!url)('active parts per minute from part events', () => {
+  const start = new Date('2026-01-01T00:00:00Z'), end = new Date('2026-01-01T00:10:00Z');
+  const minute = (i: number) => start.getTime() / 1000 + 60 * (i + 1);   // grid minute i, in Unix seconds
+  type Event = [host: string, name: string, grp: number, born: number | null, died: number | null, alive: 0 | 1];
+  const event = ([host, name, grp, born, died, alive]: Event) => `('${host}', '${name}', ${grp}, ${born ?? 'NULL'}, ${died ?? 'NULL'}, ${alive})`;
+  const counts = async (events: Event[]) => {
+    const rows = await run(historyFromEvents(`SELECT * FROM values('${PART_EVENT_COLUMNS}', ${events.map(event).join(', ')})`, start, end));
+    const series = [0, 1, 2, 3, 4, 5].map(g => rows.filter(row => Number(row.grp) === g).map(row => Number(row.parts)));
+    expect(series.every(values => values.length === 10)).toBe(true);
+    return series;
+  };
+
+  it('counts a part from its creation to its merge, and the merge result after', async () => {
+    const [l0, , mid] = await counts([
+      ['h', 'p_1_1_0', 0, minute(1), null, 0], ['h', 'p_1_1_0', 0, null, minute(3), 0],   // NewPart, then source of a merge
+      ['h', 'p_1_1_1', 2, minute(3), null, 0], ['h', 'p_1_1_1', -1, null, null, 1],      // merge result, active at the end
+    ]);
+    expect(l0).toEqual([0, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
+    expect(mid).toEqual([0, 0, 0, 1, 1, 1, 1, 1, 1, 1]);
+  });
+
+  it('counts parts older than the window from the first minute', async () => {
+    const [, , mid, big] = await counts([
+      ['h', 'old_1', 2, null, minute(5), 0],   // merged away in the window
+      ['h', 'old_2', 3, null, null, 1],        // still active
+    ]);
+    expect(mid).toEqual([1, 1, 1, 1, 1, 0, 0, 0, 0, 0]);
+    expect(big).toEqual(Array(10).fill(1));
+  });
+
+  it('leaves out a part whose removal is missing from part_log, and only that part', async () => {
+    const [l0] = await counts([
+      ['h', 'lost', 0, minute(2), null, 0],                                  // no merge row, not active at the end
+      ['h', 'kept', 0, null, null, 1],
+      ['h', 'merged', 0, minute(1), null, 0], ['h', 'merged', 0, null, minute(6), 0],
+    ]);
+    expect(l0).toEqual([1, 2, 2, 2, 2, 2, 1, 1, 1, 1]);
+  });
+
+  it('keeps counts flat through minutes with no events, such as an outage', async () => {
+    const [l0] = await counts([
+      ['h', 'a', 0, minute(0), null, 0], ['h', 'a', 0, null, minute(8), 0],
+      ['h', 'b', 0, minute(1), null, 1],
+    ]);
+    expect(l0).toEqual([1, 2, 2, 2, 2, 2, 2, 2, 1, 1]);
+  });
+
+  it('counts the same part name on two hosts separately', async () => {
+    const [l0] = await counts([['h1', 'p', 0, minute(0), null, 1], ['h2', 'p', 0, minute(4), null, 1]]);
+    expect(l0).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
+  });
+
+  it('leaves out parts of unknown size, and counts a part created and merged in the same minute as gone by its end', async () => {
+    const [l0, small] = await counts([
+      ['h', 'unknown', -1, null, minute(4), 0],
+      ['h', 'brief', 1, minute(3), null, 0], ['h', 'brief', 1, null, minute(3), 0],
+    ]);
+    expect(l0).toEqual(Array(10).fill(0));
+    expect(small).toEqual(Array(10).fill(0));
+  });
 });

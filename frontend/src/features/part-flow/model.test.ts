@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, firstConsistentMinute, mapHistory, mapTables, mapTransitions, selectInstances, selectPeers, stageStates, summarize, tableState, type FlowData } from './model';
+import { axisTicks, firstConsistentMinute, mapHistory, minuteBuckets, mapTables, mapTransitions, selectInstances, selectPeers, stageStates, summarize, tableState, type FlowData } from './model';
 import type { StorageGroup } from '../part-lifecycle/topology';
 
 const instance = (host: string, replica?: string) => ({ host, database: 'app', table: 'events', uuid: host, engine: 'ReplicatedMergeTree', cluster: 'c', ...(replica ? { replica } : {}) });
@@ -68,5 +68,15 @@ describe('part flow model', () => {
     expect(s).toMatchObject({ merges: 4, mergedParts: 14, addedPerMinute: 12, removedPerMinute: 5, partsPerInsert: 2, delayed: 3, failedMerges: 1, unattributedMerges: 2 });
     expect(stageStates(data)).toEqual({ insert: 'warn', merges: 'bad', select: 'ok' });
     expect(stageStates({ ...data, rates: null, transitions: null, inserts: null })).toEqual({ insert: 'ok', merges: 'ok', select: 'ok' });
+  });
+});
+
+describe('minuteBuckets', () => {
+  it('covers every minute once, in order', () => {
+    for (const [n, c] of [[60, 90], [180, 90], [1440, 90], [7, 3], [0, 5]]) {
+      const buckets = minuteBuckets(n, c);
+      expect(buckets.length).toBe(Math.min(n, c));
+      expect(buckets.flatMap(([a, b]) => Array.from({ length: b - a }, (_, i) => a + i))).toEqual(Array.from({ length: n }, (_, i) => i));
+    }
   });
 });
