@@ -137,20 +137,20 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         // A hovered block dims every other block; otherwise a legend selection dims the other groups.
         const dim = block ? !(block.col === i && block.group === g) : selectedGroup !== null && selectedGroup !== g && !selected?.column;
         const outlined = (block?.col === i && block.group === g) || isSelectedBlock(i, g);
-        const failed = c.failedGroups[g];
+        // Failed merges per minute on the block scale, so the red does not grow with the column's minutes.
+        const failedBlocks = Math.min(blocks, Math.ceil(c.failedGroupsPerMinute[g] / k));
         return <g key={g} opacity={dim ? .3 : 1}>
           {/* One bar per size group; faint lines mark each block; a gap separates groups. */}
           <rect x={colX(i) + 1} y={ay + ah - (base + blocks) * blockH + 1.5} width={bw} height={blocks * blockH - 1.5} rx={2} fill={COLOURS[g]} />
-          {Array.from({ length: blocks - 1 }, (_, b) => { const y = ay + ah - (base + b + 1) * blockH; return <line key={b} x1={colX(i) + 1} x2={colX(i) + 1 + bw} y1={y} y2={y} stroke="#fff" strokeOpacity={.35} />; })}
-          {/* Failed merges in the column: a red outline on the group of their largest source part, any count. */}
-          {failed > 0 && !outlined && <rect x={colX(i) + .5} y={ay + ah - (base + blocks) * blockH + 1} width={bw + 1} height={blocks * blockH - .5} rx={2.5} fill="none" stroke={RED} strokeWidth={1.5} data-failed-merges={failed}>
-            <title>{`${countLabel(failed)} failed merges with largest source part in ${GROUPS[g]}`}</title>
+          {failedBlocks > 0 && <rect x={colX(i) + 1} y={ay + ah - (base + blocks) * blockH + 1.5} width={bw} height={failedBlocks * blockH - 1.5} rx={2} fill={RED} data-failed-blocks={failedBlocks}>
+            <title>{`${countLabel(c.failedGroups[g])} failed merges with largest source part in ${GROUPS[g]} (${rate(c.failedGroupsPerMinute[g])}/min); up to ${countLabel(k)} per minute per block. Active parts unchanged.`}</title>
           </rect>}
+          {Array.from({ length: blocks - 1 }, (_, b) => { const y = ay + ah - (base + b + 1) * blockH; return <line key={b} x1={colX(i) + 1} x2={colX(i) + 1 + bw} y1={y} y2={y} stroke="#fff" strokeOpacity={.35} />; })}
           {outlined && <rect x={colX(i) + .5} y={ay + ah - (base + blocks) * blockH + 1} width={bw + 1} height={blocks * blockH - .5} rx={2.5} fill="none" stroke={TEXT} strokeWidth={1.5} data-outlined-block={GROUPS[g]} />}
         </g>;
       })}</g>;
     })}
-    {cols.some(c => c.failedGroups.some(count => count > 0)) && <T x={cx + cw} y={ay + ah + 13} size={9.5} fill={RED} anchor="end">{'Red outline: failed merges'}</T>}
+    {cols.some(c => c.failedGroups.some(count => count > 0)) && <T x={cx + cw} y={ay + ah + 13} size={9.5} fill={RED} anchor="end">{`Red blocks: failed merges per minute · up to ${countLabel(k)} per block`}</T>}
     {unknown > 0 && <g><rect x={cx} y={ay} width={colX(unknown) - cx} height={ah} fill="var(--bg-secondary)" opacity={.8} />
       <T x={cx + 8} y={ay + ah / 2} size={10} fill={MUTED}><title>Parts removed without a logged event</title>{`unknown before ${clock(cols[unknown].startMs)}`}</T></g>}
     {!data.history && <T x={cx + cw / 2} y={ay + ah / 2} anchor="middle" fill={MUTED}>Active-part history unavailable</T>}
@@ -271,14 +271,16 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         'rule',
         { label: 'SELECT p95 parts read', value: hovered.p95Parts !== null ? countLabel(Math.round(hovered.p95Parts)) : '—', chip: PURPLE },
       ];
-      const w = 220, lineH = 16, h = 44 + rows.reduce((t, r) => t + (r === 'rule' ? 9 : lineH), 0);
+      // Header: time on the left, total on the right; the box widens to fit both (bold 12 px runs wider than the estimate).
+      const title = `${timeLabel(hovered)}${shown === pinned ? ' · pinned' : ''}`, total = groups ? `${countLabel(groups.reduce((a, b) => a + b, 0))} ${value} active parts` : '';
+      const w = Math.max(220, Math.ceil((textWidth(title, 12) + textWidth(total, 12)) * 1.15) + 40), lineH = 16, h = 44 + rows.reduce((t, r) => t + (r === 'rule' ? 9 : lineH), 0);
       const bx = hx + w + 14 > cx + cw ? hx - w - 10 : hx + 10, by0 = I0 + 6;
       let y = by0 + 42;
       return <g pointerEvents="none">
         <line x1={hx} x2={hx} y1={I0} y2={END} stroke={TEXT} opacity={.4} />
         <rect x={bx} y={by0} width={w} height={h} rx={8} fill="var(--bg-secondary)" stroke={LINE} style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.15))' }} />
-        <T x={bx + 12} y={by0 + 20} size={12} weight={700}>{`${timeLabel(hovered)}${shown === pinned ? ' · pinned' : ''}`}</T>
-        <T x={bx + w - 12} y={by0 + 20} size={12} weight={700} anchor="end">{groups ? `${countLabel(groups.reduce((a, b) => a + b, 0))} ${value} active parts` : ''}</T>
+        <T x={bx + 12} y={by0 + 20} size={12} weight={700}>{title}</T>
+        <T x={bx + w - 12} y={by0 + 20} size={12} weight={700} anchor="end">{total}</T>
         <line x1={bx + 12} x2={bx + w - 12} y1={by0 + 28} y2={by0 + 28} stroke={LINE} />
         {rows.map((r, i) => {
           if (r === 'rule') { y += 9; return <line key={i} x1={bx + 12} x2={bx + w - 12} y1={y - 12} y2={y - 12} stroke={LINE} strokeDasharray="2 3" />; }
