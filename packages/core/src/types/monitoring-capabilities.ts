@@ -95,8 +95,6 @@ export interface MonitoringFlags {
   hasCPUProfilerActive: boolean;
   /** Runtime query-plan analysis via EXPLAIN ANALYZE (CH 26.7+) */
   hasExplainAnalyze: boolean;
-  /** WITH <name> AS MATERIALIZED can be enabled per query (setting present, readonly != 1) */
-  hasMaterializedCte: boolean;
   /** Connected to ClickHouse Cloud (some OS-level metrics unavailable) */
   isCloudService: boolean;
   /** tracehouse.processes_history exists (live process sampling via refreshable MV) */
@@ -150,7 +148,6 @@ export function deriveMonitoringFlags(capabilities: MonitoringCapability[], serv
       EXPLAIN_ANALYZE_MIN_CLICKHOUSE_VERSION.major,
       EXPLAIN_ANALYZE_MIN_CLICKHOUSE_VERSION.minor,
     ),
-    hasMaterializedCte: has('materialized_cte'),
     isCloudService: has('cloud_service'),
     hasProcessesHistory: has('tracehouse_processes_history'),
     hasMergesHistory: has('tracehouse_merges_history'),

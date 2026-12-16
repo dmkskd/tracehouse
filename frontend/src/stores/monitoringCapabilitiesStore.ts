@@ -89,7 +89,6 @@ const EMPTY_FLAGS: MonitoringFlags = {
   hasIntrospectionFunctions: false,
   hasCPUProfilerActive: false,
   hasExplainAnalyze: false,
-  hasMaterializedCte: false,
   isCloudService: false,
   hasProcessesHistory: false,
   hasMergesHistory: false,

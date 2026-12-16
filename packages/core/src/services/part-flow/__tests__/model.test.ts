@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, firstConsistentMinute, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, mapHistory, minuteBuckets, mapTables, mapTransitions, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
+import { axisTicks, firstConsistentMinute, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
 import type { FlowData, StorageGroup } from '../../../types/part-flow.js';
 
 const instance = (host: string, replica?: string) => ({ host, database: 'app', table: 'events', uuid: host, engine: 'ReplicatedMergeTree', cluster: 'c', ...(replica ? { replica } : {}) });
@@ -43,16 +43,6 @@ describe('part flow model', () => {
     expect(mapTables([row('a', 5), row('b', 600), row('c', 3, 2), row('e', 700)]).map(t => t.table)).toEqual(['c', 'e', 'b', 'a']);
   });
 
-  it('maps per-minute avg / high / low rows in minute order', () => {
-    const { minutes, history } = mapHistory([
-      { minute_ms: 2000, avg: [3, 4.5, 0, 0, 0, 0], high: ['4', '5', '0', '0', '0', '0'], low: ['3', '4', '0', '0', '0', '0'] },
-      { minute_ms: 1000, avg: [5, 0, 0, 0, 0, 0], high: [5, 0, 0, 0, 0, 0], low: [5, 0, 0, 0, 0, 0] },
-    ]);
-    expect(minutes).toEqual([1000, 2000]);
-    expect(history.avg[1].slice(0, 2)).toEqual([3, 4.5]);
-    expect(history.max[1].slice(0, 2)).toEqual([4, 5]);
-    expect(history.min[0][0]).toBe(5);
-  });
   it('shows a bucket of minutes as the mean of averages, or the minute with the highest / lowest total', () => {
     const at = (v: number) => [v, 0, 0, 0, 0, 0];
     const data: FlowData = { ...empty, minutes: [1, 2, 3, 4], history: { avg: [at(1), at(3), at(5), at(7)], max: [at(2), at(9), at(6), at(8)], min: [at(0), at(2), at(4), at(1)] } };
@@ -78,7 +68,7 @@ describe('part flow model', () => {
     const data: FlowData = { ...empty, minutes: [1, 2],
       rates: [{ newParts: 10, downloaded: 2, removed: 6, failed: 0, failedGroups: [0, 0, 0, 0, 0, 0], insertedParts: 10, dropped: 0, merges: 2, mergedParts: 7 }, { newParts: 10, downloaded: 2, removed: 4, failed: 1, failedGroups: [0, 0, 0, 1, 0, 0], insertedParts: 10, dropped: 0, merges: 2, mergedParts: 7 }],
       inserts: [{ inserts: 5, delayed: 0, rejected: 0 }, { inserts: 5, delayed: 3, rejected: 0 }],
-      transitions: mapTransitions([{ from_grp: 2, to_grp: -1, merges: 0, failed_merges: 1, exception: 'boom', first_failed_ms: 5 }, { from_grp: -1, to_grp: 1, merges: 2, failed_merges: 0 }]),
+      transitions: [{ from: 2, to: -1, merges: 0, failed: 1, errorName: '', exception: 'boom', firstFailedMs: 5, lastMergeMs: null }, { from: -1, to: 1, merges: 2, failed: 0, errorName: '', exception: '', firstFailedMs: null, lastMergeMs: null }],
       limits: { host: 'a', partition: 'p', total: 200, groups: [200, 0, 0, 0, 0, 0], delay: 1000, throw: 3000 },
     };
     const s = summarize(data);

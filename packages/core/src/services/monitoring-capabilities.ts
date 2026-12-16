@@ -642,26 +642,6 @@ export class MonitoringCapabilitiesService {
       source: `server version ≥ ${EXPLAIN_ANALYZE_MIN_CLICKHOUSE_VERSION_LABEL}`,
     });
 
-    // MATERIALIZED CTEs run a CTE referenced several times once. The setting exists on newer servers and needs
-    // readonly != 1 to be set per query.
-    const materializedCte = settings.get('enable_materialized_cte');
-    const readonlyLevel = settings.get('readonly')?.value ?? '0';
-    const hasMaterializedCte = materializedCte !== undefined && readonlyLevel !== '1';
-    capabilities.push({
-      id: 'materialized_cte',
-      label: 'Materialized CTEs',
-      description: 'WITH <name> AS MATERIALIZED: a CTE referenced several times runs once. Cuts cluster round trips in Part flow.',
-      available: hasMaterializedCte,
-      category: 'introspection',
-      detail: materializedCte === undefined
-        ? 'Setting enable_materialized_cte not present'
-        : readonlyLevel === '1'
-          ? 'readonly = 1: setting cannot be changed per query'
-          : 'Available',
-      source: 'setting: enable_materialized_cte',
-      ...(hasMaterializedCte ? {} : { unavailableReason: materializedCte === undefined ? 'version' as const : 'grant' as const }),
-    });
-
     // ClickHouse Cloud detection — affects feature availability
     // (e.g. no cpu_id in trace_log, no direct OS metrics)
     capabilities.push({

@@ -2,11 +2,20 @@
 
 Analytics → Part flow. ClickHouse seen as a queue of parts: new parts in, merges out.
 
-- SQL: `packages/core/src/queries/part-flow-queries.ts`
+- SQL: `packages/core/src/queries/part-flow-snapshot-queries.ts` (the table snapshot) and `part-flow-queries.ts`
+  (discovery, All tables, the parts of one size group in one minute)
 - Service, model and table discovery: `packages/core/src/services/part-flow/`
 - Types: `packages/core/src/types/part-flow.ts`
 - Hooks: `frontend/src/hooks/usePartFlow.ts`
 - Components: `frontend/src/components/part-flow/` (entry `PartFlow.tsx`)
+
+## Loading
+
+Opening a table loads one snapshot of every replica and partition for the window: part_log events, system.parts,
+query_log and limits, four queries in parallel. Shard, replica and partition choices are computed from it in the browser
+(`projectSnapshot`) without new queries; Refresh and a new window load a new snapshot. part_log events before the window
+are read only where the window needs them: a day of merges and mutations, and the creation events of the parts merged in
+the window or the hour before it, up to 8 days back.
 
 ## What is counted
 
@@ -15,7 +24,7 @@ Analytics → Part flow. ClickHouse seen as a queue of parts: new parts in, merg
   Every table is listed, red and amber first; the name opens the table.
 - **Drill-down path:** All tables › table › Shard › replica › partition. Shard and replica buttons show their active
   parts. The 5 partitions with max active parts are listed; opening one also picks its replica (limits are per partition
-  on each replica). At partition level every part_log / system.parts read is filtered by `partition_id`; INSERT and
+  on each replica). At partition level every part_log / system.parts count is filtered by `partition_id`; INSERT and
   SELECT stay table level, because query_log has no partition. So does the NewPart count behind new parts per INSERT.
 - **Scope.** All shards counts one replica per shard, because replicas hold copies. A shard view counts one chosen replica.
 - **Active parts now:** `system.parts`, active, on the counted replicas. Size groups: L0 = `level = 0`, others by `bytes_on_disk`.
@@ -40,16 +49,16 @@ Analytics → Part flow. ClickHouse seen as a queue of parts: new parts in, merg
 
 `packages/core/src/__tests__/integration/part-flow.integration.test.ts`:
 
-- active parts per minute from fixed part events (merges, parts older than the interval, a missing removal, an outage,
-  one name on two hosts), on the test container
-- the real queries on a live server (opt-in, read-only):
+- `services/part-flow/__tests__/snapshot.test.ts`: active parts per minute from fixed part lifetimes (merges, parts
+  older than the interval, a missing removal, an outage, one name on two hosts), and the projection of fetched merges,
+  drops, failed merges and p95 per scope
+- the snapshot on a live server (opt-in, read-only), all shards and one partition on one replica:
 
       CH_TEST_URL=http://localhost:8123 PART_FLOW_CH_URL=http://localhost:8123 PART_FLOW_CLUSTER=synthetic_data \
         PART_FLOW_TABLE=synthetic_data.events_local npm run test:integration -- part-flow
 
-  History ends at the current counts and never goes negative. Passes on the 4-node 26.9 dev cluster for
-synthetic_data, nyc_taxi, uk_price_paid, replacing_test and web_analytics, and on a 26.11 scratch table with inserts,
-merges, DROP PARTITION and TRUNCATE.
+  History ends at the counts at the end of the window and never goes negative. The rates check needs inserts and merges in
+  the last hour.
 
 ## Open points
 

@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { Link, useLocation } from 'react-router-dom';
-import { GROUPS, flowColumns, groupMerges, instanceKey, limitsMatchHistory, logicalTables, num, selectInstances, selectLimitInstances, selectPeers, sharedHostPrefix, type FlowScope, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
+import { GROUPS, flowColumns, groupMerges, instanceKey, limitsMatchHistory, logicalTables, num, selectInstances, selectLimitInstances, selectPeers, sharedHostPrefix, snapshotGroupParts, snapshotHostParts, snapshotPartitions, type FlowScope, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
-import { useMonitoringCapabilitiesStore } from '../../stores/monitoringCapabilitiesStore';
 import { useUrlState } from '../../hooks/useUrlState';
 import { defineShareSchema } from '../../share/shareSchema';
-import { useGroupParts, useGroupPartsAt, useHostParts, usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology, usePartitions } from '../../hooks/usePartFlow';
+import { useGroupPartsAt, usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology } from '../../hooks/usePartFlow';
 import { PermissionGate } from '../shared/PermissionGate';
 import { segmentsStyle } from '../timeline/TimeTravelSegments.styles';
 import { FlowScene, type BlockSelection } from './FlowScene';
@@ -50,6 +49,8 @@ const page = css`
   .detail th, .detail td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border-primary); }
   .detail th { color: var(--text-muted); font-weight: 500; }
   .merges-link { color: #417cdf; font-weight: 600; text-decoration: none; } .merges-link:hover { text-decoration: underline; }
+  .pager { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 8px; font-size: 12px; }
+  .pager button { padding: 2px 9px; } .pager button:disabled { opacity: .4; cursor: default; }
   .err { color: #c64c59; overflow-wrap: anywhere; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .head { gap: 12px; } .head h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--text-primary); } .head .grow { flex: 1; }
@@ -104,13 +105,11 @@ export default function PartFlow() {
   const instances = useMemo(() => selectInstances(groups, scope), [groups, scope]);
   const peers = useMemo(() => selectPeers(groups, instances), [groups, instances]);
   const limitsOn = useMemo(() => selectLimitInstances(scope, instances, peers), [scope, instances, peers]);
-  const allInstances = useMemo(() => groups.flatMap(group => group.instances), [groups]);
-  const hostParts = useHostParts(service, logical ? allInstances : [], revision);
+  // One snapshot of every replica and partition; shard, replica and partition choices project it without reloading.
+  const { flow, snapshot, loading, steps } = usePartFlow(service, groups, logical ? instances : [], peers, limitsOn, minutes, revision);
+  const hostParts = useMemo(() => snapshot ? { value: snapshotHostParts(snapshot) } : null, [snapshot]);
   // Partitions offered for the current shard / replica choice, on every replica whose limits apply.
-  const partitionScope = useMemo(() => limitsOn.map(({ partition: _partition, ...instance }) => instance), [limitsOn]);
-  const partitionList = usePartitions(service, logical ? partitionScope : [], revision);
-  const materialize = useMonitoringCapabilitiesStore(state => state.flags.hasMaterializedCte);
-  const { flow, loading, steps } = usePartFlow(service, logical ? instances : [], peers, limitsOn, minutes, revision, materialize);
+  const partitionList = useMemo(() => snapshot ? { value: snapshotPartitions(snapshot, limitsOn), error: snapshot.errors['Active parts'] ?? null } : null, [snapshot, limitsOn]);
   // The selection from the URL: a size group, and a block's column by its start; a column no longer in the window drops it.
   const selected = useMemo<BlockSelection | null>(() => {
     if (url.pf_group === undefined || url.pf_group < 0 || url.pf_group >= GROUPS.length) return null;
@@ -122,8 +121,14 @@ export default function PartFlow() {
   useEffect(() => { if (selected) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [selected]);
   // A block's minute: the parts of its size group active in that minute; a legend size group: its active parts now.
   const minute = selected?.column ? { startMs: selected.column.startMs, endMs: selected.column.endMs + 60_000 } : null;
-  const groupParts = useGroupParts(service, instances, minute ? null : selectedGroup, flow?.key ?? '');
-  const groupPartsAt = useGroupPartsAt(service, instances, selectedGroup, minute);
+  const groupParts = useMemo(() => snapshot && selectedGroup !== null && !minute ? { value: snapshotGroupParts(snapshot, instances, selectedGroup), error: snapshot.errors['Active parts'] ?? null } : null,
+    [snapshot, instances, selectedGroup, minute]);
+  // Parts of the block's minute, one page at a time; another block starts again at the first page.
+  const PAGE_SIZE = 20;
+  const pageKey = `${selectedGroup}-${minute?.startMs}`;
+  const [paging, setPaging] = useState({ key: pageKey, page: 0 });
+  const partsPage = paging.key === pageKey ? paging.page : 0;
+  const groupPartsAt = useGroupPartsAt(service, instances, selectedGroup, minute, partsPage, PAGE_SIZE);
   const focusedGroup = groups.find(group => group.key === scope.group);
 
   const step = (label: string, detail: string, done: boolean, failed = false): LoadStep => ({ label, detail, state: failed ? 'error' : done ? 'done' : 'running', ms: null });
@@ -225,11 +230,22 @@ export default function PartFlow() {
               {c.failedGroups[g] > 0 && <div><b className="err">{countLabel(c.failedGroups[g])}</b><span>failed merges</span></div>}
             </div>
             {!groupPartsAt ? <p className="muted">Loading parts…</p> : groupPartsAt.error ? <p className="err">{groupPartsAt.error}</p> :
-              <table><thead><tr><th>Part</th><th>Host</th><th>Partition</th><th>Size</th><th>Rows</th><th>Level</th><th>Created</th><th>Removed</th></tr></thead>
+              <table><thead><tr><th>Part</th><th>Host</th><th>Partition</th><th>Size</th><th>Rows</th><th>Level</th><th>Created</th><th>Removed</th><th>Merge status</th></tr></thead>
                 <tbody>{rows.map(row => <tr key={`${row.host}-${row.name}`}><td className="mono">{num(row.level) > 0 ? partLink(row, String(row.name)) : String(row.name)}</td><td>{String(row.host)}</td><td>{String(row.partition_id)}</td><td>{bytesLabel(num(row.bytes))}</td><td>{countLabel(num(row.rows))}</td><td>{num(row.level)}</td>
                   <td>{time(num(row.born_ms))}</td>
-                  <td>{row.died_ms === null ? 'active' : <>{time(num(row.died_ms))}{row.merged_into ? <> → {partLink(row, String(row.merged_into))}</> : null}</>}</td></tr>)}
-                  {!rows.length && <tr><td colSpan={8} className="muted">No parts in this group in this minute</td></tr>}</tbody></table>}
+                  <td>{row.died_ms === null ? 'active' : <>{time(num(row.died_ms))}{row.merged_into ? <> → {partLink(row, String(row.merged_into))}</> : null}</>}</td>
+                  {num(row.failed) > 0
+                    ? <td className="err" title={String(row.exception)}>{`failed ×${countLabel(num(row.failed))} · ${num(row.error_code)} ${String(row.error_name)}`}</td>
+                    : <td className="muted" title="no failed merge with this part as a source in the minute">ok</td>}</tr>)}
+                  {!rows.length && <tr><td colSpan={9} className="muted">No parts in this group in this minute</td></tr>}</tbody></table>}
+            {rows.length > 0 && num(rows[0].total) > PAGE_SIZE && (() => {
+              const total = num(rows[0].total), last = Math.ceil(total / PAGE_SIZE) - 1;
+              return <div className="pager" aria-label="Parts pages">
+                <span className="muted">{`${countLabel(partsPage * PAGE_SIZE + 1)}–${countLabel(Math.min(total, (partsPage + 1) * PAGE_SIZE))} of ${countLabel(total)}`}</span>
+                <button aria-label="Previous page" disabled={partsPage === 0} onClick={() => setPaging({ key: pageKey, page: partsPage - 1 })}>‹</button>
+                <button aria-label="Next page" disabled={partsPage >= last} onClick={() => setPaging({ key: pageKey, page: partsPage + 1 })}>›</button>
+              </div>;
+            })()}
           </>;
         })() : <>
         <h3>{GROUPS[selectedGroup]} · details</h3>

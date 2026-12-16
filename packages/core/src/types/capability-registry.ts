@@ -188,12 +188,6 @@ export const CAPABILITY_REGISTRY: CapabilityRegistryEntry[] = [
     ],
   },
   {
-    capabilityId: 'materialized_cte',
-    consumers: [
-      { screen: 'Part flow', tab: 'Analytics', route: '/analytics', enables: 'Part log history, rates and merges between groups read each part_log CTE once', importance: 'optional' },
-    ],
-  },
-  {
     capabilityId: 'introspection_functions',
     consumers: [
       { screen: 'CPU Sampling', tab: 'Engine Internals', route: '/engine-internals', enables: 'Stack trace symbolization (demangle, addressToSymbol)', importance: 'required' },

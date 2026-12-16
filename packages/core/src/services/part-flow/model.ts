@@ -32,14 +32,7 @@ export function limitsMatchHistory(instances: FlowInstance[], partition: string 
 }
 
 export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, levels: null, merging: null, errors });
-export const mapLevels = (rows: Row[]) => GROUPS.map((_, g) => rows.filter(row => num(row.grp) === g).map(row => ({ level: num(row.level), parts: num(row.parts) })));
 
-/** One row per minute with avg / high / low arrays (one entry per size group), in minute order. */
-export function mapHistory(rows: Row[]): { minutes: number[]; history: Record<PartsValue, number[][]> } {
-  const sorted = [...rows].sort((a, b) => num(a.minute_ms) - num(b.minute_ms));
-  const pick = (column: string) => sorted.map(row => GROUPS.map((_, g) => num((row[column] as unknown[] | undefined)?.[g])));
-  return { minutes: sorted.map(row => num(row.minute_ms)), history: { avg: pick('avg'), max: pick('high'), min: pick('low') } };
-}
 /**
  * Index of the first minute from which the reconstruction is consistent. A negative count means parts left without a
  * logged event (for example removed on another path); every earlier minute is then unknown.
@@ -53,36 +46,6 @@ export function axisTicks(peak: number): number[] {
   const raw = Math.max(peak, 1) / 2, power = 10 ** Math.floor(Math.log10(raw)), m = raw / power;
   const step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * power;
   return [0, step, 2 * step];
-}
-export const mapCurrent = (rows: Row[]) => GROUPS.map((_, g) => {
-  const row = rows.find(item => num(item.grp) === g);
-  return { parts: num(row?.parts), bytes: num(row?.bytes) };
-});
-/** Rows of partLogQuery, split by section and parsed; each section keeps the query's order. */
-export function mapPartLog(rows: Row[]): Record<'history' | 'rates' | 'transitions', Row[]> {
-  const out: Record<'history' | 'rates' | 'transitions', Row[]> = { history: [], rates: [], transitions: [] };
-  for (const row of rows) out[String(row.section) as keyof typeof out].push(JSON.parse(String(row.row)) as Row);
-  return out;
-}
-export const mapRates = (rows: Row[]) => rows.map(row => ({ newParts: num(row.new_parts), downloaded: num(row.downloaded), removed: num(row.removed), failed: num(row.failed),
-  failedGroups: GROUPS.map((_, g) => num((row.failed_groups as unknown[] | undefined)?.[g])), insertedParts: num(row.inserted_parts), dropped: num(row.dropped), merges: num(row.merges), mergedParts: num(row.merged_parts) }));
-export const mapInserts = (rows: Row[]) => rows.map(row => ({ inserts: num(row.inserts), delayed: num(row.delayed), rejected: num(row.rejected) }));
-export const mapReads = (rows: Row[]) => rows.map(row => ({ queries: num(row.queries), p95Parts: num(row.p95_parts), p95Ms: num(row.p95_ms) }));
-export function mapReadsSummary(rows: Row[]) {
-  const pick = (current: number) => { const row = rows.find(item => num(item.current) === current); return row ? { queries: num(row.queries), p95Parts: num(row.p95_parts), p95Ms: num(row.p95_ms) } : null; };
-  return { readsNow: pick(1), readsPrevious: pick(0) };
-}
-export const mapTransitions = (rows: Row[]): Transition[] => rows.map(row => ({
-  from: num(row.from_grp), to: num(row.to_grp), merges: num(row.merges), failed: num(row.failed_merges),
-  errorName: String(row.error_name ?? ''), exception: String(row.exception ?? ''), firstFailedMs: num(row.failed_merges) > 0 ? num(row.first_failed_ms) : null,
-  lastMergeMs: num(row.last_merge_ms) > 0 ? num(row.last_merge_ms) : null,
-}));
-export function mapLimits(rows: Row[]): Limits | null {
-  return mapPartitions(rows)[0] ?? null;
-}
-/** Partitions by active parts, max first, each with its limits. */
-export function mapPartitions(rows: Row[]): Limits[] {
-  return rows.map(row => ({ host: String(row.host), partition: String(row.partition_id), total: num(row.total), groups: (row.groups as unknown[]).map(num), delay: num(row.parts_to_delay_insert), throw: num(row.parts_to_throw_insert) }));
 }
 
 /**
@@ -104,11 +67,6 @@ export function mapTables(rows: Row[]): TableRow[] {
     return { ...base, state: tableState(base) };
   }).sort((a, b) => ORDER[a.state] - ORDER[b.state] || b.maxParts - a.maxParts || `${a.database}.${a.table}`.localeCompare(`${b.database}.${b.table}`));
 }
-export function mapMerging(rows: Row[]) {
-  const row = rows[0];
-  return row ? { running: num(row.running), poolHost: String(row.pool_host), poolTask: num(row.pool_task), poolSize: num(row.pool_size) } : null;
-}
-
 /** Totals over the interval and per-minute averages for the headline numbers. */
 export function summarize(data: FlowData) {
   const minutes = Math.max(1, data.minutes.length);
