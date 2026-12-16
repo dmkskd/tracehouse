@@ -1,12 +1,8 @@
-import type { IClickHouseAdapter } from '@tracehouse/core';
-import type { Row, Scope } from './model';
-import { catalogQuery, tagged, tableRef } from './queries';
+import type { IClickHouseAdapter } from '../../adapters/types.js';
+import { catalogQuery, placementsQuery, replicasQuery } from '../../queries/part-flow-queries.js';
+import type { CatalogTable, LogicalTable, PartFlowCatalog as Catalog, PartFlowRow as Row, PartFlowScope as Scope, PartFlowTopology as Topology, StorageGroup } from '../../types/part-flow.js';
 
-export interface CatalogTable extends Scope { definition: string }
-export interface Catalog { tables: CatalogTable[]; replicas: Row[]; placements: Row[]; issues: string[] }
-export interface LogicalTable { key: string; database: string; table: string; instances: CatalogTable[] }
-export interface StorageGroup { key: string; label: string; evidence: string; instances: Scope[] }
-export interface Topology { logical: LogicalTable; groups: StorageGroup[]; issues: string[]; route?: { cluster: string; database: string; table: string }; unsupported?: string }
+/** Table discovery: logical tables, their physical instances, and the shards (storage groups) those form. */
 export const instanceKey = (scope: Scope) => JSON.stringify([scope.cluster ?? '', scope.host, scope.database, scope.table, scope.uuid]);
 
 export function logicalTables(tables: CatalogTable[]): LogicalTable[] {
@@ -61,14 +57,15 @@ export function distributedTarget(definition: string): Topology['route'] | null 
 
 export async function loadCatalog(adapter: IClickHouseAdapter, cluster?: string): Promise<Catalog> {
   const issues: string[] = [];
-  const optional = async (name: string, sql: string) => {
-    try { return await adapter.executeQuery<Row>(tagged(sql, name)); }
+  // Replication identity and shard placement are optional: without them each instance stands alone.
+  const optional = async (name: string, sql: Parameters<IClickHouseAdapter['executeQuery']>[0]) => {
+    try { return await adapter.executeQuery<Row>(sql); }
     catch (error) { issues.push(`${name}: ${error instanceof Error ? error.message : String(error)}`); return []; }
   };
   const [tables, replicas, placements] = await Promise.all([
     adapter.executeQuery<Row>(catalogQuery(cluster)),
-    optional('Replication identity', `SELECT hostName() AS host, database, table, zookeeper_name, zookeeper_path, replica_name, total_replicas, absolute_delay FROM ${tableRef('replicas', cluster)}`),
-    optional('Shard placement', `SELECT DISTINCT hostName() AS observer, cluster, shard_num, replica_num, is_local FROM ${tableRef('clusters', cluster)}`),
+    optional('Replication identity', replicasQuery(cluster)),
+    optional('Shard placement', placementsQuery(cluster)),
   ]);
   return { tables: tables.map(row => ({ host: String(row.host), database: String(row.database), table: String(row.table), uuid: String(row.uuid), engine: String(row.engine), definition: String(row.engine_full ?? ''), ...(cluster ? { cluster } : {}) })), replicas, placements, issues };
 }

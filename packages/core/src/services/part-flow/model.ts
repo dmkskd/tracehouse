@@ -1,18 +1,12 @@
-import { GROUPS, type Row, type Scope } from '../part-lifecycle/model';
-import { instanceKey, type StorageGroup } from '../part-lifecycle/topology';
+import type { FlowData, FlowInstance, FlowScope, Limits, PartsValue, PartFlowRow as Row, PartFlowScope as Scope, StorageGroup, TableRow, TableState, Transition } from '../../types/part-flow.js';
+import { instanceKey } from './topology.js';
 
-export { GROUPS };
+/** Size groups: L0 (level 0), then by bytes. Index = group number in every query and series. */
+export const GROUPS = ['L0', '<10 MiB', '10–100 MiB', '100 MiB–1 GiB', '1–10 GiB', '≥10 GiB'] as const;
 export const num = (value: unknown): number => Number(value ?? 0);
 
-/** A table instance, optionally narrowed to one partition_id. */
-export type FlowInstance = Scope & { partition?: string };
 export const flowKey = (instance: FlowInstance) => `${instanceKey(instance)}${instance.partition ?? ''}`;
 
-/**
- * 'all' = one replica per storage group (replicas hold copies); otherwise one group, on the chosen replica.
- * A partition narrows every part_log / system.parts read to that partition_id, in any shard or replica scope.
- */
-export interface FlowScope { group: 'all' | string; replica: string | null; partition?: string | null }
 export function selectInstances(groups: StorageGroup[], scope: FlowScope): FlowInstance[] {
   const narrow = (instance: Scope): FlowInstance => scope.partition ? { ...instance, partition: scope.partition } : instance;
   if (scope.group === 'all') return groups.flatMap(group => group.instances.slice(0, 1).map(narrow));
@@ -27,38 +21,14 @@ export function selectPeers(groups: StorageGroup[], instances: FlowInstance[]): 
     .map(peer => instance.partition ? { ...peer, partition: instance.partition } : peer));
 }
 
-export interface Transition { from: number; to: number; merges: number; failed: number; errorName: string; exception: string; firstFailedMs: number | null; lastMergeMs: number | null }
-export interface Limits { host: string; partition: string; total: number; groups: number[]; delay: number; throw: number }
-export interface FlowData {
-  minutes: number[];
-  /** Active parts at the end of each minute, per group: groups[minute][group]. */
-  history: number[][] | null;
-  current: { parts: number; bytes: number }[] | null;
-  /** Per minute. failedGroups[g]: failed merges whose largest source part is in size group g. */
-  rates: { newParts: number; downloaded: number; removed: number; failed: number; failedGroups: number[]; insertedParts: number; dropped: number; merges: number; mergedParts: number }[] | null;
-  inserts: { inserts: number; delayed: number; rejected: number }[] | null;
-  reads: { queries: number; p95Parts: number; p95Ms: number }[] | null;
-  readsNow: { queries: number; p95Parts: number; p95Ms: number } | null;
-  readsPrevious: { queries: number; p95Parts: number; p95Ms: number } | null;
-  transitions: Transition[] | null;
-  limits: Limits | null;
-  /** The 5 partitions with max active parts in scope. */
-  partitions: Limits[] | null;
-  /** Active parts per merge level in each size group: levels[group] = [{ level, parts }]. */
-  levels: { level: number; parts: number }[][] | null;
-  merging: { running: number; poolHost: string; poolTask: number; poolSize: number } | null;
-  errors: Record<string, string>;
-}
-
 export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, levels: null, merging: null, errors });
 export const mapLevels = (rows: Row[]) => GROUPS.map((_, g) => rows.filter(row => num(row.grp) === g).map(row => ({ level: num(row.level), parts: num(row.parts) })));
 
-export function mapHistory(rows: Row[]): { minutes: number[]; history: number[][] } {
-  const minutes = [...new Set(rows.map(row => num(row.minute_ms)))].sort((a, b) => a - b);
-  const index = new Map(minutes.map((minute, i) => [minute, i]));
-  const history = minutes.map(() => GROUPS.map(() => 0));
-  for (const row of rows) history[index.get(num(row.minute_ms))!][num(row.grp)] = num(row.parts);
-  return { minutes, history };
+/** One row per minute with avg / high / low arrays (one entry per size group), in minute order. */
+export function mapHistory(rows: Row[]): { minutes: number[]; history: Record<PartsValue, number[][]> } {
+  const sorted = [...rows].sort((a, b) => num(a.minute_ms) - num(b.minute_ms));
+  const pick = (column: string) => sorted.map(row => GROUPS.map((_, g) => num((row[column] as unknown[] | undefined)?.[g])));
+  return { minutes: sorted.map(row => num(row.minute_ms)), history: { avg: pick('avg'), max: pick('high'), min: pick('low') } };
 }
 /**
  * Index of the first minute from which the reconstruction is consistent. A negative count means parts left without a
@@ -105,11 +75,6 @@ export function mapPartitions(rows: Row[]): Limits[] {
   return rows.map(row => ({ host: String(row.host), partition: String(row.partition_id), total: num(row.total), groups: (row.groups as unknown[]).map(num), delay: num(row.parts_to_delay_insert), throw: num(row.parts_to_throw_insert) }));
 }
 
-/** One read shown in the loading modal. */
-export interface LoadStep { label: string; detail: string; state: 'pending' | 'running' | 'done' | 'error'; ms: number | null; startedAt?: number }
-
-export type TableState = 'bad' | 'warn' | 'ok';
-export interface TableRow { database: string; table: string; maxParts: number; host: string; partition: string; delay: number; throw: number; newParts: number; mergedParts: number; newSeries: number[]; mergedSeries: number[]; failedMerges: number; delayedInserts: number; state: TableState }
 /**
  * First rule, to be tuned with use. bad: max active parts per partition at parts_to_delay_insert, or failed merges.
  * warn: at half of parts_to_delay_insert, or DelayedInserts.
@@ -177,19 +142,22 @@ export function minuteBuckets(minutes: number, columns: number): [number, number
 }
 
 /**
- * Size-group columns for the active-parts blocks, one per bucket of minutes. Active parts: the bucket's last minute
- * (null before the first consistent minute). Rates and INSERT queries: per-minute average. Failed merges, delayed and rejected inserts: totals.
+ * Size-group columns for the active-parts blocks, one per bucket of minutes. Active parts, by `value`: avg = mean of the
+ * minute averages; max / min = the minute in the bucket with the highest / lowest total (null before the first consistent minute). Rates and INSERT queries: per-minute average. Failed merges, delayed and rejected inserts: totals.
  * SELECT: max p95 parts read over minutes with queries (null without queries).
  */
-export function flowColumns(data: FlowData, columns: number) {
-  const from = data.history ? firstConsistentMinute(data.history) : 0;
+export function flowColumns(data: FlowData, columns: number, value: PartsValue = 'avg') {
+  const from = data.history ? firstConsistentMinute(data.history.min) : 0;
+  const total = (groups: number[]) => groups.reduce((a, b) => a + b, 0);
   return minuteBuckets(data.minutes.length, columns).map(([a, b]) => {
     const span = Math.max(1, b - a);
     const rates = data.rates?.slice(a, b) ?? [], inserts = data.inserts?.slice(a, b) ?? [], reads = (data.reads?.slice(a, b) ?? []).filter(r => r.queries > 0);
     const sum = <T,>(rows: T[], pick: (row: T) => number) => rows.reduce((t, row) => t + pick(row), 0);
     return {
       startMs: data.minutes[a], endMs: data.minutes[b - 1],
-      groups: data.history && b - 1 >= from ? data.history[b - 1] : null,
+      groups: !data.history || a < from ? null
+        : value === 'avg' ? GROUPS.map((_, g) => sum(data.history!.avg.slice(a, b), minute => minute[g]) / span)
+        : data.history[value].slice(a, b).reduce((best, minute) => (value === 'max' ? total(minute) > total(best) : total(minute) < total(best)) ? minute : best),
       newParts: data.rates ? sum(rates, r => r.newParts + r.downloaded) / span : null,
       merged: data.rates ? sum(rates, r => r.removed) / span : null,
       failed: sum(rates, r => r.failed),
@@ -208,4 +176,39 @@ export function lastMergeByGroup(transitions: Transition[] | null) {
     const times = (transitions ?? []).filter(t => t.from === g && t.lastMergeMs !== null).map(t => t.lastMergeMs!);
     return times.length ? Math.max(...times) : null;
   });
+}
+
+/** Largest partition against parts_to_delay_insert: bad at the limit, warn from 70% of it. */
+export function limitState(parts: number, delay: number): TableState {
+  if (delay > 0 && parts >= delay) return 'bad';
+  if (delay > 0 && parts >= delay * .7) return 'warn';
+  return 'ok';
+}
+
+/** Short time since an instant: <1m, minutes under 2 h, hours under 2 days, then days; `>window` when there is none. */
+export function sinceLabel(at: number | null, now: number, window: string): string {
+  if (at === null) return `>${window}`;
+  const minutes = Math.round((now - at) / 60000);
+  return minutes < 1 ? '<1m' : minutes < 120 ? `${minutes}m` : minutes < 48 * 60 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`;
+}
+
+/** Window length as 1h, 3h, 15m. */
+export const windowLabel = (minutes: number) => minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
+
+/** Prefix every host shares, cut after its last '-' (chi-x-0-1 and chi-x-1-0 share 'chi-x-'); '' for fewer than 2 hosts. */
+export function sharedHostPrefix(hosts: string[]): string {
+  if (hosts.length < 2) return '';
+  let prefix = hosts[0];
+  for (const host of hosts) while (!host.startsWith(prefix)) prefix = prefix.slice(0, -1);
+  return prefix.slice(0, prefix.lastIndexOf('-') + 1);
+}
+
+/** Successful merges into a size group (from a known group) and out of it, over the interval. */
+export function groupMerges(transitions: Transition[] | null, group: number) {
+  const list = transitions ?? [];
+  return {
+    into: list.filter(t => t.to === group && t.from >= 0).reduce((sum, t) => sum + t.merges, 0),
+    from: list.filter(t => t.from === group).reduce((sum, t) => sum + t.merges, 0),
+    failed: list.filter(t => t.from === group && t.failed > 0),
+  };
 }

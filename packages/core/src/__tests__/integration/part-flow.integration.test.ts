@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import type { IClickHouseAdapter } from '@tracehouse/core';
-import { instanceKey } from '../part-lifecycle/topology';
-import { mapPartLog, mapTables, selectInstances, selectPeers, type FlowInstance } from './model';
-import { loadCatalog, logicalTables, resolveTopology, type StorageGroup } from '../part-lifecycle/topology';
-import { PART_EVENT_COLUMNS, TABLE_SERIES_BUCKETS, activeAtQuery, historyFromEvents, hostPartsQuery, tablesQuery, serverNowQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, partLogQuery, ratesQuery, readsQuery, transitionsQuery } from './queries';
-import type { Scope } from '../part-lifecycle/model';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { IClickHouseAdapter } from '../../adapters/types.js';
+import { instanceKey, loadCatalog, logicalTables, resolveTopology } from '../../services/part-flow/topology.js';
+import { mapHistory, mapPartLog, mapTables, selectInstances, selectPeers } from '../../services/part-flow/model.js';
+import { PART_EVENT_COLUMNS, TABLE_SERIES_BUCKETS, activeAtQuery, historyFromEvents, hostPartsQuery, tablesQuery, serverNowQuery, groupPartsQuery, historyQuery, insertsQuery, limitsQuery, mergeStateQuery, partLogQuery, ratesQuery, readsQuery, transitionsQuery } from '../../queries/part-flow-queries.js';
+import type { FlowInstance, PartFlowScope as Scope, StorageGroup } from '../../types/part-flow.js';
+import { startClickHouse, stopClickHouse, type TestClickHouseContext } from './setup/clickhouse-container.js';
 
 // Opt in with a reachable server holding a busy MergeTree table, for example:
 // PART_FLOW_CH_URL=http://localhost:8123 PART_FLOW_CLUSTER=synthetic_data PART_FLOW_TABLE=synthetic_data.events_local
@@ -20,7 +20,7 @@ async function run(sql: string): Promise<Record<string, unknown>[]> {
   return JSON.parse(body).data;
 }
 
-describe.skipIf(!url)('part flow queries on a live server', () => {
+describe.skipIf(!url)('Part flow queries on a live server', { tags: ['merge-engine'] }, () => {
   let end = new Date(), start = new Date(end.getTime() - 60 * 60000);
   let instances: Scope[] = [];
   let shards: StorageGroup[] = [];
@@ -41,17 +41,17 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
 
   const checkHistory = async (scope: FlowInstance[], peers: () => FlowInstance[][]) => {
     const [current, history] = await Promise.all([run(activeAtQuery(scope, end)), run(historyQuery(scope, peers(), start, end))]);
-    const last = Math.max(...history.map(row => Number(row.minute_ms)));
-    for (const row of current) {
-      const final = history.find(h => Number(h.grp) === Number(row.grp) && Number(h.minute_ms) === last);
-      expect(Number(final?.parts)).toBe(Number(row.parts));
-    }
-    expect(history).toHaveLength(6 * 60);
-    const negative = history.filter(row => Number(row.parts) < 0);
+    // The count at `end` is reached inside the last minute, so it lies between that minute's lowest and highest total.
+    const { history: h } = mapHistory(history);
+    const total = (groups: number[]) => groups.reduce((a, b) => a + b, 0), now = current.reduce((sum, row) => sum + Number(row.parts), 0);
+    expect(now).toBeGreaterThanOrEqual(total(h.min[h.min.length - 1]));
+    expect(now).toBeLessThanOrEqual(total(h.max[h.max.length - 1]));
+    expect(history).toHaveLength(60);
+    const negative = h.min.filter(groups => groups.some(v => v < 0));
     expect(negative, `negative reconstructed counts: ${JSON.stringify(negative.slice(0, 5))}`).toEqual([]);
   };
 
-  it('ends the reconstructed history at the current per-group counts', async () => {
+  it('ends the history at the current active parts, with no negative counts', async () => {
     await checkHistory(await discover(), peers);
   }, 60000);
 
@@ -87,7 +87,7 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
       run(historyQuery(scope, peers(), start, end)), run(ratesQuery(scope, peers(), start, end)), run(transitionsQuery(scope, peers(), start, end))]);
     const parts = mapPartLog(combined);
     const numbers = (rows: Record<string, unknown>[]) => rows.map(row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === 'string' && v !== '' && !isNaN(Number(v)) ? Number(v) : v])));
-    expect(numbers(parts.history)).toEqual(numbers(history));
+    expect(mapHistory(parts.history)).toEqual(mapHistory(history));
     expect(numbers(parts.rates)).toEqual(numbers(rates));
     expect(numbers(parts.transitions)).toEqual(numbers(transitions));
   }, 60000);
@@ -118,17 +118,20 @@ describe.skipIf(!url)('part flow queries on a live server', () => {
   }, 60000);
 });
 
-// Counting from part events, on fixed events: needs only a reachable server (no tables read).
-describe.skipIf(!url)('active parts per minute from part events', () => {
+// Counting from part events, on fixed events: runs on the test container (no tables read).
+describe('Part flow: active parts per minute from part events', { tags: ['merge-engine'] }, () => {
+  let ctx: TestClickHouseContext;
+  beforeAll(async () => { ctx = await startClickHouse(); }, 120_000);
+  afterAll(async () => { if (ctx) await stopClickHouse(ctx); });
   const start = new Date('2026-01-01T00:00:00Z'), end = new Date('2026-01-01T00:10:00Z');
   const minute = (i: number) => start.getTime() / 1000 + 60 * (i + 1);   // grid minute i, in Unix seconds
   type Event = [host: string, name: string, grp: number, born: number | null, died: number | null, alive: 0 | 1];
   const event = ([host, name, grp, born, died, alive]: Event) => `('${host}', '${name}', ${grp}, ${born ?? 'NULL'}, ${died ?? 'NULL'}, ${alive})`;
   const counts = async (events: Event[]) => {
-    const rows = await run(historyFromEvents(`SELECT * FROM values('${PART_EVENT_COLUMNS}', ${events.map(event).join(', ')})`, start, end));
-    const series = [0, 1, 2, 3, 4, 5].map(g => rows.filter(row => Number(row.grp) === g).map(row => Number(row.parts)));
-    expect(series.every(values => values.length === 10)).toBe(true);
-    return series;
+    const rows = await ctx.rawAdapter.executeQuery<Record<string, unknown>>(historyFromEvents(`SELECT * FROM values('${PART_EVENT_COLUMNS}', ${events.map(event).join(', ')})`, start, end));
+    const { minutes, history } = mapHistory(rows);
+    expect(minutes).toHaveLength(10);
+    return Object.assign([0, 1, 2, 3, 4, 5].map(g => history.avg.map(groups => groups[g])), { history });
   };
 
   it('counts a part from its creation to its merge, and the merge result after', async () => {
@@ -171,12 +174,34 @@ describe.skipIf(!url)('active parts per minute from part events', () => {
     expect(l0).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
   });
 
-  it('leaves out parts of unknown size, and counts a part created and merged in the same minute as gone by its end', async () => {
-    const [l0, small] = await counts([
-      ['h', 'unknown', -1, null, minute(4), 0],
-      ['h', 'brief', 1, minute(3), null, 0], ['h', 'brief', 1, null, minute(3), 0],
-    ]);
+  it('leaves out parts of unknown size', async () => {
+    const [l0] = await counts([['h', 'unknown', -1, null, minute(4), 0]]);
     expect(l0).toEqual(Array(10).fill(0));
-    expect(small).toEqual(Array(10).fill(0));
+  });
+
+  it('averages each minute over the seconds a part was active', async () => {
+    const [l0, small] = await counts([
+      ['h', 'a', 0, minute(2) + 15, null, 0], ['h', 'a', 0, null, minute(5) + 30, 0],     // active 0:15 into minute 2 to 0:30 into minute 5
+      ['h', 'brief', 1, minute(3) + 12, null, 0], ['h', 'brief', 1, null, minute(3) + 42, 0], // 30 s within minute 3
+    ]);
+    expect(l0).toEqual([0, 0, 0.75, 1, 1, 0.5, 0, 0, 0, 0]);
+    expect(small).toEqual([0, 0, 0, 0.5, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it('keeps the size groups at the second the total was highest and lowest in each minute', async () => {
+    const { history } = await counts([
+      ['h', 'a', 0, minute(2) + 15, null, 0], ['h', 'a', 0, null, minute(5) + 30, 0],
+      ['h', 'brief', 1, minute(3) + 12, null, 0], ['h', 'brief', 1, null, minute(3) + 42, 0],
+      // a merge in one second: two L0 parts out, one 10–100 MiB part in; the total never shows the sources and result together
+      ['h', 's1', 0, minute(6), null, 0], ['h', 's2', 0, minute(6), null, 0], ['h', 's1', 0, null, minute(7) + 10, 0], ['h', 's2', 0, null, minute(7) + 10, 0],
+      ['h', 'r', 2, minute(7) + 10, null, 1],
+    ]);
+    const pair = (groups: number[]) => [groups[0], groups[1], groups[2]];
+    expect(pair(history.max[3])).toEqual([1, 1, 0]);
+    expect(pair(history.min[3])).toEqual([1, 0, 0]);
+    expect(pair(history.max[5])).toEqual([1, 0, 0]);
+    expect(pair(history.min[5])).toEqual([0, 0, 0]);
+    expect(pair(history.max[7])).toEqual([2, 0, 0]);
+    expect(pair(history.min[7])).toEqual([0, 0, 1]);
   });
 });

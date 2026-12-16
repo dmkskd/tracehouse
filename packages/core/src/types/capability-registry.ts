@@ -192,7 +192,6 @@ export const CAPABILITY_REGISTRY: CapabilityRegistryEntry[] = [
     consumers: [
       { screen: 'Part flow', tab: 'Analytics', route: '/analytics', enables: 'Part log history, rates and merges between groups read each part_log CTE once', importance: 'optional' },
     ],
-    experimental: true,
   },
   {
     capabilityId: 'introspection_functions',

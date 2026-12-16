@@ -1,20 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { css } from '@emotion/css';
+import { GROUPS, groupMerges, instanceKey, logicalTables, num, selectInstances, selectPeers, sharedHostPrefix, type FlowScope, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
 import { useMonitoringCapabilitiesStore } from '../../stores/monitoringCapabilitiesStore';
-import { PermissionGate } from '../../components/shared/PermissionGate';
-import { bytesLabel, countLabel } from '../part-lifecycle/model';
-import { instanceKey, loadCatalog, logicalTables, resolveTopology, type Catalog, type Topology } from '../part-lifecycle/topology';
+import { useGroupParts, useHostParts, usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology, usePartitions } from '../../hooks/usePartFlow';
+import { PermissionGate } from '../shared/PermissionGate';
+import { segmentsStyle } from '../timeline/TimeTravelSegments.styles';
 import { FlowScene } from './FlowScene';
-import { GROUPS, num, selectInstances, selectPeers, type FlowScope, type LoadStep, type TableRow } from './model';
-import { useGroupParts, useHostParts, usePartFlow, usePartitions, useTables } from './usePartFlow';
 import { TablesOverview } from './TablesOverview';
 import { FlowLoading } from './FlowLoading';
 import { PartitionPicker } from './PartitionPicker';
-import { segmentsStyle } from '../../components/timeline/TimeTravelSegments.styles';
-import type { Scope } from '../part-lifecycle/model';
+import { bytesLabel, countLabel } from './format';
 
+const VALUES: [PartsValue, string, string][] = [['avg', 'Avg', 'time-weighted average active parts per minute'], ['max', 'Max', 'highest active parts in each minute'], ['min', 'Min', 'lowest active parts in each minute']];
 const WINDOWS = [[15, '15 min'], [60, '1 hour'], [180, '3 hours'], [1440, '24 hours']] as const;
 const page = css`
   flex: 1; overflow: auto; min-height: 0; color: var(--text-primary); font-size: 13px;
@@ -65,48 +64,32 @@ const page = css`
 export default function PartFlow() {
   const services = useClickHouseServices();
   const cluster = useClusterStore(state => state.clusterName) ?? undefined;
-  const [catalog, setCatalog] = useState<{ cluster?: string; catalog: Catalog | null; error: string | null } | null>(null);
+  const service = services?.partFlowService;
   const [tableKey, setTableKey] = useState<string | null>(null);
-  const [topology, setTopology] = useState<{ key: string; topology: Topology | null; error: string | null } | null>(null);
   const [scope, setScope] = useState<FlowScope>({ group: 'all', replica: null, partition: null });
   const [minutes, setMinutes] = useState(60);
+  const [value, setValue] = useState<PartsValue>('avg');
   const [revision, setRevision] = useState(0);
   const [selectedGroup, setSelectedGroup] = useState<number | null>(null);
 
-  useEffect(() => {
-    if (!services) return;
-    let cancelled = false;
-    loadCatalog(services.adapter, cluster).then(
-      result => { if (!cancelled) setCatalog({ cluster, catalog: result, error: null }); },
-      error => { if (!cancelled) setCatalog({ cluster, catalog: null, error: String(error) }); });
-    return () => { cancelled = true; };
-  }, [services, cluster]);
+  const catalog = usePartFlowCatalog(service, cluster);
   // Distributed routing tables resolve to their MergeTree destination; list the MergeTree tables directly.
-  const tables = useMemo(() => logicalTables((catalog?.catalog?.tables ?? []).filter(item => item.engine.includes('MergeTree'))), [catalog]);
+  const tables = useMemo(() => logicalTables((catalog?.value?.tables ?? []).filter(item => item.engine.includes('MergeTree'))), [catalog]);
   const logical = tables.find(item => item.key === tableKey) ?? null;
-  const overview = useTables(services?.adapter, cluster, minutes, revision);
-
-  useEffect(() => {
-    if (!services || !logical || !catalog?.catalog) return;
-    let cancelled = false;
-    resolveTopology(services.adapter, logical, catalog.catalog, cluster).then(
-      result => { if (!cancelled) setTopology({ key: logical.key, topology: result, error: null }); },
-      error => { if (!cancelled) setTopology({ key: logical.key, topology: null, error: String(error) }); });
-    return () => { cancelled = true; };
-  }, [services, logical, catalog, cluster]);
-  const resolved = topology?.key === logical?.key ? topology : null;
-  const groups = useMemo(() => resolved?.topology?.groups ?? [], [resolved]);
+  const overview = usePartFlowTables(service, cluster, minutes, revision);
+  const resolved = usePartFlowTopology(service, logical, catalog?.value ?? null, cluster);
+  const groups = useMemo(() => resolved?.value?.groups ?? [], [resolved]);
   const instances = useMemo(() => selectInstances(groups, scope), [groups, scope]);
   const peers = useMemo(() => selectPeers(groups, instances), [groups, instances]);
   const limitsOn = useMemo(() => scope.replica ? instances : peers.flat(), [scope.replica, instances, peers]);
   const allInstances = useMemo(() => groups.flatMap(group => group.instances), [groups]);
-  const hostParts = useHostParts(services?.adapter, logical ? allInstances : [], revision);
+  const hostParts = useHostParts(service, logical ? allInstances : [], revision);
   // Partitions offered for the current shard / replica choice, on every replica whose limits apply.
   const partitionScope = useMemo(() => limitsOn.map(instance => ({ ...instance, partition: undefined })), [limitsOn]);
-  const partitionList = usePartitions(services?.adapter, logical ? partitionScope : [], revision);
+  const partitionList = usePartitions(service, logical ? partitionScope : [], revision);
   const materialize = useMonitoringCapabilitiesStore(state => state.flags.hasMaterializedCte);
-  const { flow, loading, steps } = usePartFlow(services?.adapter, logical ? instances : [], peers, limitsOn, minutes, revision, materialize);
-  const groupParts = useGroupParts(services?.adapter, instances, selectedGroup, flow?.key ?? '');
+  const { flow, loading, steps } = usePartFlow(service, logical ? instances : [], peers, limitsOn, minutes, revision, materialize);
+  const groupParts = useGroupParts(service, instances, selectedGroup, flow?.key ?? '');
   const focusedGroup = groups.find(group => group.key === scope.group);
 
   const step = (label: string, detail: string, done: boolean, failed = false): LoadStep => ({ label, detail, state: failed ? 'error' : done ? 'done' : 'running', ms: null });
@@ -119,12 +102,12 @@ export default function PartFlow() {
   const scopeHint = `${hosts} · ${scope.partition ? `partition_id ${scope.partition}` : 'all partitions'}`;
   const range = logical ? flow : overview?.value ?? null;
   // Replica names without the prefix all hosts share; the full name is in the hover.
-  const prefix = (() => { const hosts = groups.flatMap(group => group.instances.map(instance => instance.host)); if (hosts.length < 2) return ''; let p = hosts[0]; for (const h of hosts) while (!h.startsWith(p)) p = p.slice(0, -1); return p.slice(0, p.lastIndexOf('-') + 1); })();
+  const prefix = sharedHostPrefix(groups.flatMap(group => group.instances.map(instance => instance.host)));
   const scopeControls = logical && groups.length > 0 ? (() => {
       const parts = (host: string) => { const count = hostParts?.value?.get(host); return count === undefined ? '' : `${countLabel(count)} active parts`; };
       const counted = new Set(instances.map(instanceKey));
       const replicas = scope.group === 'all' ? groups.flatMap(group => group.instances) : focusedGroup?.instances ?? [];
-      const pickReplica = (instance: Scope) => { const group = groups.find(item => item.instances.some(other => instanceKey(other) === instanceKey(instance))); if (group) setScope({ group: group.key, replica: instanceKey(instance), partition: scope.partition }); };
+      const pickReplica = (instance: PartFlowScope) => { const group = groups.find(item => item.instances.some(other => instanceKey(other) === instanceKey(instance))); if (group) setScope({ group: group.key, replica: instanceKey(instance), partition: scope.partition }); };
       const options = partitionList?.value ?? [];
       const shown = scope.partition && !options.some(p => p.partition === scope.partition) ? [...options, { partition: scope.partition, parts: 0, host: '' }] : options;
       return <div className="scope-box">
@@ -153,6 +136,9 @@ export default function PartFlow() {
     <div className="bar head toolbar">
       {scopeControls}
       <span className="grow" />
+      {logical && <div className="scope-box"><div className={segmentsStyle} role="group" aria-label="Active parts per minute">
+        {VALUES.map(([key, label, hint]) => <button key={key} aria-pressed={value === key} title={hint} onClick={() => setValue(key)}>{label}</button>)}
+      </div></div>}
       <div className="scope-box" title={range ? `${range.start.toLocaleString()} → ${range.end.toLocaleTimeString()} · ends 15 s ago: part_log is written in batches` : undefined}>
         <div className={segmentsStyle} role="group" aria-label="Window">
           {WINDOWS.map(([value, label]) => <button key={value} aria-pressed={minutes === value} onClick={() => setMinutes(value)}>{label}</button>)}
@@ -167,29 +153,29 @@ export default function PartFlow() {
 
     {catalog?.error && <PermissionGate error={catalog.error} title="Tables" />}
     {resolved?.error && <PermissionGate error={resolved.error} title="Table topology" />}
-    {resolved?.topology?.unsupported && <p className="muted">{resolved.topology.unsupported}</p>}
+    {resolved?.value?.unsupported && <p className="muted">{resolved.value.unsupported}</p>}
     {loadSteps && !catalog?.error && !resolved?.error && !overview?.error && <FlowLoading key={logical?.key ?? 'tables'} title={logical ? `Loading ${logical.database}.${logical.table}` : 'Loading MergeTree tables'} steps={loadSteps} />}
     {!logical && (overview?.error ? <PermissionGate error={overview.error} title="Tables" /> : !overview ? null :
       <TablesOverview rows={overview.value?.rows ?? []} minutes={minutes} canOpen={row => !!tableFor(row)} onOpen={row => openTable(tableFor(row)!.key)} />)}
 
     {logical && flow && <>
       {Object.entries(flow.data.errors).map(([name, error]) => <details key={name} className="err"><summary>{name} unavailable</summary>{error}</details>)}
-      <div className="canvas"><FlowScene flow={flow} selectedGroup={selectedGroup} onSelectGroup={setSelectedGroup} partition={scope.partition} scopeHint={scopeHint} /></div>
-      {selectedGroup !== null && <section className="detail" aria-label={`${GROUPS[selectedGroup]} details`}>
+      <div className="canvas"><FlowScene flow={flow} value={value} selectedGroup={selectedGroup} onSelectGroup={setSelectedGroup} partition={scope.partition} scopeHint={scopeHint} /></div>
+      {selectedGroup !== null && (() => { const merges = groupMerges(flow.data.transitions, selectedGroup); return <section className="detail" aria-label={`${GROUPS[selectedGroup]} details`}>
         <h3>{GROUPS[selectedGroup]} · details</h3>
         <div className="strip" style={{ marginTop: 0, border: 'none', padding: '0 0 10px' }}>
           <div><b>{flow.data.current ? countLabel(flow.data.current[selectedGroup].parts) : '—'}</b><span>active parts now</span></div>
           <div><b>{flow.data.current ? bytesLabel(flow.data.current[selectedGroup].bytes) : '—'}</b><span>bytes on disk</span></div>
-          <div><b>{countLabel((flow.data.transitions ?? []).filter(t => t.to === selectedGroup && t.from >= 0).reduce((sum, t) => sum + t.merges, 0))}</b><span>merges into this group</span></div>
-          <div><b>{countLabel((flow.data.transitions ?? []).filter(t => t.from === selectedGroup).reduce((sum, t) => sum + t.merges, 0))}</b><span>merges from this group</span></div>
+          <div><b>{countLabel(merges.into)}</b><span>merges into this group</span></div>
+          <div><b>{countLabel(merges.from)}</b><span>merges from this group</span></div>
         </div>
-        {(flow.data.transitions ?? []).filter(t => t.from === selectedGroup && t.failed > 0).map((t, i) =>
+        {merges.failed.map((t, i) =>
           <p key={i} className="err" title={t.exception}><b>{countLabel(t.failed)} failed merge{t.failed === 1 ? '' : 's'}</b>{t.firstFailedMs ? ` since ${new Date(t.firstFailedMs).toLocaleTimeString()}` : ''} · <span className="mono">{t.errorName}</span></p>)}
         {!groupParts ? <p className="muted">Loading largest parts…</p> : groupParts.error ? <p className="err">{groupParts.error}</p> :
           <table><thead><tr><th>Largest active parts</th><th>Host</th><th>Partition</th><th>Size</th><th>Rows</th><th>Level</th><th>Modified</th></tr></thead>
-            <tbody>{(groupParts.rows ?? []).map(row => <tr key={`${row.host}-${row.name}`}><td className="mono">{String(row.name)}</td><td>{String(row.host)}</td><td>{String(row.partition_id)}</td><td>{bytesLabel(num(row.bytes))}</td><td>{countLabel(num(row.rows))}</td><td>{num(row.level)}</td><td>{new Date(num(row.modified_ms)).toLocaleString()}</td></tr>)}
-              {!groupParts.rows?.length && <tr><td colSpan={7} className="muted">No active parts in this group</td></tr>}</tbody></table>}
-      </section>}
+            <tbody>{(groupParts.value ?? []).map(row => <tr key={`${row.host}-${row.name}`}><td className="mono">{String(row.name)}</td><td>{String(row.host)}</td><td>{String(row.partition_id)}</td><td>{bytesLabel(num(row.bytes))}</td><td>{countLabel(num(row.rows))}</td><td>{num(row.level)}</td><td>{new Date(num(row.modified_ms)).toLocaleString()}</td></tr>)}
+              {!groupParts.value?.length && <tr><td colSpan={7} className="muted">No active parts in this group</td></tr>}</tbody></table>}
+      </section>; })()}
     </>}
     </div>
   </div>;

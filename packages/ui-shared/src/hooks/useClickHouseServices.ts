@@ -25,6 +25,7 @@ import type {
   TraceService,
   AnalyticsService,
   ObservabilityMapService,
+  PartFlowService,
   LinkResolver,
   EnvironmentDetector,
 } from '@tracehouse/core';
@@ -44,6 +45,7 @@ export interface ClickHouseServices {
   traceService: TraceService;
   analyticsService: AnalyticsService;
   observabilityMapService: ObservabilityMapService;
+  partFlowService: PartFlowService;
   linkResolver: LinkResolver;
   environmentDetector: EnvironmentDetector;
 }

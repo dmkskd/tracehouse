@@ -1,13 +1,12 @@
-import { countLabel } from '../part-lifecycle/model';
-import type { TableRow, TableState } from './model';
+import { limitState, type TableRow, type TableState } from '@tracehouse/core';
+import { countLabel, rateLabel as rate } from './format';
 
 const COLOUR: Record<TableState, string> = { bad: '#c64c59', warn: '#a87525', ok: '#278d81' };
 const NEW = '#d08f2a', MERGED = '#3d6ca8', RED = '#c64c59', AMBER = '#a87525';
-const rate = (value: number) => value === 0 ? '0' : value < 10 ? value.toFixed(1) : countLabel(Math.round(value));
 
 /** Max active parts per partition on a linear scale to parts_to_throw_insert; amber tick at parts_to_delay_insert, red at the end. */
 export function LimitBar({ parts, delay, max, width = 180 }: { parts: number; delay: number; max: number; width?: number }) {
-  const scale = Math.max(max, parts, 1), colour = delay > 0 && parts >= delay ? COLOUR.bad : delay > 0 && parts >= delay * .7 ? COLOUR.warn : COLOUR.ok;
+  const scale = Math.max(max, parts, 1), colour = COLOUR[limitState(parts, delay)];
   return <span className="gauge" title={`${countLabel(parts)} active parts · parts_to_delay_insert ${countLabel(delay)} · parts_to_throw_insert ${countLabel(max)}`}>
     <span className="track" style={{ width }}>
       <span className="fill" style={{ width: Math.max(2, parts / scale * width), background: colour }} />

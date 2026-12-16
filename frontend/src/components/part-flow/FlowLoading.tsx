@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ModalWrapper } from '../../components/shared/ModalWrapper';
-import { LoadingSpinner } from '../../components/shared/LoadingSpinner';
-import type { LoadStep } from './model';
+import type { LoadStep } from '@tracehouse/core';
+import { ModalWrapper } from '../shared/ModalWrapper';
+import { LoadingSpinner } from '../shared/LoadingSpinner';
 
 const noop = () => {};
 /** Loads faster than this never show the modal. */

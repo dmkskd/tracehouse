@@ -1,9 +1,8 @@
-import { escapeValue, tagQuery, utcDateTimeLiteral } from '@tracehouse/core';
-import type { Scope } from '../part-lifecycle/model';
-import type { FlowInstance } from './model';
+import { escapeValue, tagQuery, utcDateTimeLiteral } from './builder.js';
+import type { FlowInstance, PartFlowScope as Scope } from '../types/part-flow.js';
 
 /**
- * Feature-local SQL. `instances` are the physical table instances being counted (one replica per shard in the
+ * Part flow SQL. `instances` are the physical table instances being counted (one replica per shard in the
  * all-shards view); `peers[i]` are all replicas of the shard of `instances[i]`, itself included.
  */
 const q = (value: string) => `'${escapeValue(value)}'`;
@@ -18,6 +17,15 @@ function clusterOf(instances: Scope[]) {
 }
 /** A system table on every node, or the local one without a cluster. */
 const table = (name: string, cluster?: string) => cluster ? `clusterAllReplicas(${q(cluster)}, system.${name})` : `system.${name}`;
+/** A system table on every node of `cluster`, or the app's cluster-aware reference without one. */
+const tableRef = (name: string, cluster?: string) => cluster ? `clusterAllReplicas(${q(cluster)}, system.${name})` : `{{cluster_aware:system.${name}}}`;
+/** MergeTree and Distributed tables on every node, for topology discovery. */
+export const catalogQuery = (cluster?: string) => tagged(`SELECT hostName() AS host, database, name AS table, toString(uuid) AS uuid, engine, engine_full
+  FROM ${tableRef('tables', cluster)}
+  WHERE (engine LIKE '%MergeTree' OR engine = 'Distributed')
+    AND database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema') ORDER BY database, table, host`, 'catalog');
+export const replicasQuery = (cluster?: string) => tagged(`SELECT hostName() AS host, database, table, zookeeper_name, zookeeper_path, replica_name, total_replicas, absolute_delay FROM ${tableRef('replicas', cluster)}`, 'replicas');
+export const placementsQuery = (cluster?: string) => tagged(`SELECT DISTINCT hostName() AS observer, cluster, shard_num, replica_num, is_local FROM ${tableRef('clusters', cluster)}`, 'placements');
 /** Table instances; with a partition set, only that partition_id (system.tables has no partition_id: pass 'name'). */
 const instancesIn = (instances: FlowInstance[], tableColumn = 'table') => {
   const tables = `(hostName(), database, ${tableColumn}) IN (${instances.map(i => `(${q(i.host)}, ${q(i.database)}, ${q(i.table)})`).join(', ')})`;
@@ -36,7 +44,7 @@ const firstMinute = (start: Date) => `toStartOfMinute(${utcDateTimeLiteral(new D
 const fill = (start: Date, end: Date) => `WITH FILL FROM ${firstMinute(start)} TO toStartOfMinute(${utcDateTimeLiteral(end)}) + toIntervalMinute(1) STEP toIntervalMinute(1)`;
 /** Level from a part name: <partition>_<min>_<max>_<level>[_<mutation>]. */
 const levelOf = (name: string, partition: string) => `toUInt32OrZero(splitByChar('_', substring(${name}, length(${partition}) + 2))[3])`;
-/** L0 plus fixed size groups, same boundaries as Part lifecycle. */
+/** L0 plus fixed size groups by bytes: <10 MiB, 10–100 MiB, 100 MiB–1 GiB, 1–10 GiB, ≥10 GiB. */
 const sizeGroup = (level: string, bytes: string) =>
   `multiIf(${level} = 0, 0, ${bytes} < ${10 * MiB}, 1, ${bytes} < ${100 * MiB}, 2, ${bytes} < ${1024 * MiB}, 3, ${bytes} < ${10240 * MiB}, 4, 5)`;
 
@@ -152,35 +160,51 @@ GROUP BY grp ORDER BY grp`, 'current');
 export const PART_EVENT_COLUMNS = 'host String, name String, grp Int8, born Nullable(UInt32), died Nullable(UInt32), alive UInt8';
 const partEvents = (instances: Scope[], end: Date) => {
   const cluster = clusterOf(instances);
-  const minute = (time: string) => `toNullable(toUInt32(toUnixTimestamp(toStartOfMinute(${time}))))`;
+  const second = (time: string) => `toNullable(toUInt32(toUnixTimestamp(${time})))`;
   const none = `CAST(NULL, 'Nullable(UInt32)')`;
-  return `SELECT host, part_name AS name, toInt8(${sizeGroup('level', 'size_in_bytes')}) AS grp, ${minute('event_time')} AS born, ${none} AS died, toUInt8(0) AS alive FROM created WHERE rows > 0
+  return `SELECT host, part_name AS name, toInt8(${sizeGroup('level', 'size_in_bytes')}) AS grp, ${second('event_time')} AS born, ${none} AS died, toUInt8(0) AS alive FROM created WHERE rows > 0
   UNION ALL
-  SELECT s.host, s.src, toInt8(multiIf(s.src_level = 0, 0, z.bytes > 0, ${sizeGroup('s.src_level', 'z.bytes')}, -1)), ${none}, ${minute('s.event_time')}, toUInt8(0)
+  SELECT s.host, s.src, toInt8(multiIf(s.src_level = 0, 0, z.bytes > 0, ${sizeGroup('s.src_level', 'z.bytes')}, -1)), ${none}, ${second('s.event_time')}, toUInt8(0)
   FROM (SELECT *, ${levelOf('src', 'partition_id')} AS src_level FROM sources WHERE present) AS s
   LEFT JOIN sizes AS z ON z.shard = s.shard AND z.database = s.database AND z.table = s.table AND z.name = s.src
   UNION ALL
-  SELECT host, part_name, toInt8(${sizeGroup('level', 'size_in_bytes')}), ${none}, ${minute('event_time')}, toUInt8(0) FROM dropped
+  SELECT host, part_name, toInt8(${sizeGroup('level', 'size_in_bytes')}), ${none}, ${second('event_time')}, toUInt8(0) FROM dropped
   UNION ALL
   SELECT hostName(), name, toInt8(${sizeGroup('level', 'bytes_on_disk')}), ${none}, ${none}, toUInt8(1) FROM ${table('parts', cluster)} WHERE ${activeAt(end)} AND ${instancesIn(instances)}`;
 };
-/** Per-minute counts from part events (PART_EVENT_COLUMNS; born/died are minute starts in Unix seconds, NULL when unknown). */
+/**
+ * Active parts per minute from part events (PART_EVENT_COLUMNS; born/died are event times in Unix seconds, NULL when
+ * unknown). One row per minute with three arrays, one entry per size group:
+ * - avg: time-weighted average; a part counts for the seconds of the minute it was active (created at :15, it adds 0.75)
+ * - high / low: counts at the second the total was highest / lowest in the minute (so their entries add up to that total)
+ * Changes in the same second are applied together. Parts created before the interval enter in the minute before it.
+ */
 export function historyFromEvents(events: string, start: Date, end: Date) {
   const minutes = Math.round((end.getTime() - start.getTime()) / 60000);
-  const first = `toUInt32(toUnixTimestamp(${firstMinute(start)}))`;
-  // One row per part: its size group, first and last minute; kept when its size is known and its removal or presence at `end` is.
+  const first = `toUInt32(toUnixTimestamp(${firstMinute(start)}))`, before = `(${first} - 1)`;
+  const zeros = '[0, 0, 0, 0, 0, 0]';
+  // One row per part: its size group, creation and removal time; kept when its size is known and its removal or presence at `end` is.
   const life = `(SELECT if(countIf(grp >= 0) > 0, anyIf(grp, grp >= 0), -1) AS grp, min(born) AS born, min(died) AS died, max(alive) AS alive
       FROM (${events}) GROUP BY host, name HAVING grp >= 0 AND (died IS NOT NULL OR alive = 1))`;
-  return `SELECT g.grp AS grp, toInt64(g.minute) * 1000 AS minute_ms,
-  toInt64(sum(d.delta) OVER (PARTITION BY g.grp ORDER BY g.minute ROWS UNBOUNDED PRECEDING)) AS parts
-FROM (SELECT arrayJoin([0, 1, 2, 3, 4, 5]) AS grp, arrayJoin(arrayMap(i -> ${first} + i * 60, range(${minutes}))) AS minute) AS g
-LEFT JOIN (
-  SELECT grp, change.1 AS minute, sum(change.2) AS delta FROM (
-    SELECT grp, arrayJoin(arrayConcat([(greatest(ifNull(born, 0), ${first}), 1)], if(died IS NULL, [], [(greatest(assumeNotNull(died), ${first}), -1)]))) AS change
-    FROM ${life}
-  ) GROUP BY grp, minute
-) AS d ON d.grp = g.grp AND d.minute = g.minute
-ORDER BY grp, minute_ms`;
+  const perSecond = `SELECT ts, sumForEach(d) AS d FROM (
+      SELECT change.1 AS ts, arrayMap(g -> toInt64(g = grp) * change.2, range(6)) AS d FROM (
+        SELECT grp, arrayJoin(arrayConcat([(greatest(ifNull(born, 0), ${before}), toInt64(1))], if(died IS NULL, [], [(greatest(assumeNotNull(died), ${before}), toInt64(-1))]))) AS change
+        FROM ${life})) GROUP BY ts`;
+  const running = `SELECT ts, intDiv(ts, 60) * 60 AS minute, d, sumForEach(d) OVER (ORDER BY ts ROWS UNBOUNDED PRECEDING) AS after FROM (${perSecond})`;
+  const perMinute = `SELECT minute, count() AS n, sumForEach(d) AS delta, sumForEach(arrayMap(v -> v * toInt64(minute + 60 - ts), d)) AS weighted,
+      argMax(after, arraySum(after)) AS hi, argMin(after, arraySum(after)) AS lo FROM (${running}) GROUP BY minute`;
+  const grid = `SELECT arrayJoin(arrayMap(i -> toUInt32(${first} + i * 60), range(-1, ${minutes}))) AS minute`;
+  return `SELECT toInt64(minute) * 1000 AS minute_ms,
+  arrayMap((s, w) -> round(s + w / 60, 2), start, weighted) AS avg,
+  if(n = 0 OR arraySum(hi) < arraySum(start), start, hi) AS high,
+  if(n = 0 OR arraySum(lo) > arraySum(start), start, lo) AS low
+FROM (
+  SELECT g.minute AS minute, m.n AS n, if(m.n = 0, ${zeros}, m.weighted) AS weighted, m.hi AS hi, m.lo AS lo,
+    arrayMap((e, d) -> e - d, sumForEach(if(m.n = 0, ${zeros}, m.delta)) OVER (ORDER BY g.minute ROWS UNBOUNDED PRECEDING), if(m.n = 0, ${zeros}, m.delta)) AS start
+  FROM (${grid}) AS g LEFT JOIN (${perMinute}) AS m ON m.minute = g.minute
+)
+WHERE minute >= ${first}
+ORDER BY minute`;
 }
 const historySelect = (instances: Scope[], start: Date, end: Date) => historyFromEvents(partEvents(instances, end), start, end);
 export function historyQuery(instances: Scope[], peers: Scope[][], start: Date, end: Date) {
@@ -254,7 +278,7 @@ ${transitionsSelect()}`, 'transitions');
 export function partLogQuery(instances: Scope[], peers: Scope[][], start: Date, end: Date) {
   return tagged(`${ctes(instances, peers, start, end, true)}
 SELECT section, row FROM (
-  SELECT 'history' AS section, toInt64(grp) AS k1, toInt64(minute_ms) AS k2, formatRowNoNewline('JSONEachRow', *) AS row FROM (${historySelect(instances, start, end)})
+  SELECT 'history' AS section, toInt64(minute_ms) AS k1, toInt64(0) AS k2, formatRowNoNewline('JSONEachRow', *) AS row FROM (${historySelect(instances, start, end)})
   UNION ALL
   SELECT 'rates', toInt64(minute_ms), 0, formatRowNoNewline('JSONEachRow', *) FROM (${ratesSelect(instances, peers, start, end)})
   UNION ALL

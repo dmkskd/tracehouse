@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { distributedTarget, instanceKey, logicalTables, resolveTopology, storageGroups, type Catalog, type CatalogTable } from './topology';
-import { currentQuery } from './queries';
+import { distributedTarget, instanceKey, logicalTables, resolveTopology, storageGroups } from '../topology.js';
+import type { CatalogTable, PartFlowCatalog as Catalog } from '../../../types/part-flow.js';
 
 const table = (host: string, extra: Partial<CatalogTable> = {}): CatalogTable => ({ host, database: 'app', table: 'events', uuid: `${host}-uuid`, engine: 'ReplicatedMergeTree', definition: '', ...extra });
 const replica = (host: string, path: string) => ({ host, database: 'app', table: 'events', zookeeper_name: 'default', zookeeper_path: path, replica_name: host, total_replicas: 2, absolute_delay: 0 });
@@ -42,7 +42,7 @@ describe('logical table topology', () => {
     expect(distributedTarget("Distributed('{cluster}', 'app', 'events')")).toBeNull();
     expect(distributedTarget('Distributed(named_collection)')).toBeNull();
   });
-  it('resolves routing tables in their destination cluster and keeps that cluster in detail queries', async () => {
+  it('resolves routing tables in their destination cluster', async () => {
     const tables = [table('router', { engine: 'Distributed', definition: "Distributed('storage', 'app', 'events_local', rand())" })];
     const catalog: Catalog = { tables, replicas: [], placements: [{ cluster: 'storage' }], issues: [] };
     const query = vi.fn().mockImplementation(async (sql: string) => sql.includes(':catalog') ? [{ host: 'remote', database: 'app', table: 'events_local', uuid: '00000000-0000-0000-0000-000000000001', engine: 'MergeTree', engine_full: 'MergeTree ORDER BY id' }] : []);
@@ -51,8 +51,6 @@ describe('logical table topology', () => {
     expect(scope.cluster).toBe('storage');
     expect(scope.table).toBe('events_local');
     expect(query.mock.calls.every(([sql]) => sql.includes("clusterAllReplicas('storage',"))).toBe(true);
-    expect(currentQuery(scope, '')).toContain("clusterAllReplicas('storage', system.parts)");
-    expect(currentQuery(scope, '')).not.toContain('{{cluster_aware:');
   });
   it('keeps Cloud shared state and inconsistent Distributed destinations explicit', async () => {
     const query = vi.fn();

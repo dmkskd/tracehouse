@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, firstConsistentMinute, mapHistory, minuteBuckets, mapTables, mapTransitions, selectInstances, selectPeers, stageStates, summarize, tableState, type FlowData } from './model';
-import type { StorageGroup } from '../part-lifecycle/topology';
+import { axisTicks, firstConsistentMinute, flowColumns, groupMerges, limitState, sharedHostPrefix, mapHistory, minuteBuckets, mapTables, mapTransitions, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
+import type { FlowData, StorageGroup } from '../../../types/part-flow.js';
 
 const instance = (host: string, replica?: string) => ({ host, database: 'app', table: 'events', uuid: host, engine: 'ReplicatedMergeTree', cluster: 'c', ...(replica ? { replica } : {}) });
 const groups: StorageGroup[] = [
@@ -35,13 +35,22 @@ describe('part flow model', () => {
     expect(mapTables([row('a', 5), row('b', 600), row('c', 3, 2), row('e', 700)]).map(t => t.table)).toEqual(['c', 'e', 'b', 'a']);
   });
 
-  it('builds the per-minute, per-group history matrix from rows', () => {
+  it('maps per-minute avg / high / low rows in minute order', () => {
     const { minutes, history } = mapHistory([
-      { grp: 0, minute_ms: 2000, parts: 3 }, { grp: 1, minute_ms: 2000, parts: 4 }, { grp: 0, minute_ms: 1000, parts: 5 },
+      { minute_ms: 2000, avg: [3, 4.5, 0, 0, 0, 0], high: ['4', '5', '0', '0', '0', '0'], low: ['3', '4', '0', '0', '0', '0'] },
+      { minute_ms: 1000, avg: [5, 0, 0, 0, 0, 0], high: [5, 0, 0, 0, 0, 0], low: [5, 0, 0, 0, 0, 0] },
     ]);
     expect(minutes).toEqual([1000, 2000]);
-    expect(history[0].slice(0, 2)).toEqual([5, 0]);
-    expect(history[1].slice(0, 2)).toEqual([3, 4]);
+    expect(history.avg[1].slice(0, 2)).toEqual([3, 4.5]);
+    expect(history.max[1].slice(0, 2)).toEqual([4, 5]);
+    expect(history.min[0][0]).toBe(5);
+  });
+  it('shows a bucket of minutes as the mean of averages, or the minute with the highest / lowest total', () => {
+    const at = (v: number) => [v, 0, 0, 0, 0, 0];
+    const data: FlowData = { ...empty, minutes: [1, 2, 3, 4], history: { avg: [at(1), at(3), at(5), at(7)], max: [at(2), at(9), at(6), at(8)], min: [at(0), at(2), at(4), at(1)] } };
+    expect(flowColumns(data, 2, 'avg').map(c => c.groups![0])).toEqual([2, 6]);
+    expect(flowColumns(data, 2, 'max').map(c => c.groups![0])).toEqual([9, 8]);
+    expect(flowColumns(data, 2, 'min').map(c => c.groups![0])).toEqual([0, 1]);
   });
 
   it('picks readable axis ticks that reach the peak', () => {
@@ -59,7 +68,7 @@ describe('part flow model', () => {
 
   it('derives headline rates and flags failing merges and delayed inserts by stage', () => {
     const data: FlowData = { ...empty, minutes: [1, 2],
-      rates: [{ newParts: 10, downloaded: 2, removed: 6, failed: 0, insertedParts: 10, dropped: 0, merges: 2, mergedParts: 7 }, { newParts: 10, downloaded: 2, removed: 4, failed: 1, insertedParts: 10, dropped: 0, merges: 2, mergedParts: 7 }],
+      rates: [{ newParts: 10, downloaded: 2, removed: 6, failed: 0, failedGroups: [0, 0, 0, 0, 0, 0], insertedParts: 10, dropped: 0, merges: 2, mergedParts: 7 }, { newParts: 10, downloaded: 2, removed: 4, failed: 1, failedGroups: [0, 0, 0, 1, 0, 0], insertedParts: 10, dropped: 0, merges: 2, mergedParts: 7 }],
       inserts: [{ inserts: 5, delayed: 0, rejected: 0 }, { inserts: 5, delayed: 3, rejected: 0 }],
       transitions: mapTransitions([{ from_grp: 2, to_grp: -1, merges: 0, failed_merges: 1, exception: 'boom', first_failed_ms: 5 }, { from_grp: -1, to_grp: 1, merges: 2, failed_merges: 0 }]),
       limits: { host: 'a', partition: 'p', total: 200, groups: [200, 0, 0, 0, 0, 0], delay: 1000, throw: 3000 },
@@ -78,5 +87,28 @@ describe('minuteBuckets', () => {
       expect(buckets.length).toBe(Math.min(n, c));
       expect(buckets.flatMap(([a, b]) => Array.from({ length: b - a }, (_, i) => a + i))).toEqual(Array.from({ length: n }, (_, i) => i));
     }
+  });
+});
+
+describe('labels and limit state', () => {
+  it('rates the largest partition against parts_to_delay_insert', () => {
+    expect([limitState(13, 1000), limitState(700, 1000), limitState(1000, 1000), limitState(5, 0)]).toEqual(['ok', 'warn', 'bad', 'ok']);
+  });
+  it('shortens the time since the last merge', () => {
+    const now = Date.UTC(2026, 0, 2);
+    expect([sinceLabel(null, now, '1h'), sinceLabel(now - 20000, now, '1h'), sinceLabel(now - 17 * 60000, now, '1h'), sinceLabel(now - 5 * 3600000, now, '1h'), sinceLabel(now - 3 * 86400000, now, '1h')])
+      .toEqual(['>1h', '<1m', '17m', '5h', '3d']);
+  });
+});
+
+describe('scope helpers', () => {
+  it('cuts the shared host prefix after its last dash', () => {
+    expect(sharedHostPrefix(['chi-x-default-0-0', 'chi-x-default-0-1', 'chi-x-default-1-0'])).toBe('chi-x-default-');
+    expect(sharedHostPrefix(['a'])).toBe('');
+  });
+  it('counts merges into and out of a size group', () => {
+    const t = (from: number, to: number, merges: number, failed = 0) => ({ from, to, merges, failed, errorName: '', exception: '', firstFailedMs: null, lastMergeMs: null });
+    const result = groupMerges([t(0, 1, 5), t(-1, 1, 2), t(1, 2, 3, 1)], 1);
+    expect([result.into, result.from, result.failed.length]).toEqual([5, 3, 1]);
   });
 });

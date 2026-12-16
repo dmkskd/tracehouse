@@ -29,10 +29,9 @@ import type { Query } from '../components/analytics/types';
 import type { TableOrderingKeyEfficiency, PatternSurfaceRow, QuerySeries, ResourceLanesData } from '@tracehouse/core';
 import { resolveCustomTimeRange } from '../utils/customTimeRange';
 
-const PartLifecycle = React.lazy(() => import('../features/part-lifecycle/PartLifecycle'));
-const PartFlow = React.lazy(() => import('../features/part-flow/PartFlow'));
+const PartFlow = React.lazy(() => import('../components/part-flow/PartFlow'));
 
-type AnalyticsTab = 'tables' | 'misc' | 'dashboards' | 'surfaces' | 'lifecycle' | 'partflow';
+type AnalyticsTab = 'tables' | 'misc' | 'dashboards' | 'surfaces' | 'partflow';
 type SurfaceSubTab = 'resource' | 'pattern';
 
 const LOOKBACK_OPTIONS = [
@@ -70,7 +69,6 @@ export const Analytics: React.FC = () => {
     urlState.tab === 'misc' ? 'misc' :
     urlState.tab === 'tables' ? 'tables' :
     urlState.tab === 'surfaces' ? 'surfaces' :
-    urlState.tab === 'lifecycle' ? 'lifecycle' :
     urlState.tab === 'partflow' ? 'partflow' :
     'dashboards'
   );
@@ -159,7 +157,7 @@ export const Analytics: React.FC = () => {
 
   // Return to dashboards when an experimental tab is disabled.
   useEffect(() => {
-    if (!experimentalEnabled && (activeTab === 'surfaces' || activeTab === 'lifecycle' || activeTab === 'partflow')) setActiveTab('dashboards');
+    if (!experimentalEnabled && activeTab === 'surfaces') setActiveTab('dashboards');
   }, [experimentalEnabled, activeTab, setActiveTab]);
 
   const fromDashboardName = useMemo(() => {
@@ -530,8 +528,7 @@ export const Analytics: React.FC = () => {
               </button>
             )}
             <button onClick={() => setActiveTab('tables')} style={tabStyle(activeTab === 'tables')}>Tables Efficiency</button>
-            {experimentalEnabled && <button onClick={() => setActiveTab('lifecycle')} style={tabStyle(activeTab === 'lifecycle')}>Part lifecycle <span style={{ color: '#f0883e', fontSize: 9 }}>EXP</span></button>}
-            {experimentalEnabled && <button onClick={() => setActiveTab('partflow')} style={tabStyle(activeTab === 'partflow')}>Part flow <span style={{ color: '#f0883e', fontSize: 9 }}>EXP</span></button>}
+            <button onClick={() => setActiveTab('partflow')} style={tabStyle(activeTab === 'partflow')}>Part flow</button>
           </div>
         </div>
 
@@ -750,13 +747,7 @@ export const Analytics: React.FC = () => {
         </>
       )}
 
-      {activeTab === 'lifecycle' && experimentalEnabled && (
-        <React.Suspense fallback={<div style={{ padding: 24 }}>Loading part lifecycle…</div>}>
-          <PartLifecycle />
-        </React.Suspense>
-      )}
-
-      {activeTab === 'partflow' && experimentalEnabled && (
+      {activeTab === 'partflow' && (
         <React.Suspense fallback={<div style={{ padding: 24 }}>Loading part flow…</div>}>
           <PartFlow />
         </React.Suspense>

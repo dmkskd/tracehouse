@@ -1,19 +1,16 @@
 import { useId, useState, type MouseEvent, type ReactNode, type CSSProperties } from 'react';
-import { countLabel } from '../part-lifecycle/model';
-import { GROUPS, axisTicks, flowColumns, lastMergeByGroup, summarize, type Transition } from './model';
-import type { LoadedFlow } from './usePartFlow';
+import { GROUPS, axisTicks, flowColumns, lastMergeByGroup, limitState, sinceLabel, summarize, windowLabel, type LoadedFlow, type PartsValue, type Transition } from '@tracehouse/core';
+import { countLabel, rateLabel as rate } from './format';
 
 /** Size groups, L0 to ≥10 GiB: one hue each so a block's size group reads without the legend. */
 const COLOURS = ['#e0a33a', '#9fd3b4', '#4fa79a', '#4a7fc1', '#2f4b8f', '#6a4c93'];
 const BLUE = '#417cdf', TEAL = '#278d81', PURPLE = '#8454ce', RED = '#c64c59', AMBER = '#a87525', NEW = '#d08f2a', MERGED = '#3d6ca8';
 const MUTED = 'var(--text-muted)', TEXT = 'var(--text-primary)', LINE = 'var(--border-primary)';
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-const rate = (value: number | null) => value === null ? '—' : value === 0 ? '0' : value < 10 ? value.toFixed(1) : countLabel(Math.round(value));
 /** Rate with a sign; zero has none. */
 const signedRate = (value: number | null, sign: '+' | '−') => value === null || value === 0 ? rate(value) : `${sign}${rate(value)}`;
-const span = (minutes: number) => minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
 
-interface Props { flow: LoadedFlow; selectedGroup: number | null; onSelectGroup: (group: number | null) => void; partition?: string | null; scopeHint: string }
+interface Props { flow: LoadedFlow; value: PartsValue; selectedGroup: number | null; onSelectGroup: (group: number | null) => void; partition?: string | null; scopeHint: string }
 
 function T({ x, y, children, size = 12, weight = 400, fill = TEXT, anchor = 'start', style }: { x: number; y: number; children: ReactNode; size?: number; weight?: number; fill?: string; anchor?: 'start' | 'middle' | 'end'; style?: CSSProperties }) {
   return <text x={x} y={y} fontSize={size} fontWeight={weight} fill={fill} textAnchor={anchor} style={style}>{children}</text>;
@@ -32,7 +29,7 @@ function LaneTitle({ x, y, name, unit, colour, hint }: { x: number; y: number; n
 /** Approximate text width in px at a font size, for laying out inline legends. */
 const textWidth = (text: string, size: number) => text.length * size * .58;
 
-export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scopeHint }: Props) {
+export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition, scopeHint }: Props) {
   const id = useId().replace(/:/g, '');
   const [hover, setHover] = useState<number | null>(null);
   const [limitsOpen, setLimitsOpen] = useState(false);
@@ -41,7 +38,7 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scope
   const limits = data.limits;
   // One white card, Time Travel style: four lanes on one time axis, a title row above each, y-axis numbers left of the plot.
   const cx = 64, cw = 1160;
-  const cols = flowColumns(data, 90), n = Math.max(1, cols.length), colW = cw / n, bw = Math.max(2, colW - 2);
+  const cols = flowColumns(data, 90, value), n = Math.max(1, cols.length), colW = cw / n, bw = Math.max(2, colW - 2);
   const colX = (i: number) => cx + i * colW;
   const TITLE = 26;                           // title row above each plot
   const it = 16, iy = it + 12, ih = 64;       // INSERT
@@ -57,7 +54,7 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scope
   const failedFrom = GROUPS.map((_, g) => sumOf(transitions.filter(t => t.from === g), t => t.failed));
   const endMs = data.minutes[data.minutes.length - 1] ?? flow.end.getTime();
   const lastMerge = lastMergeByGroup(data.transitions);
-  const window = span(data.minutes.length);
+  const window = windowLabel(data.minutes.length);
 
   // Blocks: one block = k active parts. With one partition the dashed insert limits are drawn when within reach.
   const totals = cols.map(c => c.groups ? c.groups.reduce((a, b) => a + b, 0) : 0);
@@ -108,7 +105,7 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scope
     {!data.inserts && <T x={cx + cw / 2} y={iy + ih / 2} anchor="middle" fill={MUTED}>INSERT queries unavailable</T>}
 
     {/* Active parts as blocks: one column per bucket, largest size group at the bottom, L0 on top. */}
-    <LaneTitle x={cx} y={at} name="ACTIVE PARTS" unit="BY SIZE GROUP" colour={TEXT} hint={`${scopeHint}. Per minute from part_log: each part counted from its creation to its merge or drop; parts active now from system.parts. Parts with no merge or drop in part_log that are no longer active are left out.`} />
+    <LaneTitle x={cx} y={at} name="ACTIVE PARTS" unit="BY SIZE GROUP" colour={TEXT} hint={`${scopeHint}. Per minute from part_log, avg (time-weighted), max or min: each part counted from its creation to its merge or drop; parts active now from system.parts. Parts with no merge or drop in part_log that are no longer active are left out.`} />
     {data.history && axisTicks(top).map(v => { const y = blockY(v); return y >= ay - 2 && <g key={v}>
       <line x1={cx} x2={cx + cw} y1={y} y2={y} stroke={LINE} strokeDasharray={v > 0 ? '3 4' : undefined} />
       <T x={cx - 8} y={y + 3.5} size={10} fill={MUTED} anchor="end">{countLabel(v)}</T>
@@ -145,8 +142,7 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scope
       x += 19 + textWidth(`= ${countLabel(k)} parts`, 10.5) + 22;
       const items = now ? [0, 1, 2, 3, 4, 5].filter(g => now[g] > 0).map(g => {
         const bad = failedFrom[g] > 0, last = lastMerge[g];
-        const mins = last === null ? null : Math.round((endMs - last) / 60000);
-        const ago = g === 0 ? '' : mins === null ? `>${window}` : mins < 1 ? '<1m' : mins < 120 ? `${mins}m` : mins < 48 * 60 ? `${Math.round(mins / 60)}h` : `${Math.round(mins / 1440)}d`;
+        const ago = g === 0 ? '' : sinceLabel(last, endMs, window);
         const sel = selectedGroup === g, activate = () => onSelectGroup(sel ? null : g);
         const x0 = x, label = `${GROUPS[g]} ${countLabel(now[g])}${ago ? ` · ${ago}` : ''}`, w = 14 + textWidth(label, 10.5) + 8;
         x += w + 10;
@@ -193,7 +189,7 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scope
 
     {/* Insert limits: a chip at the right of the ACTIVE PARTS title row; hover for both limits on a linear gauge. */}
     {limits && (() => {
-      const pressure = limits.total / Math.max(1, limits.delay), state = pressure >= 1 ? RED : pressure >= .7 ? AMBER : TEAL;
+      const state = { bad: RED, warn: AMBER, ok: TEAL }[limitState(limits.total, limits.delay)];
       const w = 150, x = cx + cw - w, y = at - 14;
       const pw = 300, px = cx + cw - pw, py = y + 26, gx = px + 16, gw = pw - 32, gy = py + 58;
       const lx = (v: number) => gx + Math.min(1, v / limits.throw) * gw;
@@ -247,7 +243,7 @@ export function FlowScene({ flow, selectedGroup, onSelectGroup, partition, scope
         <line x1={hx} x2={hx} y1={I0} y2={END} stroke={TEXT} opacity={.4} />
         <rect x={bx} y={by0} width={w} height={h} rx={8} fill="var(--bg-secondary)" stroke={LINE} style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.15))' }} />
         <T x={bx + 12} y={by0 + 20} size={12} weight={700}>{hovered.startMs === hovered.endMs ? clock(hovered.startMs) : `${clock(hovered.startMs)}–${clock(hovered.endMs)}`}</T>
-        <T x={bx + w - 12} y={by0 + 20} size={12} weight={700} anchor="end">{groups ? `${countLabel(groups.reduce((a, b) => a + b, 0))} active parts` : ''}</T>
+        <T x={bx + w - 12} y={by0 + 20} size={12} weight={700} anchor="end">{groups ? `${countLabel(groups.reduce((a, b) => a + b, 0))} ${value} active parts` : ''}</T>
         <line x1={bx + 12} x2={bx + w - 12} y1={by0 + 28} y2={by0 + 28} stroke={LINE} />
         {rows.map((r, i) => {
           if (r === 'rule') { y += 9; return <line key={i} x1={bx + 12} x2={bx + w - 12} y1={y - 12} y2={y - 12} stroke={LINE} strokeDasharray="2 3" />; }

@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { serverSelectorStyle } from '../../components/timeline/TimeTravelServerSelector.styles';
-import { countLabel } from '../part-lifecycle/model';
-
-export interface PartitionOption { partition: string; parts: number; host: string }
+import type { PartitionOption } from '@tracehouse/core';
+import { serverSelectorStyle } from '../timeline/TimeTravelServerSelector.styles';
+import { countLabel } from './format';
 
 /** Single-choice partition_id picker, same look as the Time Travel server picker. */
 export function PartitionPicker({ options, value, onChange }: { options: PartitionOption[]; value: string | null; onChange: (partition: string | null) => void }) {

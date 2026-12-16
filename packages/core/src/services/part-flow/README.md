@@ -1,8 +1,12 @@
-# Part flow (experimental)
+# Part flow
 
-Analytics → Part flow, next to Part lifecycle, for comparing the two. Entry point `PartFlow.tsx`. SQL is in
-`queries.ts` (feature-local for now; it moves to `packages/core` once the design settles). Table and shard discovery
-is imported from `../part-lifecycle/topology`.
+Analytics → Part flow. ClickHouse seen as a queue of parts: new parts in, merges out.
+
+- SQL: `packages/core/src/queries/part-flow-queries.ts`
+- Service, model and table discovery: `packages/core/src/services/part-flow/`
+- Types: `packages/core/src/types/part-flow.ts`
+- Hooks: `frontend/src/hooks/usePartFlow.ts`
+- Components: `frontend/src/components/part-flow/` (entry `PartFlow.tsx`)
 
 ## What is counted
 
@@ -15,9 +19,11 @@ is imported from `../part-lifecycle/topology`.
   SELECT stay table level, because query_log has no partition.
 - **Scope.** All shards counts one replica per shard, because replicas hold copies. A shard view counts one chosen replica.
 - **Active parts now:** `system.parts`, active, on the counted replicas. Size groups: L0 = `level = 0`, others by `bytes_on_disk`.
-- **Active parts per minute:** worked back from now. Each created part (NewPart, MergeParts, MutatePart, DownloadPart)
-  adds one to its group; each merge or mutation source removes one from its group. The interval ends at the server's
-  current time, so the last minute matches `system.parts`.
+- **Active parts per minute:** per-part lifetimes. Each part counts in its size group from its creation minute
+  (NewPart, MergeParts, MutatePart, DownloadPart; parts older than the interval from the first minute) to its removal
+  minute (merge or mutation source, or drop), or to the end if still active in `system.parts`. A part with no logged
+  removal that is no longer active is left out, so a gap in part_log (outage, disk full) affects only the parts it
+  touches. The interval ends at the server's current time, so the last minute matches `system.parts`.
 - **Downloaded merges and mutations.** A replica that fetches a merged or mutated part logs DownloadPart without
   sources. The sources come from the MergeParts / MutatePart event with the same part name on another replica of the
   same shard. Inserted parts can already be level 1 (seen on ReplacingMergeTree here), so level does not identify a
@@ -25,8 +31,6 @@ is imported from `../part-lifecycle/topology`.
 - **Drops.** DROP PARTITION and TRUNCATE log RemovePart for the dropped parts at the drop, and create empty covering
   parts (0 rows) that are never active. Parts with 0 rows are not counted; a RemovePart for a part that no merge or
   mutation on the shard consumed in the preceding day is subtracted at its time.
-- **Safeguard.** If the history still goes negative (a removal with no logged event), the chart marks every minute up
-  to that point as unknown instead of drawing it.
 - **In / out per minute:** NewPart plus DownloadPart that no merge or mutation produced; parts removed by merges =
   sources − 1; dropped parts separately.
 - **Inserts, SELECT, limits, failed merges, merge pool:** every replica of the counted shards. Limits use the max active parts per
@@ -34,13 +38,16 @@ is imported from `../part-lifecycle/topology`.
 
 ## Checks
 
-`queries.integration.test.ts` runs the real queries on a live server (opt-in, read-only):
+`packages/core/src/__tests__/integration/part-flow.integration.test.ts`:
 
-    PART_FLOW_CH_URL=http://localhost:8123 PART_FLOW_CLUSTER=synthetic_data PART_FLOW_TABLE=synthetic_data.events_local \
-      npx vitest run src/features/part-flow
+- active parts per minute from fixed part events (merges, parts older than the interval, a missing removal, an outage,
+  one name on two hosts), on the test container
+- the real queries on a live server (opt-in, read-only):
 
-It checks that history ends at the current counts, never goes negative, and that the change in total active parts
-equals parts added minus parts removed by merges or drops (conservation). Passes on the 4-node 26.9 dev cluster for
+      CH_TEST_URL=http://localhost:8123 PART_FLOW_CH_URL=http://localhost:8123 PART_FLOW_CLUSTER=synthetic_data \
+        PART_FLOW_TABLE=synthetic_data.events_local npm run test:integration -- part-flow
+
+  History ends at the current counts and never goes negative. Passes on the 4-node 26.9 dev cluster for
 synthetic_data, nyc_taxi, uk_price_paid, replacing_test and web_analytics, and on a 26.11 scratch table with inserts,
 merges, DROP PARTITION and TRUNCATE.
 
