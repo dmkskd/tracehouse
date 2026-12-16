@@ -16,7 +16,7 @@ Analytics → Part flow. ClickHouse seen as a queue of parts: new parts in, merg
 - **Drill-down path:** All tables › table › Shard › replica › partition. Shard and replica buttons show their active
   parts. The 5 partitions with max active parts are listed; opening one also picks its replica (limits are per partition
   on each replica). At partition level every part_log / system.parts read is filtered by `partition_id`; INSERT and
-  SELECT stay table level, because query_log has no partition.
+  SELECT stay table level, because query_log has no partition. So does the NewPart count behind new parts per INSERT.
 - **Scope.** All shards counts one replica per shard, because replicas hold copies. A shard view counts one chosen replica.
 - **Active parts now:** `system.parts`, active, on the counted replicas. Size groups: L0 = `level = 0`, others by `bytes_on_disk`.
 - **Active parts per minute:** per-part lifetimes. Each part counts in its size group from its creation minute

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, firstConsistentMinute, flowColumns, groupMerges, limitState, sharedHostPrefix, mapHistory, minuteBuckets, mapTables, mapTransitions, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
+import { axisTicks, firstConsistentMinute, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, mapHistory, minuteBuckets, mapTables, mapTransitions, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
 import type { FlowData, StorageGroup } from '../../../types/part-flow.js';
 
 const instance = (host: string, replica?: string) => ({ host, database: 'app', table: 'events', uuid: host, engine: 'ReplicatedMergeTree', cluster: 'c', ...(replica ? { replica } : {}) });
@@ -22,6 +22,14 @@ describe('part flow model', () => {
     expect(narrowed.map(i => [i.host, i.partition])).toEqual([['d', '202612']]);
     expect(selectPeers(groups, narrowed)[0].map(i => [i.host, i.partition])).toEqual([['c', '202612'], ['d', '202612']]);
     expect(selectInstances(groups, { group: 'all', replica: null, partition: '202612' }).map(i => [i.host, i.partition])).toEqual([['a', '202612'], ['c', '202612']]);
+  });
+
+  it('lists limits on the chosen replica or every replica, and draws them only on the history they belong to', () => {
+    const shard = selectInstances(groups, { group: 's2', replica: null }), replica = selectInstances(groups, { group: 's2', replica: JSON.stringify(['c', 'd', 'app', 'events', 'd']) });
+    expect(selectLimitInstances({ group: 's2', replica: null }, shard, selectPeers(groups, shard)).map(i => i.host)).toEqual(['c', 'd']);
+    expect(selectLimitInstances({ group: 's2', replica: 'x' }, replica, selectPeers(groups, replica)).map(i => i.host)).toEqual(['d']);
+    const limits = { host: 'd', partition: 'p', total: 1, groups: [1, 0, 0, 0, 0, 0], delay: 10, throw: 20 };
+    expect([limitsMatchHistory(replica, 'p', limits), limitsMatchHistory(replica, null, limits), limitsMatchHistory(shard, 'p', limits)]).toEqual([true, false, false]);
   });
 
   it('ranks tables: failed merges or at parts_to_delay_insert first, then half of it or DelayedInserts', () => {

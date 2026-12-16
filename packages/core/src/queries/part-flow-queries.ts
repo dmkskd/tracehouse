@@ -32,6 +32,8 @@ const instancesIn = (instances: FlowInstance[], tableColumn = 'table') => {
   const partition = instances[0]?.partition;
   return partition !== undefined && tableColumn === 'table' ? `${tables} AND partition_id = ${q(partition)}` : tables;
 };
+/** The same instances without a partition: table level, like query_log, which has no partition_id. */
+const tableLevel = (instances: FlowInstance[]) => instances.map(({ partition: _partition, ...instance }) => instance);
 const hostsIn = (instances: Scope[]) => `hostName() IN (${[...new Set(instances.map(i => i.host))].map(q).join(', ')})`;
 /** Shard index of a host: the position of its shard among the counted instances. Block numbers, and so part names, are per shard. */
 function shardOf(peers: Scope[][], host = 'hostName()') {
@@ -217,7 +219,8 @@ ${historySelect(instances, start, end)}`, 'history');
  * inserted parts can already be level 1; or a fetched merged part none of whose sources the replica held) and parts
  * removed by merges and mutations (sources on the instance − 1). `merges` counts MergeParts and `merged_parts` their source parts on
  * the instance (MergeParts merges `merged_parts` parts into `merges` parts).
- * Parts dropped without a merge (`dropped`). On all replicas of the counted shards: NewPart (`inserted_parts`, every insert creates it on the replica that received it)
+ * Parts dropped without a merge (`dropped`). On all replicas of the counted shards: NewPart (`inserted_parts`, every insert creates it on the replica that received it;
+ * table level in a partition scope, like the INSERT queries it is divided by)
  * and failed merges; `failed_groups[g + 1]` counts failed merges whose largest source part is in size group g (unknown sizes not counted).
  */
 function ratesSelect(instances: Scope[], peers: Scope[][], start: Date, end: Date) {
@@ -241,7 +244,7 @@ function ratesSelect(instances: Scope[], peers: Scope[][], start: Date, end: Dat
     SELECT toStartOfMinute(event_time) AS minute, 0, 0, 0, 0, CAST([0, 0, 0, 0, 0, 0], 'Array(UInt64)'), 0, count(), 0, 0 FROM dropped GROUP BY minute
     UNION ALL
     SELECT toStartOfMinute(event_time) AS minute, 0, 0, 0, 0, CAST([0, 0, 0, 0, 0, 0], 'Array(UInt64)'), count(), 0, 0, 0 FROM ${table('part_log', cluster)}
-    WHERE ${instancesIn(peers.flat())} AND ${range(start, end)} AND event_type = 'NewPart' AND error = 0 AND rows > 0 GROUP BY minute
+    WHERE ${instancesIn(tableLevel(peers.flat()))} AND ${range(start, end)} AND event_type = 'NewPart' AND error = 0 AND rows > 0 GROUP BY minute
   ) GROUP BY minute HAVING minute >= ${firstMinute(start)} ORDER BY minute ${fill(start, end)})`;
 }
 export function ratesQuery(instances: Scope[], peers: Scope[][], start: Date, end: Date) {
@@ -376,6 +379,40 @@ FROM ${table('parts', cluster)} WHERE active AND ${instancesIn(instances)} AND $
 ORDER BY bytes_on_disk DESC LIMIT 10`, 'groupParts');
 }
 
+/**
+ * Parts of one size group active at some point in [start, end): created before `end` (part_log, up to 8 days back, or
+ * system.parts) and either active now or removed at or after `start`: its first removal, as the source of a merge or
+ * mutation or by RemovePart (which also cleans up merged parts later, so merges are read from the same lookback).
+ * Parts with no removal in part_log that are no longer active are left out, as in the history.
+ */
+export function groupPartsAtQuery(instances: Scope[], group: number, start: Date, end: Date) {
+  const cluster = clusterOf(instances), lookback = new Date(start.getTime() - 8 * 86400000);
+  const since = `event_date >= toDate(${utcDateTimeLiteral(lookback)})`;
+  return tagged(`SELECT host, database, table, name, part_partition AS partition_id, part_bytes AS bytes, part_rows AS rows, part_level AS level,
+  toUnixTimestamp(born_at) * 1000 AS born_ms, if(is_alive = 1, NULL, toUnixTimestamp(died_at) * 1000) AS died_ms, into_part AS merged_into, count() OVER () AS total
+FROM (
+SELECT host, database, table, name, any(partition_id) AS part_partition, max(bytes) AS part_bytes, max(rows) AS part_rows, max(level) AS part_level,
+  min(born) AS born_at, min(died) AS died_at, argMin(merged_into, died) AS into_part, max(alive) AS is_alive
+FROM (
+  SELECT hostName() AS host, database, table, part_name AS name, partition_id, size_in_bytes AS bytes, rows, ${levelOf('part_name', 'partition_id')} AS level,
+    event_time AS born, CAST(NULL, 'Nullable(DateTime)') AS died, '' AS merged_into, 0 AS alive
+  FROM ${table('part_log', cluster)} WHERE ${instancesIn(instances)} AND ${since} AND event_time < ${utcDateTimeLiteral(end)}
+    AND error = 0 AND rows > 0 AND event_type IN ${PART_CREATED}
+  UNION ALL
+  SELECT hostName(), database, table, name, partition_id, bytes_on_disk, rows, level, modification_time, NULL, '', toUInt8(active)
+  FROM ${table('parts', cluster)} WHERE ${instancesIn(instances)} AND rows > 0 AND modification_time < ${utcDateTimeLiteral(end)} AND (active OR remove_time >= ${utcDateTimeLiteral(start)})
+  UNION ALL
+  SELECT hostName(), database, table, arrayJoin(merged_from), partition_id, 0, 0, 0, NULL, event_time, part_name, 0
+  FROM ${table('part_log', cluster)} WHERE ${instancesIn(instances)} AND ${since} AND error = 0 AND event_type IN ('MergeParts', 'MutatePart')
+  UNION ALL
+  SELECT hostName(), database, table, part_name, partition_id, 0, 0, 0, NULL, event_time, '', 0
+  FROM ${table('part_log', cluster)} WHERE ${instancesIn(instances)} AND ${since} AND event_type = 'RemovePart'
+)
+GROUP BY host, database, table, name)
+WHERE born_at IS NOT NULL AND (is_alive = 1 OR died_at >= ${utcDateTimeLiteral(start)}) AND ${sizeGroup('part_level', 'part_bytes')} = ${Math.trunc(group)}
+ORDER BY part_bytes DESC LIMIT 50`, 'groupPartsAt');
+}
+
 /** Active parts per host for every instance of the table (shard and replica chips). */
 export function hostPartsQuery(instances: Scope[]) {
   const cluster = clusterOf(instances);
@@ -412,7 +449,7 @@ FROM (
   GROUP BY database, table
 ) AS p
 LEFT JOIN (SELECT hostName() AS host, database, name AS table, ${override('parts_to_delay_insert')} AS delay_override, ${override('parts_to_throw_insert')} AS throw_override
-  FROM ${table('tables', cluster)} WHERE engine LIKE '%MergeTree%' AND ${system}) AS t ON t.host = p.host AND t.database = p.database AND t.table = p.table
+  FROM ${table('tables', cluster)} WHERE engine LIKE '%MergeTree' AND ${system}) AS t ON t.host = p.host AND t.database = p.database AND t.table = p.table
 LEFT JOIN (SELECT hostName() AS host, toUInt64OrZero(anyIf(value, name = 'parts_to_delay_insert')) AS delay_default, toUInt64OrZero(anyIf(value, name = 'parts_to_throw_insert')) AS throw_default
   FROM ${table('merge_tree_settings', cluster)} GROUP BY host) AS s ON s.host = p.host
 LEFT JOIN (SELECT host, database, table, ${bucket('created')} AS new_series, ${bucket('merged')} AS merged_series FROM (

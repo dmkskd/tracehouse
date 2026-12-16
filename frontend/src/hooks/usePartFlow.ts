@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  FLOW_READS, flowKey, pendingSteps, projectSnapshot,
-  type FlowSnapshot, type StorageGroup, type FlowInstance, type LoadStep, type LoadedFlow, type LogicalTable, type PartFlowCatalog,
-  type PartFlowService, type PartFlowTopology, type TableRow,
+  FLOW_READS, emptyFlow, flowKey, pendingSteps,
+  type FlowInstance, type LoadStep, type LoadedFlow, type LogicalTable, type PartFlowCatalog, type PartFlowRow,
+  type PartFlowScope, type PartFlowService, type PartFlowTopology, type PartitionOption, type TableRow,
 } from '@tracehouse/core';
 
 export interface Loaded<T> { key: string; value: T | null; error: string | null }
@@ -41,42 +41,53 @@ export function usePartFlowTables(service: PartFlowService | undefined, cluster:
     () => service!.loadTables(cluster, minutes));
 }
 
-/** One table snapshot per window and refresh; selecting a scope only projects retained data. */
-export function usePartFlow(service: PartFlowService | undefined, groups: StorageGroup[], instances: FlowInstance[], peers: FlowInstance[][], limitsOn: FlowInstance[], minutes: number, revision: number) {
-  const all = useMemo(() => groups.flatMap(group => group.instances), [groups]);
-  const loadKey = JSON.stringify([all.map(instance => [instance.cluster ?? '', flowKey(instance)]), minutes, revision]);
-  const key = JSON.stringify([loadKey, instances.map(flowKey), limitsOn.map(flowKey)]);
-  const [loaded, setLoaded] = useState<{ service: PartFlowService; key: string; snapshot: FlowSnapshot } | null>(null);
+/** Active parts per host, over every instance of the table. */
+export function useHostParts(service: PartFlowService | undefined, instances: PartFlowScope[], revision: number) {
+  return useLoaded<Map<string, number>>(service && instances.length ? JSON.stringify([instances.map(flowKey), revision]) : null,
+    () => service!.hostParts(instances));
+}
+
+/** Partitions to choose from in the current shard / replica scope, by max active parts. */
+export function usePartitions(service: PartFlowService | undefined, instances: PartFlowScope[], revision: number) {
+  return useLoaded<PartitionOption[]>(service && instances.length ? JSON.stringify([instances.map(flowKey), revision]) : null,
+    () => service!.partitions(instances));
+}
+
+/** Largest active parts of one size group. */
+export function useGroupParts(service: PartFlowService | undefined, instances: FlowInstance[], group: number | null, revision: string) {
+  return useLoaded<PartFlowRow[]>(service && instances.length && group !== null ? JSON.stringify([instances.map(flowKey), group, revision]) : null,
+    () => service!.groupParts(instances, group!));
+}
+
+/** Parts of one size group active in a time window; a null window loads nothing. */
+export function useGroupPartsAt(service: PartFlowService | undefined, instances: FlowInstance[], group: number | null, window: { startMs: number; endMs: number } | null) {
+  return useLoaded<PartFlowRow[]>(service && instances.length && group !== null && window ? JSON.stringify([instances.map(flowKey), group, window.startMs, window.endMs]) : null,
+    () => service!.groupPartsAt(instances, group!, new Date(window!.startMs), new Date(window!.endMs)));
+}
+
+/**
+ * One table's flow, with progress per read for the loading modal.
+ * `limitsOn`: instances whose partitions are listed against the limits. `materialize`: capability materialized_cte.
+ */
+export function usePartFlow(service: PartFlowService | undefined, instances: FlowInstance[], peers: FlowInstance[][], limitsOn: FlowInstance[], minutes: number, revision: number, materialize: boolean) {
+  const key = JSON.stringify([instances.map(flowKey), limitsOn.map(flowKey), minutes, revision, materialize]);
+  const [loaded, setLoaded] = useState<LoadedFlow | null>(null);
   const [progress, setProgress] = useState<{ key: string; steps: Record<string, LoadStep> } | null>(null);
-  // Reuse the in-flight load across effect cleanup/setup (including React StrictMode).
-  const pending = useRef<{ service: PartFlowService; key: string; promise: Promise<FlowSnapshot> } | null>(null);
-  const observer = useRef<((name: string, state: LoadStep['state'], ms?: number) => void) | null>(null);
   useEffect(() => {
-    if (!service || !all.length) return;
+    if (!service || !instances.length) return;
     let cancelled = false;
-    observer.current = (name, state, ms) => {
+    const onStep = (name: string, state: LoadStep['state'], ms: number | null = null) => {
       const startedAt = state === 'running' ? performance.now() : undefined;
       if (!cancelled) setProgress(current => {
-        const steps = current?.key === loadKey ? current.steps : pendingSteps();
-        return { key: loadKey, steps: { ...steps, [name]: { ...steps[name], state, ms: ms ?? null, startedAt } } };
+        const steps = current?.key === key ? current.steps : pendingSteps();
+        return { key, steps: { ...steps, [name]: { ...steps[name], state, ms, startedAt } } };
       });
     };
-    if (pending.current?.key !== loadKey || pending.current.service !== service) {
-      const report = (name: string, state: LoadStep['state'], ms?: number) => {
-        if (pending.current?.key === loadKey && pending.current.service === service) observer.current?.(name, state, ms);
-      };
-      // Defer until the pending reference is installed, so synchronous progress belongs to this request.
-      const promise = Promise.resolve().then(() => service.loadSnapshot(all, minutes, report));
-      pending.current = { service, key: loadKey, promise };
-    }
-    pending.current.promise.then(snapshot => { if (!cancelled) setLoaded({ service, key: loadKey, snapshot }); }, error => {
-      if (!cancelled) setLoaded({ service, key: loadKey, snapshot: { start: new Date(), end: new Date(), events: null, parts: null, queries: null, metadata: null, errors: { 'Part flow': message(error) } } });
-    });
-    return () => { cancelled = true; observer.current = null; };
-  }, [service, all, minutes, loadKey]);
-  const snapshot = loaded?.key === loadKey && loaded.service === service ? loaded.snapshot : null;
-  const flow = useMemo<LoadedFlow | null>(() => snapshot ? { key, start: snapshot.start, end: snapshot.end, data: projectSnapshot(snapshot, groups, instances, peers, limitsOn) } : null,
-    [snapshot, key, groups, instances, peers, limitsOn]);
-  const steps = progress?.key === loadKey ? progress.steps : pendingSteps();
-  return { flow, snapshot, loading: !!service && all.length > 0 && !snapshot, steps: FLOW_READS.map(([label]) => steps[label]) };
+    service.loadFlow({ instances, peers, limitsOn, minutes, materialize }, onStep)
+      .then(result => { if (!cancelled) setLoaded({ key, ...result }); },
+        error => { if (!cancelled) setLoaded({ key, start: new Date(), end: new Date(), data: emptyFlow({ 'Part flow': message(error) }) }); });
+    return () => { cancelled = true; };
+  }, [service, instances, peers, limitsOn, minutes, materialize, key]);
+  const steps = progress?.key === key ? progress.steps : pendingSteps();
+  return { flow: loaded?.key === key ? loaded : null, loading: !!service && instances.length > 0 && loaded?.key !== key, steps: FLOW_READS.map(([label]) => steps[label]) };
 }

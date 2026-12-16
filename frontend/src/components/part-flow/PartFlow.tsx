@@ -1,18 +1,29 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
-import { GROUPS, groupMerges, instanceKey, logicalTables, num, selectInstances, selectPeers, sharedHostPrefix, snapshotHostParts, snapshotPartitions, snapshotGroupParts, type FlowScope, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
+import { Link, useLocation } from 'react-router-dom';
+import { GROUPS, flowColumns, groupMerges, instanceKey, limitsMatchHistory, logicalTables, num, selectInstances, selectLimitInstances, selectPeers, sharedHostPrefix, type FlowScope, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
-import { usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology } from '../../hooks/usePartFlow';
+import { useMonitoringCapabilitiesStore } from '../../stores/monitoringCapabilitiesStore';
+import { useUrlState } from '../../hooks/useUrlState';
+import { defineShareSchema } from '../../share/shareSchema';
+import { useGroupParts, useGroupPartsAt, useHostParts, usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology, usePartitions } from '../../hooks/usePartFlow';
 import { PermissionGate } from '../shared/PermissionGate';
 import { segmentsStyle } from '../timeline/TimeTravelSegments.styles';
-import { FlowScene } from './FlowScene';
+import { FlowScene, type BlockSelection } from './FlowScene';
 import { TablesOverview } from './TablesOverview';
 import { FlowLoading } from './FlowLoading';
 import { PartitionPicker } from './PartitionPicker';
-import { bytesLabel, countLabel } from './format';
+import { bytesLabel, columnTimeLabel, countLabel } from './format';
+import { mergeDetailUrl, mergesUrl } from './links';
 
 const VALUES: [PartsValue, string, string][] = [['avg', 'Avg', 'time-weighted average active parts per minute'], ['max', 'Max', 'highest active parts in each minute'], ['min', 'Min', 'lowest active parts in each minute']];
+/** Part flow coordinates in the Analytics URL, so a link back (or a shared link) reopens the same chart and block. */
+export const PART_FLOW_URL = defineShareSchema({
+  pf_table: { type: 'string' }, pf_shard: { type: 'string' }, pf_replica: { type: 'string' }, pf_partition: { type: 'string' },
+  pf_minutes: { type: 'number' }, pf_value: { type: 'string' },
+  pf_group: { type: 'number' }, pf_at: { type: 'number' },
+});
 const WINDOWS = [[15, '15 min'], [60, '1 hour'], [180, '3 hours'], [1440, '24 hours']] as const;
 const page = css`
   flex: 1; overflow: auto; min-height: 0; color: var(--text-primary); font-size: 13px;
@@ -38,6 +49,7 @@ const page = css`
   .detail table { width: 100%; border-collapse: collapse; font-size: 12px; }
   .detail th, .detail td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border-primary); }
   .detail th { color: var(--text-muted); font-weight: 500; }
+  .merges-link { color: #417cdf; font-weight: 600; text-decoration: none; } .merges-link:hover { text-decoration: underline; }
   .err { color: #c64c59; overflow-wrap: anywhere; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .head { gap: 12px; } .head h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--text-primary); } .head .grow { flex: 1; }
@@ -66,27 +78,52 @@ export default function PartFlow() {
   const services = useClickHouseServices();
   const cluster = useClusterStore(state => state.clusterName) ?? undefined;
   const service = services?.partFlowService;
-  const [tableKey, setTableKey] = useState<string | null>(null);
-  const [scope, setScope] = useState<FlowScope>({ group: 'all', replica: null, partition: null });
-  const [minutes, setMinutes] = useState(60);
-  const [value, setValue] = useState<PartsValue>('avg');
+  const { state: url, update: updateUrl } = useUrlState(PART_FLOW_URL);
+  const tableKey = url.pf_table ?? null;
+  const scope = useMemo<FlowScope>(() => ({ group: url.pf_shard ?? 'all', replica: url.pf_replica ?? null, partition: url.pf_partition ?? null }), [url.pf_shard, url.pf_replica, url.pf_partition]);
+  const setScope = (next: FlowScope) => updateUrl({ pf_shard: next.group === 'all' ? undefined : next.group, pf_replica: next.replica ?? undefined, pf_partition: next.partition ?? undefined });
+  const minutes = WINDOWS.find(([m]) => m === url.pf_minutes)?.[0] ?? 60;
+  const setMinutes = (next: number) => updateUrl({ pf_minutes: next === 60 ? undefined : next });
+  const value = VALUES.find(([v]) => v === url.pf_value)?.[0] ?? 'avg';
+  const setValue = (next: PartsValue) => updateUrl({ pf_value: next === 'avg' ? undefined : next });
+  // Refresh reloads only the view on screen: the open table, or All tables.
   const [revision, setRevision] = useState(0);
-  const [selectedGroup, setSelectedGroup] = useState<number | null>(null);
+  const [tablesRevision, setTablesRevision] = useState(0);
+  const setSelected = (next: BlockSelection | null) => updateUrl({ pf_group: next?.group, pf_at: next?.column?.startMs });
+  // The details panel sits below the chart: bring it into view when a block or size group is picked.
+  const detailRef = useRef<HTMLElement>(null);
+  const location = useLocation();
 
   const catalog = usePartFlowCatalog(service, cluster);
   // Distributed routing tables resolve to their MergeTree destination; list the MergeTree tables directly.
   const tables = useMemo(() => logicalTables((catalog?.value?.tables ?? []).filter(item => item.engine.includes('MergeTree'))), [catalog]);
   const logical = tables.find(item => item.key === tableKey) ?? null;
-  const overview = usePartFlowTables(service, cluster, minutes, revision);
+  const overview = usePartFlowTables(service, cluster, minutes, tablesRevision);
   const resolved = usePartFlowTopology(service, logical, catalog?.value ?? null, cluster);
   const groups = useMemo(() => resolved?.value?.groups ?? [], [resolved]);
   const instances = useMemo(() => selectInstances(groups, scope), [groups, scope]);
   const peers = useMemo(() => selectPeers(groups, instances), [groups, instances]);
-  const limitsOn = useMemo(() => scope.replica ? instances : peers.flat(), [scope.replica, instances, peers]);
-  const { flow, snapshot, loading, steps } = usePartFlow(service, groups, logical ? instances : [], peers, limitsOn, minutes, revision);
-  const hostParts = useMemo(() => snapshot ? { value: snapshotHostParts(snapshot) } : null, [snapshot]);
-  const partitionList = useMemo(() => snapshot ? { value: snapshotPartitions(snapshot, limitsOn), error: snapshot.errors['Active parts'] ?? null } : null, [snapshot, limitsOn]);
-  const groupParts = useMemo(() => snapshot && selectedGroup !== null ? { value: snapshotGroupParts(snapshot, instances, selectedGroup), error: snapshot.errors['Active parts'] ?? null } : null, [snapshot, instances, selectedGroup]);
+  const limitsOn = useMemo(() => selectLimitInstances(scope, instances, peers), [scope, instances, peers]);
+  const allInstances = useMemo(() => groups.flatMap(group => group.instances), [groups]);
+  const hostParts = useHostParts(service, logical ? allInstances : [], revision);
+  // Partitions offered for the current shard / replica choice, on every replica whose limits apply.
+  const partitionScope = useMemo(() => limitsOn.map(({ partition: _partition, ...instance }) => instance), [limitsOn]);
+  const partitionList = usePartitions(service, logical ? partitionScope : [], revision);
+  const materialize = useMonitoringCapabilitiesStore(state => state.flags.hasMaterializedCte);
+  const { flow, loading, steps } = usePartFlow(service, logical ? instances : [], peers, limitsOn, minutes, revision, materialize);
+  // The selection from the URL: a size group, and a block's column by its start; a column no longer in the window drops it.
+  const selected = useMemo<BlockSelection | null>(() => {
+    if (url.pf_group === undefined || url.pf_group < 0 || url.pf_group >= GROUPS.length) return null;
+    if (url.pf_at === undefined) return { group: url.pf_group, column: null };
+    const column = flow ? flowColumns(flow.data, 90, value).find(c => c.startMs === url.pf_at) : undefined;
+    return column ? { group: url.pf_group, column } : null;
+  }, [url.pf_group, url.pf_at, flow, value]);
+  const selectedGroup = selected?.group ?? null;
+  useEffect(() => { if (selected) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [selected]);
+  // A block's minute: the parts of its size group active in that minute; a legend size group: its active parts now.
+  const minute = selected?.column ? { startMs: selected.column.startMs, endMs: selected.column.endMs + 60_000 } : null;
+  const groupParts = useGroupParts(service, instances, minute ? null : selectedGroup, flow?.key ?? '');
+  const groupPartsAt = useGroupPartsAt(service, instances, selectedGroup, minute);
   const focusedGroup = groups.find(group => group.key === scope.group);
 
   const step = (label: string, detail: string, done: boolean, failed = false): LoadStep => ({ label, detail, state: failed ? 'error' : done ? 'done' : 'running', ms: null });
@@ -103,7 +140,7 @@ export default function PartFlow() {
       : [['Shard', instances[0]?.shard !== undefined ? String(instances[0].shard) : (focusedGroup?.label ?? '')], ['Replica', instances[0]?.host ?? '', true]] as [string, string, boolean][]),
     ['partition_id', scope.partition ?? 'all', !!scope.partition],
   ];
-  const limitAppliesToHistory = instances.length === 1 && !!scope.partition && flow?.data.limits?.host === instances[0].host;
+  const limitAppliesToHistory = limitsMatchHistory(instances, scope.partition, flow?.data.limits ?? null);
 
   const range = logical ? flow : overview?.value ?? null;
   // Replica names without the prefix all hosts share; the full name is in the hover.
@@ -127,7 +164,7 @@ export default function PartFlow() {
         {shown.length > 0 && <><span className="sep" /><PartitionPicker options={shown} value={scope.partition ?? null} onChange={partition => setScope({ ...scope, partition })} /></>}
       </div>;
   })() : null;
-  const openTable = (key: string | null) => { setTableKey(key); setScope({ group: 'all', replica: null, partition: null }); setSelectedGroup(null); };
+  const openTable = (key: string | null) => updateUrl({ pf_table: key ?? undefined, pf_shard: undefined, pf_replica: undefined, pf_partition: undefined, pf_group: undefined, pf_at: undefined }, { push: true });
 
   const tableFor = (row: TableRow) => tables.find(item => item.database === row.database && item.table === row.table);
 
@@ -149,7 +186,7 @@ export default function PartFlow() {
           {WINDOWS.map(([value, label]) => <button key={value} aria-pressed={minutes === value} onClick={() => setMinutes(value)}>{label}</button>)}
         </div>
         <span className="sep" />
-        <div className={segmentsStyle}><button onClick={() => setRevision(value => value + 1)} disabled={logical ? loading : !overview} title="Refresh">↻</button></div>
+        <div className={segmentsStyle}><button onClick={() => logical ? setRevision(value => value + 1) : setTablesRevision(value => value + 1)} disabled={logical ? loading : !overview} title="Refresh">↻</button></div>
       </div>
     </div>
     </header>
@@ -169,9 +206,32 @@ export default function PartFlow() {
         <div className="scope-summary" aria-label="Chart scope" title={`Counted: ${hosts}\nInsert limits: per partition, every replica of the shards${scope.replica ? ' (selected replica only)' : ''}\nFailed merges, INSERT, SELECT: every replica of the shards`}>
           {scopeItems.map(([key, text, mono]) => <span key={key}><span className="k">{key}</span><span className={mono ? 'mono' : undefined}>{text}</span></span>)}
         </div>
-        <FlowScene flow={flow} value={value} selectedGroup={selectedGroup} onSelectGroup={setSelectedGroup} partition={scope.partition} scopeHint={scopeHint} limitAppliesToHistory={limitAppliesToHistory} />
+        <FlowScene flow={flow} value={value} selected={selected} onSelect={setSelected} partition={scope.partition} scopeHint={scopeHint} limitAppliesToHistory={limitAppliesToHistory} />
       </div>
-      {selectedGroup !== null && (() => { const merges = groupMerges(flow.data.transitions, selectedGroup); return <section className="detail" aria-label={`${GROUPS[selectedGroup]} details`}>
+      {selectedGroup !== null && (() => { const merges = groupMerges(flow.data.transitions, selectedGroup); return <section ref={detailRef} className="detail" aria-label={`${GROUPS[selectedGroup]} details`}>
+        {selected?.column ? (() => {
+          const c = selected.column, g = selectedGroup, at = columnTimeLabel(c), rows = groupPartsAt?.value ?? [];
+          const time = (ms: number) => new Date(ms).toLocaleTimeString();
+          const from = { from: { path: `${location.pathname}${location.search}`, label: 'Part flow' } };
+          // A part name opens the merge that created it on that host; L0 parts come from INSERT, so they have none.
+          const partLink = (row: typeof rows[number], part: string) => <Link className="merges-link mono" state={from} title="Open merge"
+            to={mergeDetailUrl(String(row.database), String(row.table), part, String(row.host))}>{part}</Link>;
+          return <>
+            <h3>{`${GROUPS[g]} · ${at}`}</h3>
+            <div className="strip" style={{ marginTop: 0, border: 'none', padding: '0 0 10px' }} aria-label={`${GROUPS[g]} at ${at}`}>
+              <div><b>{c.groups ? countLabel(c.groups[g]) : '—'}</b><span>{`${value} active parts`}</span></div>
+              <div><b>{groupPartsAt?.value ? countLabel(rows.length ? num(rows[0].total) : 0) : '—'}</b><span title="active at any second of the minute">parts active in the minute</span></div>
+              {g === 0 && <div><b>{c.newParts === null ? '—' : countLabel(Math.round(c.newParts))}</b><span>new parts /min</span></div>}
+              {c.failedGroups[g] > 0 && <div><b className="err">{countLabel(c.failedGroups[g])}</b><span>failed merges</span></div>}
+            </div>
+            {!groupPartsAt ? <p className="muted">Loading parts…</p> : groupPartsAt.error ? <p className="err">{groupPartsAt.error}</p> :
+              <table><thead><tr><th>Part</th><th>Host</th><th>Partition</th><th>Size</th><th>Rows</th><th>Level</th><th>Created</th><th>Removed</th></tr></thead>
+                <tbody>{rows.map(row => <tr key={`${row.host}-${row.name}`}><td className="mono">{num(row.level) > 0 ? partLink(row, String(row.name)) : String(row.name)}</td><td>{String(row.host)}</td><td>{String(row.partition_id)}</td><td>{bytesLabel(num(row.bytes))}</td><td>{countLabel(num(row.rows))}</td><td>{num(row.level)}</td>
+                  <td>{time(num(row.born_ms))}</td>
+                  <td>{row.died_ms === null ? 'active' : <>{time(num(row.died_ms))}{row.merged_into ? <> → {partLink(row, String(row.merged_into))}</> : null}</>}</td></tr>)}
+                  {!rows.length && <tr><td colSpan={8} className="muted">No parts in this group in this minute</td></tr>}</tbody></table>}
+          </>;
+        })() : <>
         <h3>{GROUPS[selectedGroup]} · details</h3>
         <div className="strip" style={{ marginTop: 0, border: 'none', padding: '0 0 10px' }}>
           <div><b>{flow.data.current ? countLabel(flow.data.current[selectedGroup].parts) : '—'}</b><span>active parts now</span></div>
@@ -185,6 +245,16 @@ export default function PartFlow() {
           <table><thead><tr><th>Largest active parts</th><th>Host</th><th>Partition</th><th>Size</th><th>Rows</th><th>Level</th><th>Modified</th></tr></thead>
             <tbody>{(groupParts.value ?? []).map(row => <tr key={`${row.host}-${row.name}`}><td className="mono">{String(row.name)}</td><td>{String(row.host)}</td><td>{String(row.partition_id)}</td><td>{bytesLabel(num(row.bytes))}</td><td>{countLabel(num(row.rows))}</td><td>{num(row.level)}</td><td>{new Date(num(row.modified_ms)).toLocaleString()}</td></tr>)}
               {!groupParts.value?.length && <tr><td colSpan={7} className="muted">No active parts in this group</td></tr>}</tbody></table>}
+        </>}
+        {(() => {
+          // The block's minute, or the whole window for a size group picked from the legend.
+          const c = selected?.column, startMs = c ? c.startMs : flow.start.getTime(), endMs = c ? c.endMs + 60_000 : flow.end.getTime();
+          return <p style={{ margin: '12px 0 0' }}>
+            <Link className="merges-link" to={mergesUrl(instances, startMs, endMs)} state={{ from: { path: `${location.pathname}${location.search}`, label: 'Part flow' } }}
+              title={`part_log merges · ${hosts}${scope.partition ? ' · all partitions' : ''}`}>
+              {`Merges · ${c ? columnTimeLabel(c) : 'this window'} →`}
+            </Link></p>;
+        })()}
       </section>; })()}
     </>}
     </div>

@@ -1,26 +1,32 @@
 import { useId, useState, type MouseEvent, type ReactNode, type CSSProperties } from 'react';
-import { GROUPS, axisTicks, flowColumns, lastMergeByGroup, limitState, sinceLabel, summarize, windowLabel, type LoadedFlow, type PartsValue, type Transition } from '@tracehouse/core';
-import { countLabel, rateLabel as rate } from './format';
+import { GROUPS, axisTicks, flowColumns, lastMergeByGroup, limitState, sinceLabel, summarize, windowLabel, type FlowColumn, type LoadedFlow, type PartsValue, type Transition } from '@tracehouse/core';
+import { clock, columnTimeLabel as timeLabel, countLabel, rateLabel as rate } from './format';
 
 /** Size groups, L0 to ≥10 GiB: one hue each so a block's size group reads without the legend. */
 const COLOURS = ['#e0a33a', '#9fd3b4', '#4fa79a', '#4a7fc1', '#2f4b8f', '#6a4c93'];
 const BLUE = '#417cdf', TEAL = '#278d81', PURPLE = '#8454ce', RED = '#c64c59', AMBER = '#a87525', NEW = '#d08f2a', MERGED = '#3d6ca8';
 const MUTED = 'var(--text-muted)', TEXT = 'var(--text-primary)', LINE = 'var(--border-primary)';
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 /** Rate with a sign; zero has none. */
 const signedRate = (value: number | null, sign: '+' | '−') => value === null || value === 0 ? rate(value) : `${sign}${rate(value)}`;
 
-interface Props { flow: LoadedFlow; value: PartsValue; selectedGroup: number | null; onSelectGroup: (group: number | null) => void; partition?: string | null; scopeHint: string; limitAppliesToHistory?: boolean }
+/** A size group picked from the legend (column null) or one block: the group in one column. */
+export interface BlockSelection { group: number; column: FlowColumn | null }
+interface Props { flow: LoadedFlow; value: PartsValue; selected: BlockSelection | null; onSelect: (selection: BlockSelection | null) => void; partition?: string | null; scopeHint: string; limitAppliesToHistory?: boolean }
 
 function T({ x, y, children, size = 12, weight = 400, fill = TEXT, anchor = 'start', style }: { x: number; y: number; children: ReactNode; size?: number; weight?: number; fill?: string; anchor?: 'start' | 'middle' | 'end'; style?: CSSProperties }) {
   return <text x={x} y={y} fontSize={size} fontWeight={weight} fill={fill} textAnchor={anchor} style={style}>{children}</text>;
 }
-/** Column index under the pointer, from screen to SVG coordinates. */
-function indexAt(event: MouseEvent<SVGRectElement>, x: number, w: number, n: number) {
+/** Column index and SVG y under the pointer, from screen to SVG coordinates. */
+function pointAt(event: MouseEvent<SVGRectElement>, x: number, w: number, n: number) {
   const svg = event.currentTarget.ownerSVGElement, matrix = svg?.getScreenCTM();
   if (!svg || !matrix) return null;
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-  return Math.min(n - 1, Math.max(0, Math.floor(((point.x - x) / w) * n)));
+  return { col: Math.min(n - 1, Math.max(0, Math.floor(((point.x - x) / w) * n))), y: point.y };
+}
+/** Stacked bars of one column, largest size group at the bottom: base and height in blocks of k parts. */
+function stackOf(groups: number[], k: number) {
+  let stacked = 0;
+  return [5, 4, 3, 2, 1, 0].map(g => { const blocks = Math.round(groups[g] / k), base = stacked; stacked += blocks; return { g, base, blocks }; }).filter(bar => bar.blocks > 0);
 }
 /** Lane title above a plot, Time Travel style: spaced capitals, the measure in the lane colour. */
 function LaneTitle({ x, y, name, unit, colour, hint }: { x: number; y: number; name: string; unit: string; colour: string; hint: string }) {
@@ -29,9 +35,12 @@ function LaneTitle({ x, y, name, unit, colour, hint }: { x: number; y: number; n
 /** Approximate text width in px at a font size, for laying out inline legends. */
 const textWidth = (text: string, size: number) => text.length * size * .58;
 
-export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition, scopeHint, limitAppliesToHistory = false }: Props) {
+export function FlowScene({ flow, value, selected, onSelect, partition, scopeHint, limitAppliesToHistory = false }: Props) {
   const id = useId().replace(/:/g, '');
-  const [hover, setHover] = useState<number | null>(null);
+  // Pointer column, and the size group when it is over a block; null group: the space above the stack.
+  const [hover, setHover] = useState<{ col: number; group: number | null } | null>(null);
+  const [pinnedMs, setPinnedMs] = useState<number | null>(null);
+  const selectedGroup = selected?.group ?? null;
   const [limitsOpen, setLimitsOpen] = useState(false);
   const { data } = flow;
   const s = summarize(data);
@@ -81,7 +90,19 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
     values.map((v, i) => v === null ? null : `${colX(i) + colW / 2},${y0 + h - (v / hi) * h}`).filter(Boolean).join(' ');
 
   const insertHint = `INSERT queries per minute writing to this table (query_log QueryFinish, table level, all replicas of the shards). Each creates one or more new parts, counted in NewPart below. Amber mark: DelayedInserts; red: RejectedInserts. ${s.partsPerInsert === null ? '' : `${s.partsPerInsert.toFixed(1)} new parts per INSERT · `}${countLabel(s.delayed ?? 0)} delayed · ${countLabel(s.rejected ?? 0)} rejected inserts`;
-  const hovered = hover !== null ? cols[hover] : null;
+  const pinned = pinnedMs === null ? -1 : cols.findIndex(c => c.startMs === pinnedMs);
+  // A pinned column holds the column tooltip; a block under the pointer still shows its own.
+  const block = hover?.group != null ? { col: hover.col, group: hover.group } : null;
+  const shown = block ? null : pinned >= 0 ? pinned : hover?.col ?? null;
+  const hovered = shown !== null ? cols[shown] : null;
+  /** Size group of the block at SVG y in a column; null above the stack or outside the plot. */
+  const groupAt = (col: number, y: number) => {
+    const groups = cols[col]?.groups;
+    if (!groups || y < ay || y > ay + ah) return null;
+    const offset = (ay + ah - y) / blockH;
+    return stackOf(groups, k).find(bar => offset >= bar.base && offset < bar.base + bar.blocks)?.g ?? null;
+  };
+  const isSelectedBlock = (i: number, g: number) => selected?.group === g && selected.column?.startMs === cols[i].startMs;
   const selectHint = [
     'Parts read per SELECT on this table: ProfileEvents SelectedParts in query_log (QueryFinish).',
     'Line: 95th percentile per minute; gaps: minutes without SELECT.',
@@ -112,12 +133,10 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
     </g>; })}
     {cols.map((c, i) => {
       if (!c.groups) return null;
-      let stacked = 0;
-      return <g key={i}>{[5, 4, 3, 2, 1, 0].map(g => {
-        const blocks = Math.round(c.groups![g] / k), base = stacked;
-        stacked += blocks;
-        if (!blocks) return null;
-        const dim = selectedGroup !== null && selectedGroup !== g;
+      return <g key={i}>{stackOf(c.groups, k).map(({ g, base, blocks }) => {
+        // A hovered block dims every other block; otherwise a legend selection dims the other groups.
+        const dim = block ? !(block.col === i && block.group === g) : selectedGroup !== null && selectedGroup !== g && !selected?.column;
+        const outlined = (block?.col === i && block.group === g) || isSelectedBlock(i, g);
         // Failure attempts use the same block count scale; they are not individual active parts.
         const failedBlocks = Math.min(blocks, Math.ceil(c.failedGroups[g] / k));
         return <g key={g} opacity={dim ? .3 : 1}>
@@ -127,6 +146,7 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
             <title>{`${countLabel(c.failedGroups[g])} failed merge attempts with largest source in ${GROUPS[g]}; ${failedBlocks} red blocks, up to ${countLabel(k)} attempts per block, capped at the displayed group height. Active-part count unchanged.`}</title>
           </rect>}
           {Array.from({ length: blocks - 1 }, (_, b) => { const y = ay + ah - (base + b + 1) * blockH; return <line key={b} x1={colX(i) + 1} x2={colX(i) + 1 + bw} y1={y} y2={y} stroke="#fff" strokeOpacity={.35} />; })}
+          {outlined && <rect x={colX(i) + .5} y={ay + ah - (base + blocks) * blockH + 1} width={bw + 1} height={blocks * blockH - .5} rx={2.5} fill="none" stroke={TEXT} strokeWidth={1.5} data-outlined-block={GROUPS[g]} />}
         </g>;
       })}</g>;
     })}
@@ -148,7 +168,7 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
       const items = now ? [0, 1, 2, 3, 4, 5].filter(g => now[g] > 0).map(g => {
         const bad = failedFrom[g] > 0, last = lastMerge[g];
         const ago = g === 0 ? '' : sinceLabel(last, endMs, window);
-        const sel = selectedGroup === g, activate = () => onSelectGroup(sel ? null : g);
+        const sel = selectedGroup === g, activate = () => onSelect(sel && !selected?.column ? null : { group: g, column: null });
         const x0 = x, label = `${GROUPS[g]} ${countLabel(now[g])}${ago ? ` · ${ago}` : ''}`, w = 14 + textWidth(label, 10.5) + 8;
         x += w + 10;
         return <g key={g} role="button" tabIndex={0} aria-pressed={sel} aria-label={`${GROUPS[g]}: ${sel ? 'close' : 'open'} details`} style={{ cursor: 'pointer' }}
@@ -190,7 +210,14 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
     {cols.length > 0 && [0, 1, 2, 3, 4].map(j => { const i = Math.round(j * (n - 1) / 4), x = j === 4 ? cx + cw : colX(i) + (j === 0 ? 0 : colW / 2);
       return <T key={j} x={x} y={lane} size={10} fill={MUTED} anchor={j === 0 ? 'start' : j === 4 ? 'end' : 'middle'}>{clock(j === 4 ? cols[n - 1].endMs : cols[i].startMs)}</T>; })}
 
-    <rect x={cx} y={I0} width={cw} height={END - I0} fill="transparent" onMouseMove={event => setHover(indexAt(event, cx, cw, n))} onMouseLeave={() => setHover(null)} />
+    {/* Pointer layer: a block shows its size group in that column, click opens its details; elsewhere the column tooltip, click pins the column. */}
+    <rect x={cx} y={I0} width={cw} height={END - I0} fill="transparent" data-pointer-layer style={{ cursor: block ? 'pointer' : 'crosshair' }}
+      onMouseMove={event => { const p = pointAt(event, cx, cw, n); setHover(p ? { col: p.col, group: groupAt(p.col, p.y) } : null); }}
+      onMouseLeave={() => setHover(null)}
+      onClick={() => {
+        if (block) { onSelect(isSelectedBlock(block.col, block.group) ? null : { group: block.group, column: cols[block.col] }); return; }
+        if (hover) setPinnedMs(pinned === hover.col ? null : cols[hover.col].startMs);
+      }} />
 
     {/* Insert limits: a chip at the right of the ACTIVE PARTS title row; hover for both limits on a linear gauge. */}
     {limits && (() => {
@@ -226,8 +253,8 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
     })()}
 
     {/* Hover: one line across every row; beside it a box with the column's values, numbers right-aligned. */}
-    {hovered && hover !== null && (() => {
-      const hx = colX(hover) + colW / 2, groups = hovered.groups;
+    {hovered && shown !== null && (() => {
+      const hx = colX(shown) + colW / 2, groups = hovered.groups;
       type Row = { label: string; value: string; chip?: string; colour?: string; bold?: boolean } | 'rule';
       const net = hovered.newParts !== null && hovered.merged !== null ? hovered.newParts - hovered.merged : null;
       const rows: Row[] = [
@@ -250,7 +277,7 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
       return <g pointerEvents="none">
         <line x1={hx} x2={hx} y1={I0} y2={END} stroke={TEXT} opacity={.4} />
         <rect x={bx} y={by0} width={w} height={h} rx={8} fill="var(--bg-secondary)" stroke={LINE} style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.15))' }} />
-        <T x={bx + 12} y={by0 + 20} size={12} weight={700}>{hovered.startMs === hovered.endMs ? clock(hovered.startMs) : `${clock(hovered.startMs)}–${clock(hovered.endMs)}`}</T>
+        <T x={bx + 12} y={by0 + 20} size={12} weight={700}>{`${timeLabel(hovered)}${shown === pinned ? ' · pinned' : ''}`}</T>
         <T x={bx + w - 12} y={by0 + 20} size={12} weight={700} anchor="end">{groups ? `${countLabel(groups.reduce((a, b) => a + b, 0))} ${value} active parts` : ''}</T>
         <line x1={bx + 12} x2={bx + w - 12} y1={by0 + 28} y2={by0 + 28} stroke={LINE} />
         {rows.map((r, i) => {
@@ -262,6 +289,33 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
             <T x={bx + w - 12} y={at} size={11} weight={r.bold ? 700 : 600} fill={r.colour ?? TEXT} anchor="end">{r.value}</T>
           </g>;
         })}
+      </g>;
+    })()}
+    {/* Block hover: one size group in one column. */}
+    {block && cols[block.col]?.groups && (() => {
+      const c = cols[block.col], g = block.group;
+      const rows: { label: string; value: string; colour?: string; chip?: string }[] = [
+        { label: `${value} active parts`, value: countLabel(c.groups![g]) },
+        ...(g === 0 ? [{ label: 'new parts /min', value: signedRate(c.newParts, '+'), chip: NEW }] : []),
+        ...(c.failedGroups[g] ? [{ label: 'failed merges', value: countLabel(c.failedGroups[g]), colour: RED }] : []),
+      ];
+      // Beside the block, centred on it vertically, kept inside the chart.
+      const w = 200, h = 48 + rows.length * 16 + 16;
+      const bar = stackOf(c.groups!, k).find(item => item.g === g), mid = bar ? ay + ah - (bar.base + bar.blocks / 2) * blockH : ay + ah / 2;
+      const bx = colX(block.col + 1) + w + 10 > cx + cw ? colX(block.col) - w - 6 : colX(block.col + 1) + 6;
+      const by0 = Math.min(END - h, Math.max(I0, mid - h / 2));
+      return <g pointerEvents="none" data-block-tooltip>
+        <rect x={bx} y={by0} width={w} height={h} rx={8} fill="var(--bg-secondary)" stroke={LINE} style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.15))' }} />
+        <rect x={bx + 12} y={by0 + 12} width={9} height={9} rx={2} fill={COLOURS[g]} />
+        <T x={bx + 26} y={by0 + 20} size={12} weight={700}>{GROUPS[g]}</T>
+        <T x={bx + w - 12} y={by0 + 20} size={12} weight={700} anchor="end">{timeLabel(c)}</T>
+        <line x1={bx + 12} x2={bx + w - 12} y1={by0 + 28} y2={by0 + 28} stroke={LINE} />
+        {rows.map((r, i) => { const y = by0 + 44 + i * 16; return <g key={r.label}>
+          {r.chip && <rect x={bx + 12} y={y - 8} width={8} height={8} rx={2} fill={r.chip} />}
+          <T x={bx + (r.chip ? 26 : 12)} y={y} size={11} fill={r.colour ?? MUTED}>{r.label}</T>
+          <T x={bx + w - 12} y={y} size={11} weight={600} fill={r.colour ?? TEXT} anchor="end">{r.value}</T>
+        </g>; })}
+        <T x={bx + 12} y={by0 + h - 10} size={10} fill={MUTED}>click for details</T>
       </g>;
     })()}
     {s.unattributedMerges ? <T x={cx + cw} y={height - 6} size={10} fill={MUTED} anchor="end"><title>Source part size unknown (created over 8 days ago)</title>{`${countLabel(s.unattributedMerges)} merges not drawn`}</T> : null}

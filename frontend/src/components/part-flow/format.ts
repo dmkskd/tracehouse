@@ -7,3 +7,7 @@ export function bytesLabel(value: number): string {
 }
 /** Parts per minute: one decimal under 10. */
 export const rateLabel = (value: number | null) => value === null ? '—' : value === 0 ? '0' : value < 10 ? value.toFixed(1) : countLabel(Math.round(value));
+/** Local wall-clock time, hours and minutes. */
+export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+/** A column's time: one minute, or the first and last minute of a bucket. */
+export const columnTimeLabel = (column: { startMs: number; endMs: number }) => column.startMs === column.endMs ? clock(column.startMs) : `${clock(column.startMs)}–${clock(column.endMs)}`;

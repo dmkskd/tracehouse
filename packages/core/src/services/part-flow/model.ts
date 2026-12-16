@@ -21,6 +21,16 @@ export function selectPeers(groups: StorageGroup[], instances: FlowInstance[]): 
     .map(peer => instance.partition ? { ...peer, partition: instance.partition } : peer));
 }
 
+/** Instances whose partitions are listed against the insert limits: the chosen replica, or every replica of the shards. */
+export function selectLimitInstances(scope: FlowScope, instances: FlowInstance[], peers: FlowInstance[][]): FlowInstance[] {
+  return scope.replica ? instances : peers.flat();
+}
+
+/** The insert limits belong to the history drawn: one counted replica, one partition, and the limits read on that replica. */
+export function limitsMatchHistory(instances: FlowInstance[], partition: string | null | undefined, limits: Limits | null): boolean {
+  return instances.length === 1 && !!partition && limits?.host === instances[0].host;
+}
+
 export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, levels: null, merging: null, errors });
 export const mapLevels = (rows: Row[]) => GROUPS.map((_, g) => rows.filter(row => num(row.grp) === g).map(row => ({ level: num(row.level), parts: num(row.parts) })));
 
