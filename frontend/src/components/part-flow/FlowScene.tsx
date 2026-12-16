@@ -137,20 +137,20 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         // A hovered block dims every other block; otherwise a legend selection dims the other groups.
         const dim = block ? !(block.col === i && block.group === g) : selectedGroup !== null && selectedGroup !== g && !selected?.column;
         const outlined = (block?.col === i && block.group === g) || isSelectedBlock(i, g);
-        // Failure attempts use the same block count scale; they are not individual active parts.
-        const failedBlocks = Math.min(blocks, Math.ceil(c.failedGroups[g] / k));
+        const failed = c.failedGroups[g];
         return <g key={g} opacity={dim ? .3 : 1}>
           {/* One bar per size group; faint lines mark each block; a gap separates groups. */}
           <rect x={colX(i) + 1} y={ay + ah - (base + blocks) * blockH + 1.5} width={bw} height={blocks * blockH - 1.5} rx={2} fill={COLOURS[g]} />
-          {failedBlocks > 0 && <rect x={colX(i) + 1} y={ay + ah - (base + blocks) * blockH + 1.5} width={bw} height={failedBlocks * blockH - 1.5} rx={2} fill={RED} data-failed-blocks={failedBlocks}>
-            <title>{`${countLabel(c.failedGroups[g])} failed merge attempts with largest source in ${GROUPS[g]}; ${failedBlocks} red blocks, up to ${countLabel(k)} attempts per block, capped at the displayed group height. Active-part count unchanged.`}</title>
-          </rect>}
           {Array.from({ length: blocks - 1 }, (_, b) => { const y = ay + ah - (base + b + 1) * blockH; return <line key={b} x1={colX(i) + 1} x2={colX(i) + 1 + bw} y1={y} y2={y} stroke="#fff" strokeOpacity={.35} />; })}
+          {/* Failed merges in the column: a red outline on the group of their largest source part, any count. */}
+          {failed > 0 && !outlined && <rect x={colX(i) + .5} y={ay + ah - (base + blocks) * blockH + 1} width={bw + 1} height={blocks * blockH - .5} rx={2.5} fill="none" stroke={RED} strokeWidth={1.5} data-failed-merges={failed}>
+            <title>{`${countLabel(failed)} failed merges with largest source part in ${GROUPS[g]}`}</title>
+          </rect>}
           {outlined && <rect x={colX(i) + .5} y={ay + ah - (base + blocks) * blockH + 1} width={bw + 1} height={blocks * blockH - .5} rx={2.5} fill="none" stroke={TEXT} strokeWidth={1.5} data-outlined-block={GROUPS[g]} />}
         </g>;
       })}</g>;
     })}
-    {cols.some(c => c.failedGroups.some(count => count > 0)) && <T x={cx + cw} y={ay + ah + 13} size={9.5} fill={RED} anchor="end">{`Red blocks: failed merge attempts · up to ${countLabel(k)} per block`}</T>}
+    {cols.some(c => c.failedGroups.some(count => count > 0)) && <T x={cx + cw} y={ay + ah + 13} size={9.5} fill={RED} anchor="end">{'Red outline: failed merges'}</T>}
     {unknown > 0 && <g><rect x={cx} y={ay} width={colX(unknown) - cx} height={ah} fill="var(--bg-secondary)" opacity={.8} />
       <T x={cx + 8} y={ay + ah / 2} size={10} fill={MUTED}><title>Parts removed without a logged event</title>{`unknown before ${clock(cols[unknown].startMs)}`}</T></g>}
     {!data.history && <T x={cx + cw / 2} y={ay + ah / 2} anchor="middle" fill={MUTED}>Active-part history unavailable</T>}

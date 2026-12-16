@@ -14,18 +14,16 @@ function fixture(): LoadedFlow {
 }
 
 describe('Part flow failure and limit rendering', () => {
-  it('colours only the proportional number of blocks and caps the overlay at group height', () => {
+  it('outlines a group in red when its column has failed merges, the same for any count', () => {
     const flow = fixture();
-    // One attempt rounds up to a visible block; high counts saturate the group.
     flow.data.rates![0].failedGroups[2] = 1;
     flow.data.rates![1].failedGroups[2] = 10000;
     const { container } = render(<FlowScene flow={flow} value="avg" selected={null} onSelect={() => {}} scopeHint="test" />);
-    const overlays = container.querySelectorAll('[data-failed-blocks]');
-    expect(overlays[0].getAttribute('data-failed-blocks')).toBe('1');
-    expect(overlays[1].getAttribute('data-failed-blocks')).toBe('15');
-    expect(overlays[2].getAttribute('data-failed-blocks')).toBe('2');
-    expect(overlays[2].getAttribute('fill')).toBe('#c64c59');
-    expect(overlays[2].getAttribute('stroke')).toBeNull();
+    const outlines = [...container.querySelectorAll('[data-failed-merges]')];
+    expect(outlines.map(o => o.getAttribute('data-failed-merges')).slice(0, 2)).toEqual(['1', '10000']);
+    expect(new Set(outlines.map(o => o.getAttribute('height'))).size).toBe(1);
+    expect(outlines[0].getAttribute('fill')).toBe('none');
+    expect(outlines[0].getAttribute('stroke')).toBe('#c64c59');
   });
 
   it('draws a partition threshold only when the selected server and partition match the history', () => {
