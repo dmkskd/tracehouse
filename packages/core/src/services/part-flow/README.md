@@ -16,8 +16,8 @@ query_log and limits, four queries in parallel. Shard, replica and partition cho
 (`projectSnapshot`) without new queries; Refresh and a new window load a new snapshot. part_log events before the window
 are read only where the window needs them: a day of merges and mutations, and the creation events of the parts merged in
 the window or the hour before it, up to 8 days back. system.parts comes back as counts per host, partition_id, level and
-size group for active parts not created in the window; other parts (inactive, created in the window, 0 rows) one row
-each. The largest active parts of a size group are a separate query, run when a size group is picked.
+size group for active parts not created in the window; other parts (inactive, created in the window, 0 rows, sources of
+merges that failed in the window) one row each. The largest active parts of a size group are a separate query, run when a size group is picked.
 
 ## What is counted
 
@@ -71,7 +71,7 @@ each. The largest active parts of a size group are a separate query, run when a 
 - **SELECT on Distributed tables.** The initiator's query_log entry is counted along with the shard entries. Whether its
   SelectedParts also contains other shards' reads is not established: on the dev cluster it equals the shard sum for
   1,717 queries, is lower for 419 and higher for 84.
-- **Sources older than 8 days** have no size; their merges count as "unknown source size" and their removals are not
+- **Sources older than 8 days** have no size, except sources of failed merges that are still active; their merges count as "unknown source size" and their removals are not
   placed in a group.
 - **Drop timing.** A drop is placed at its RemovePart time. TTL part drops (`ttl_only_drop_parts`) are expected to
   follow the same path but have not been observed in a test.

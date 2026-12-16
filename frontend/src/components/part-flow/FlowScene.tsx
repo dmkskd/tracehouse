@@ -23,10 +23,13 @@ function pointAt(event: MouseEvent<SVGRectElement>, x: number, w: number, n: num
   const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
   return { col: Math.min(n - 1, Math.max(0, Math.floor(((point.x - x) / w) * n))), y: point.y };
 }
-/** Stacked bars of one column, largest size group at the bottom: base and height in blocks of k parts. */
-function stackOf(groups: number[], k: number) {
+/**
+ * Stacked bars of one column, largest size group at the bottom: base and height in blocks of k parts. A group with
+ * active parts and failed merges keeps at least one block, for its red.
+ */
+function stackOf(groups: number[], k: number, failed: number[]) {
   let stacked = 0;
-  return [5, 4, 3, 2, 1, 0].map(g => { const blocks = Math.round(groups[g] / k), base = stacked; stacked += blocks; return { g, base, blocks }; }).filter(bar => bar.blocks > 0);
+  return [5, 4, 3, 2, 1, 0].map(g => { const blocks = Math.max(groups[g] > 0 && failed[g] > 0 ? 1 : 0, Math.round(groups[g] / k)), base = stacked; stacked += blocks; return { g, base, blocks }; }).filter(bar => bar.blocks > 0);
 }
 /** Lane title above a plot, Time Travel style: spaced capitals, the measure in the lane colour. */
 function LaneTitle({ x, y, name, unit, colour, hint }: { x: number; y: number; name: string; unit: string; colour: string; hint: string }) {
@@ -100,7 +103,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     const groups = cols[col]?.groups;
     if (!groups || y < ay || y > ay + ah) return null;
     const offset = (ay + ah - y) / blockH;
-    return stackOf(groups, k).find(bar => offset >= bar.base && offset < bar.base + bar.blocks)?.g ?? null;
+    return stackOf(groups, k, cols[col].failedGroups).find(bar => offset >= bar.base && offset < bar.base + bar.blocks)?.g ?? null;
   };
   const isSelectedBlock = (i: number, g: number) => selected?.group === g && selected.column?.startMs === cols[i].startMs;
   const selectHint = [
@@ -133,7 +136,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     </g>; })}
     {cols.map((c, i) => {
       if (!c.groups) return null;
-      return <g key={i}>{stackOf(c.groups, k).map(({ g, base, blocks }) => {
+      return <g key={i}>{stackOf(c.groups, k, c.failedGroups).map(({ g, base, blocks }) => {
         // A hovered block dims every other block; otherwise a legend selection dims the other groups.
         const dim = block ? !(block.col === i && block.group === g) : selectedGroup !== null && selectedGroup !== g && !selected?.column;
         const outlined = (block?.col === i && block.group === g) || isSelectedBlock(i, g);
@@ -303,7 +306,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
       ];
       // Beside the block, centred on it vertically, kept inside the chart.
       const w = 200, h = 48 + rows.length * 16 + 16;
-      const bar = stackOf(c.groups!, k).find(item => item.g === g), mid = bar ? ay + ah - (bar.base + bar.blocks / 2) * blockH : ay + ah / 2;
+      const bar = stackOf(c.groups!, k, c.failedGroups).find(item => item.g === g), mid = bar ? ay + ah - (bar.base + bar.blocks / 2) * blockH : ay + ah / 2;
       const bx = colX(block.col + 1) + w + 10 > cx + cw ? colX(block.col) - w - 6 : colX(block.col + 1) + 6;
       const by0 = Math.min(END - h, Math.max(I0, mid - h / 2));
       return <g pointerEvents="none" data-block-tooltip>

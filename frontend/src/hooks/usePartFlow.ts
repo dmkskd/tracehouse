@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FLOW_READS, flowKey, pendingSteps, projectSnapshot,
-  type FlowInstance, type FlowSnapshot, type LoadStep, type LoadedFlow, type LogicalTable, type PartFlowCatalog, type PartFlowRow,
+  type FlowInstance, type FlowSnapshot, type FlowWindow, type LoadStep, type LoadedFlow, type LogicalTable, type PartFlowCatalog, type PartFlowRow,
   type PartFlowService, type PartFlowTopology, type StorageGroup, type TableRow,
 } from '@tracehouse/core';
 
@@ -35,10 +35,10 @@ export function usePartFlowTopology(service: PartFlowService | undefined, logica
     () => service!.resolveTopology(logical!, catalog!, cluster));
 }
 
-/** Every MergeTree table on the cluster, over the interval ending at server time minus the part_log lag. */
-export function usePartFlowTables(service: PartFlowService | undefined, cluster: string | undefined, minutes: number, revision: number) {
-  return useLoaded<{ rows: TableRow[]; start: Date; end: Date }>(service ? JSON.stringify([cluster ?? '', minutes, revision]) : null,
-    () => service!.loadTables(cluster, minutes));
+/** Every MergeTree table on the cluster over the window. */
+export function usePartFlowTables(service: PartFlowService | undefined, cluster: string | undefined, window: FlowWindow, revision: number) {
+  return useLoaded<{ rows: TableRow[]; start: Date; end: Date }>(service ? JSON.stringify([cluster ?? '', window, revision]) : null,
+    () => service!.loadTables(cluster, window));
 }
 
 /** One page of the parts of one size group active in a time window; a null window loads nothing. */
@@ -54,9 +54,9 @@ export function useLargestParts(service: PartFlowService | undefined, instances:
 }
 
 /** One table snapshot per window and refresh; selecting a scope only projects retained data. */
-export function usePartFlow(service: PartFlowService | undefined, groups: StorageGroup[], instances: FlowInstance[], peers: FlowInstance[][], limitsOn: FlowInstance[], minutes: number, revision: number) {
+export function usePartFlow(service: PartFlowService | undefined, groups: StorageGroup[], instances: FlowInstance[], peers: FlowInstance[][], limitsOn: FlowInstance[], window: FlowWindow, revision: number) {
   const all = useMemo(() => groups.flatMap(group => group.instances), [groups]);
-  const loadKey = JSON.stringify([all.map(instance => [instance.cluster ?? '', flowKey(instance)]), minutes, revision]);
+  const loadKey = JSON.stringify([all.map(instance => [instance.cluster ?? '', flowKey(instance)]), window, revision]);
   const key = JSON.stringify([loadKey, instances.map(flowKey), limitsOn.map(flowKey)]);
   const [loaded, setLoaded] = useState<{ service: PartFlowService; key: string; snapshot: FlowSnapshot } | null>(null);
   const [progress, setProgress] = useState<{ key: string; steps: Record<string, LoadStep> } | null>(null);
@@ -78,14 +78,14 @@ export function usePartFlow(service: PartFlowService | undefined, groups: Storag
         if (pending.current?.key === loadKey && pending.current.service === service) observer.current?.(name, state, ms);
       };
       // Defer until the pending reference is installed, so synchronous progress belongs to this request.
-      const promise = Promise.resolve().then(() => service.loadSnapshot(all, minutes, report));
+      const promise = Promise.resolve().then(() => service.loadSnapshot(all, window, report));
       pending.current = { service, key: loadKey, promise };
     }
     pending.current.promise.then(snapshot => { if (!cancelled) setLoaded({ service, key: loadKey, snapshot }); }, error => {
       if (!cancelled) setLoaded({ service, key: loadKey, snapshot: { start: new Date(), end: new Date(), events: null, parts: null, queries: null, metadata: null, errors: { 'Part flow': message(error) } } });
     });
     return () => { cancelled = true; observer.current = null; };
-  }, [service, all, minutes, loadKey]);
+  }, [service, all, window, loadKey]);
   const snapshot = loaded?.key === loadKey && loaded.service === service ? loaded.snapshot : null;
   const flow = useMemo<LoadedFlow | null>(() => snapshot ? { key, start: snapshot.start, end: snapshot.end, data: projectSnapshot(snapshot, groups, instances, peers, limitsOn) } : null,
     [snapshot, key, groups, instances, peers, limitsOn]);

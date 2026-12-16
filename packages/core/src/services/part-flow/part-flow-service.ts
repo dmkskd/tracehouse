@@ -1,7 +1,7 @@
 import type { IClickHouseAdapter } from '../../adapters/types.js';
 import { groupPartsAtQuery, largestPartsQuery, serverNowQuery, tablesQuery } from '../../queries/part-flow-queries.js';
 import { snapshotEventsQuery, snapshotMetadataQuery, snapshotPartsQuery, snapshotQueriesQuery } from '../../queries/part-flow-snapshot-queries.js';
-import type { FlowInstance, LoadStep, LogicalTable, PartFlowCatalog, PartFlowRow as Row, PartFlowScope, PartFlowTopology, TableRow } from '../../types/part-flow.js';
+import type { FlowInstance, FlowWindow, LoadStep, LogicalTable, PartFlowCatalog, PartFlowRow as Row, PartFlowScope, PartFlowTopology, TableRow } from '../../types/part-flow.js';
 import { mapTables, num } from './model.js';
 import type { FlowSnapshot } from './snapshot.js';
 import { loadCatalog, resolveTopology } from './topology.js';
@@ -32,15 +32,18 @@ export class PartFlowService {
   loadCatalog(cluster?: string): Promise<PartFlowCatalog> { return loadCatalog(this.adapter, cluster); }
   resolveTopology(logical: LogicalTable, catalog: PartFlowCatalog, cluster?: string): Promise<PartFlowTopology> { return resolveTopology(this.adapter, logical, catalog, cluster); }
 
-  /** Interval ending at server time minus the part_log lag, so part_log and system.parts agree at its end. */
-  async interval(minutes: number): Promise<{ start: Date; end: Date }> {
+  /**
+   * Interval of the window, ending at its end or at server time minus the part_log lag, whichever is earlier, so part_log
+   * and system.parts agree at its end.
+   */
+  async interval(window: FlowWindow): Promise<{ start: Date; end: Date }> {
     const [clock] = await this.adapter.executeQuery<Row>(serverNowQuery());
-    const end = new Date(num(clock.now_ms));
-    return { start: new Date(end.getTime() - minutes * 60000), end };
+    const end = new Date(Math.min(num(clock.now_ms), window.endMs ?? Infinity));
+    return { start: new Date(end.getTime() - window.minutes * 60000), end };
   }
 
   /** Load every replica and partition once. Scope projections never call the adapter. */
-  async loadSnapshot(instances: PartFlowScope[], minutes: number, onStep: (label: string, state: LoadStep['state'], ms?: number) => void = () => {}): Promise<FlowSnapshot> {
+  async loadSnapshot(instances: PartFlowScope[], window: FlowWindow, onStep: (label: string, state: LoadStep['state'], ms?: number) => void = () => {}): Promise<FlowSnapshot> {
     const errors: Record<string, string> = {};
     const read = async (names: string[], sql: Sql): Promise<Row[] | null> => {
       const began = performance.now();
@@ -57,7 +60,7 @@ export class PartFlowService {
     const began = performance.now();
     onStep('Server time', 'running');
     let start: Date, end: Date;
-    try { ({ start, end } = await this.interval(minutes)); onStep('Server time', 'done', performance.now() - began); }
+    try { ({ start, end } = await this.interval(window)); onStep('Server time', 'done', performance.now() - began); }
     catch (error) {
       onStep('Server time', 'error', performance.now() - began);
       return { start: new Date(), end: new Date(), events: null, parts: null, queries: null, metadata: null, errors: { 'Server time': message(error) } };
@@ -74,8 +77,8 @@ export class PartFlowService {
   }
 
   /** Every MergeTree table on the cluster over the interval. */
-  async loadTables(cluster: string | undefined, minutes: number): Promise<{ rows: TableRow[]; start: Date; end: Date }> {
-    const { start, end } = await this.interval(minutes);
+  async loadTables(cluster: string | undefined, window: FlowWindow): Promise<{ rows: TableRow[]; start: Date; end: Date }> {
+    const { start, end } = await this.interval(window);
     return { rows: mapTables(await this.adapter.executeQuery<Row>(tablesQuery(cluster, start, end))), start, end };
   }
 

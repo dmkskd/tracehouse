@@ -1,4 +1,4 @@
-import type { FlowData, FlowInstance, FlowScope, Limits, PartitionOption, PartsValue, PartFlowRow as Row, PartFlowScope as Scope, StorageGroup, TableRow, TableState, Transition } from '../../types/part-flow.js';
+import type { FlowData, FlowInstance, FlowScope, FlowWindow, Limits, PartitionOption, PartsValue, PartFlowRow as Row, PartFlowScope as Scope, StorageGroup, TableRow, TableState, Transition } from '../../types/part-flow.js';
 import { instanceKey } from './topology.js';
 
 /** Size groups: L0 (level 0), then by bytes. Index = group number in every query and series. */
@@ -148,6 +148,31 @@ export function lastMergeByGroup(transitions: Transition[] | null) {
 }
 
 /** Largest partition against parts_to_delay_insert: bad at the limit, warn from 70% of it. */
+/** Window presets, as ClickHouse intervals. */
+export const FLOW_WINDOWS = [
+  { label: '15 min', interval: '15 MINUTE', minutes: 15 },
+  { label: '1 hour', interval: '1 HOUR', minutes: 60 },
+  { label: '3 hours', interval: '3 HOUR', minutes: 180 },
+  { label: '24 hours', interval: '1 DAY', minutes: 1440 },
+] as const;
+export const DEFAULT_FLOW_WINDOW = '1 HOUR';
+/** Longest window: one snapshot is rebuilt second by second in the browser. */
+export const MAX_FLOW_MINUTES = 1440;
+
+/**
+ * The window of a time range value: a preset interval, or `CUSTOM:<start>,<end>` (ISO instants) of whole minutes, at
+ * most MAX_FLOW_MINUTES ending at its end. Anything else is the default window.
+ */
+export function flowWindow(range: string | null | undefined): FlowWindow {
+  const preset = FLOW_WINDOWS.find(w => w.interval === range);
+  if (preset) return { minutes: preset.minutes };
+  const [start, end] = range?.startsWith('CUSTOM:') ? range.slice(7).split(',').map(t => Date.parse(t)) : [];
+  if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+    return { minutes: Math.min(MAX_FLOW_MINUTES, Math.max(1, Math.round((end - start) / 60000))), endMs: end };
+  }
+  return { minutes: FLOW_WINDOWS.find(w => w.interval === DEFAULT_FLOW_WINDOW)!.minutes };
+}
+
 export type PartitionSort = 'parts' | 'delta' | 'newParts';
 /** Partitions by the chosen column, highest first; ties by partition_id. */
 export function sortPartitions(options: PartitionOption[], by: PartitionSort): PartitionOption[] {

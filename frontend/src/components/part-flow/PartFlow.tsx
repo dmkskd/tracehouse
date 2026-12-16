@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { Link, useLocation } from 'react-router-dom';
-import { GROUPS, flowColumns, groupMerges, instanceKey, limitsMatchHistory, logicalTables, num, selectInstances, selectLimitInstances, selectPeers, sharedHostPrefix, snapshotLoad, type FlowScope, type HostLoad, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
+import { DEFAULT_FLOW_WINDOW, GROUPS, flowColumns, flowWindow, groupMerges, instanceKey, limitsMatchHistory, logicalTables, num, selectInstances, selectLimitInstances, selectPeers, sharedHostPrefix, snapshotLoad, type FlowScope, type HostLoad, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
 import { useUrlState } from '../../hooks/useUrlState';
@@ -13,6 +13,7 @@ import { FlowScene, type BlockSelection } from './FlowScene';
 import { LoadBar, TablesOverview } from './TablesOverview';
 import { FlowLoading } from './FlowLoading';
 import { PartitionPicker } from './PartitionPicker';
+import { WindowPicker } from './WindowPicker';
 import { bytesLabel, columnTimeLabel, countLabel } from './format';
 import { mergeDetailUrl, mergesUrl } from './links';
 
@@ -20,10 +21,9 @@ const VALUES: [PartsValue, string, string][] = [['avg', 'Avg', 'time-weighted av
 /** Part flow coordinates in the Analytics URL, so a link back (or a shared link) reopens the same chart and block. */
 export const PART_FLOW_URL = defineShareSchema({
   pf_table: { type: 'string' }, pf_shard: { type: 'string' }, pf_replica: { type: 'string' }, pf_partition: { type: 'string' },
-  pf_minutes: { type: 'number' }, pf_value: { type: 'string' },
+  pf_range: { type: 'string' }, pf_value: { type: 'string' },
   pf_group: { type: 'number' }, pf_at: { type: 'number' },
 });
-const WINDOWS = [[15, '15 min'], [60, '1 hour'], [180, '3 hours'], [1440, '24 hours']] as const;
 const page = css`
   flex: 1; overflow: auto; min-height: 0; color: var(--text-primary); font-size: 13px;
   .pf-header { padding: 12px 16px 10px; border-bottom: 1px solid var(--border-primary); background: var(--bg-secondary); }
@@ -84,8 +84,11 @@ export default function PartFlow() {
   const tableKey = url.pf_table ?? null;
   const scope = useMemo<FlowScope>(() => ({ group: url.pf_shard ?? 'all', replica: url.pf_replica ?? null, partition: url.pf_partition ?? null }), [url.pf_shard, url.pf_replica, url.pf_partition]);
   const setScope = (next: FlowScope) => updateUrl({ pf_shard: next.group === 'all' ? undefined : next.group, pf_replica: next.replica ?? undefined, pf_partition: next.partition ?? undefined });
-  const minutes = WINDOWS.find(([m]) => m === url.pf_minutes)?.[0] ?? 60;
-  const setMinutes = (next: number) => updateUrl({ pf_minutes: next === 60 ? undefined : next });
+  // A preset ends at server time; a custom range ends at its end, at most 24 hours long.
+  const timeRange = url.pf_range ?? DEFAULT_FLOW_WINDOW;
+  const window = useMemo(() => flowWindow(timeRange), [timeRange]);
+  const minutes = window.minutes;
+  const setTimeRange = (next: string) => updateUrl({ pf_range: next === DEFAULT_FLOW_WINDOW ? undefined : next });
   const value = VALUES.find(([v]) => v === url.pf_value)?.[0] ?? 'avg';
   const setValue = (next: PartsValue) => updateUrl({ pf_value: next === 'avg' ? undefined : next });
   // Refresh reloads only the view on screen: the open table, or All tables.
@@ -100,14 +103,14 @@ export default function PartFlow() {
   // Distributed routing tables resolve to their MergeTree destination; list the MergeTree tables directly.
   const tables = useMemo(() => logicalTables((catalog?.value?.tables ?? []).filter(item => item.engine.includes('MergeTree'))), [catalog]);
   const logical = tables.find(item => item.key === tableKey) ?? null;
-  const overview = usePartFlowTables(service, cluster, minutes, tablesRevision);
+  const overview = usePartFlowTables(service, cluster, window, tablesRevision);
   const resolved = usePartFlowTopology(service, logical, catalog?.value ?? null, cluster);
   const groups = useMemo(() => resolved?.value?.groups ?? [], [resolved]);
   const instances = useMemo(() => selectInstances(groups, scope), [groups, scope]);
   const peers = useMemo(() => selectPeers(groups, instances), [groups, instances]);
   const limitsOn = useMemo(() => selectLimitInstances(scope, instances, peers), [scope, instances, peers]);
   // One snapshot of every replica and partition; shard, replica and partition choices project it without reloading.
-  const { flow, snapshot, loading, steps } = usePartFlow(service, groups, logical ? instances : [], peers, limitsOn, minutes, revision);
+  const { flow, snapshot, loading, steps } = usePartFlow(service, groups, logical ? instances : [], peers, limitsOn, window, revision);
   // Active parts and max active parts per partition of every replica and shard, for the scope buttons.
   const load = useMemo(() => snapshot ? snapshotLoad(snapshot, groups) : null, [snapshot, groups]);
   // Partitions of the counted replicas, with their activity in the window.
@@ -124,9 +127,9 @@ export default function PartFlow() {
   // A block's minute: the parts of its size group active in that minute; a legend size group: its active parts now.
   const minute = selected?.column ? { startMs: selected.column.startMs, endMs: selected.column.endMs + 60_000 } : null;
   const groupParts = useLargestParts(service, instances, minute ? null : selectedGroup, snapshot ? snapshot.end.getTime() : null);
-  // Parts of the block's minute, one page at a time; another block starts again at the first page.
+  // Parts of the block's minute, one page at a time; another block or scope starts again at the first page.
   const PAGE_SIZE = 20;
-  const pageKey = `${selectedGroup}-${minute?.startMs}`;
+  const pageKey = `${selectedGroup}-${minute?.startMs}-${instances.map(i => `${i.host}/${i.partition ?? ''}`).join(',')}`;
   const [paging, setPaging] = useState({ key: pageKey, page: 0 });
   const partsPage = paging.key === pageKey ? paging.page : 0;
   const groupPartsAt = useGroupPartsAt(service, instances, selectedGroup, minute, partsPage, PAGE_SIZE);
@@ -188,10 +191,8 @@ export default function PartFlow() {
       {logical && <div className="scope-box"><div className={segmentsStyle} role="group" aria-label="Active parts per minute">
         {VALUES.map(([key, label, hint]) => <button key={key} aria-pressed={value === key} title={hint} onClick={() => setValue(key)}>{label}</button>)}
       </div></div>}
-      <div className="scope-box" title={range ? `${range.start.toLocaleString()} → ${range.end.toLocaleTimeString()} · ends 15 s ago: part_log is written in batches` : undefined}>
-        <div className={segmentsStyle} role="group" aria-label="Window">
-          {WINDOWS.map(([value, label]) => <button key={value} aria-pressed={minutes === value} onClick={() => setMinutes(value)}>{label}</button>)}
-        </div>
+      <div className="scope-box" title={range ? `${range.start.toLocaleString()} → ${range.end.toLocaleTimeString()}${window.endMs === undefined ? ' · ends 15 s ago: part_log is written in batches' : ''}` : undefined}>
+        <WindowPicker value={timeRange} onChange={setTimeRange} />
         <span className="sep" />
         <div className={segmentsStyle}><button onClick={() => logical ? setRevision(value => value + 1) : setTablesRevision(value => value + 1)} disabled={logical ? loading : !overview} title="Refresh">↻</button></div>
       </div>

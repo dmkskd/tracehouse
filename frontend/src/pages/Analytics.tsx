@@ -516,6 +516,18 @@ export const Analytics: React.FC = () => {
             </button>
             <button onClick={() => setActiveTab('misc')} style={tabStyle(activeTab === 'misc')}>Queries</button>
             {experimentalEnabled && (
+              <button onClick={() => setActiveTab('partflow')} style={{ ...tabStyle(activeTab === 'partflow'), position: 'relative' }}>
+                Part flow
+                <span style={{
+                  position: 'absolute', top: -4, right: -2,
+                  fontSize: 7, fontWeight: 700, color: '#f0883e',
+                  background: 'var(--bg-secondary)', border: '1px solid rgba(240,136,62,0.3)',
+                  borderRadius: 3, padding: '0 3px', lineHeight: '12px',
+                  textTransform: 'uppercase', letterSpacing: '0.3px',
+                }}>exp</span>
+              </button>
+            )}
+            {experimentalEnabled && (
               <button onClick={() => setActiveTab('surfaces')} style={{ ...tabStyle(activeTab === 'surfaces'), position: 'relative' }}>
                 Surfaces
                 <span style={{
@@ -528,18 +540,6 @@ export const Analytics: React.FC = () => {
               </button>
             )}
             <button onClick={() => setActiveTab('tables')} style={tabStyle(activeTab === 'tables')}>Tables Efficiency</button>
-            {experimentalEnabled && (
-              <button onClick={() => setActiveTab('partflow')} style={{ ...tabStyle(activeTab === 'partflow'), position: 'relative' }}>
-                Part flow
-                <span style={{
-                  position: 'absolute', top: -4, right: -2,
-                  fontSize: 7, fontWeight: 700, color: '#f0883e',
-                  background: 'var(--bg-secondary)', border: '1px solid rgba(240,136,62,0.3)',
-                  borderRadius: 3, padding: '0 3px', lineHeight: '12px',
-                  textTransform: 'uppercase', letterSpacing: '0.3px',
-                }}>exp</span>
-              </button>
-            )}
           </div>
         </div>
 

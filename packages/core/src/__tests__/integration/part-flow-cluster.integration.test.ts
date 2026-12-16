@@ -65,7 +65,7 @@ describe('Part flow on a sharded, replicated cluster', { tags: ['cluster', 'merg
     groups = (await resolveTopology(adapter, logical, catalog, CLUSTER)).groups;
     all = groups.flatMap(g => g.instances);
     service = new PartFlowService(adapter);
-    snapshot = await service.loadSnapshot(all, 15);
+    snapshot = await service.loadSnapshot(all, { minutes: 15 });
   }, 240_000);
 
   afterAll(async () => { if (ctx) await stopAltinityCluster(ctx); }, 60_000);

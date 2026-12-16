@@ -83,7 +83,7 @@ LEFT JOIN (
   SELECT hostName() AS host, database, table, src AS name, count() AS failed, argMax(error, event_time) AS error_code,
     errorCodeToName(argMax(error, event_time)) AS error_name, argMax(substring(exception, 1, 500), event_time) AS exception
   FROM ${table('part_log', cluster)} ARRAY JOIN merged_from AS src
-  WHERE ${instancesIn(instances)} AND event_date >= toDate(${utcDateTimeLiteral(start)}) AND event_time >= ${utcDateTimeLiteral(start)} AND event_time < ${utcDateTimeLiteral(end)}
+  WHERE ${instancesIn(instances)} AND event_date >= toDate(${utcDateTimeLiteral(new Date(start.getTime() - 86400000))}) AND event_time >= ${utcDateTimeLiteral(start)} AND event_time < ${utcDateTimeLiteral(end)}
     AND event_type = 'MergeParts' AND error NOT IN (0, 236)
   GROUP BY host, database, table, name) AS f USING (host, database, table, name)
 WHERE born_at IS NOT NULL AND (is_alive = 1 OR died_at >= ${utcDateTimeLiteral(start)}) AND ${sizeGroup('part_level', 'part_bytes')} = ${Math.trunc(group)}

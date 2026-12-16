@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, firstConsistentMinute, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
+import { axisTicks, firstConsistentMinute, flowWindow, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
 import type { FlowData, StorageGroup } from '../../../types/part-flow.js';
 
 const instance = (host: string, replica?: string) => ({ host, database: 'app', table: 'events', uuid: host, engine: 'ReplicatedMergeTree', cluster: 'c', ...(replica ? { replica } : {}) });
@@ -108,5 +108,15 @@ describe('scope helpers', () => {
     const t = (from: number, to: number, merges: number, failed = 0) => ({ from, to, merges, failed, errorName: '', exception: '', firstFailedMs: null, lastMergeMs: null });
     const result = groupMerges([t(0, 1, 5), t(-1, 1, 2), t(1, 2, 3, 1)], 1);
     expect([result.into, result.from, result.failed.length]).toEqual([5, 3, 1]);
+  });
+});
+
+describe('flowWindow', () => {
+  it('reads presets, custom ranges capped at 24 hours, and falls back to 1 hour', () => {
+    expect(flowWindow('3 HOUR')).toEqual({ minutes: 180 });
+    expect(flowWindow('CUSTOM:2026-12-16T08:00:00.000Z,2026-12-16T09:30:00.000Z')).toEqual({ minutes: 90, endMs: Date.parse('2026-12-16T09:30:00.000Z') });
+    expect(flowWindow('CUSTOM:2026-12-10T00:00:00.000Z,2026-12-16T00:00:00.000Z')).toEqual({ minutes: 1440, endMs: Date.parse('2026-12-16T00:00:00.000Z') });
+    expect(flowWindow('CUSTOM:2026-12-16T09:00:00.000Z,2026-12-16T08:00:00.000Z')).toEqual({ minutes: 60 });
+    expect(flowWindow(undefined)).toEqual({ minutes: 60 });
   });
 });

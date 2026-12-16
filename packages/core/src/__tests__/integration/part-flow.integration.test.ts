@@ -32,7 +32,7 @@ describe.skipIf(!url)('Part flow snapshot on a live server', { tags: ['merge-eng
     const logical = logicalTables(catalog.tables).find(item => item.database === database && item.table === tableName);
     if (!logical) throw new Error(`${database}.${tableName} not found`);
     groups = (await resolveTopology(adapter, logical, catalog, cluster)).groups;
-    snapshot = await new PartFlowService(adapter).loadSnapshot(groups.flatMap(group => group.instances), 60);
+    snapshot = await new PartFlowService(adapter).loadSnapshot(groups.flatMap(group => group.instances), { minutes: 60 });
     expect(snapshot.errors).toEqual({});
     return snapshot;
   };

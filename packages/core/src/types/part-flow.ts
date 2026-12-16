@@ -16,6 +16,8 @@ export type FlowInstance = PartFlowScope & { partition?: string };
  * A partition narrows the retained part events and parts to that partition_id, in any shard or replica scope.
  * Query counts remain table-level because query_log has no partition_id.
  */
+/** A window of `minutes` ending at `endMs`, or at server time minus the part_log lag when `endMs` is unset. */
+export interface FlowWindow { minutes: number; endMs?: number }
 export interface FlowScope { group: 'all' | string; replica: string | null; partition?: string | null }
 
 /** Value of active parts shown per minute. */
