@@ -223,7 +223,10 @@ export function ObjectGraphView({ graph, lineageGraph = graph, hoverLineageGraph
     {graph.nodes.length > nodes.length && <p className="muted" style={{ margin: '0 0 4px' }}>{nodes.length} of {graph.nodes.length} objects shown</p>}
     {/* Zoom and the page's actions float over the graph's bottom-right corner and stay put while the graph scrolls. */}
     <div className="graph-frame" data-style={diagramStyle}>
-    <div className="graph" ref={scroller}><div style={{ width: (lanesWidth + 36) * zoom, height: geometry.height ? geometry.height * zoom : undefined }}><div className="lanes" data-database-layout={!!databases?.items.length || undefined} ref={root} style={{ width: lanesWidth, gridTemplateColumns: `repeat(${shown.length}, ${COLUMN_WIDTH}px)`, columnGap: COLUMN_GAP, transform: `scale(${zoom})`, transformOrigin: 'top left' }}>
+    {/* Layout zoom keeps sticky lane headers in the scroller's coordinate space.
+        A scale transform also scales their sticky offset, making headers drift
+        when zoom and vertical scrolling are combined (including focus modals). */}
+    <div className="graph" ref={scroller}><div style={{ width: (lanesWidth + 36) * zoom, height: geometry.height ? geometry.height * zoom : undefined }}><div className="lanes" data-database-layout={!!databases?.items.length || undefined} ref={root} style={{ width: lanesWidth, gridTemplateColumns: `repeat(${shown.length}, ${COLUMN_WIDTH}px)`, columnGap: COLUMN_GAP, zoom }}>
       <svg className="wire-layer" width={geometry.width + 36} height={geometry.height} aria-hidden="true">
         <defs><marker id={arrowId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#26948c" /></marker>
           <mask id={`${arrowId}-cards`} maskUnits="userSpaceOnUse" x={0} y={0} width={geometry.width + 36} height={geometry.height}>

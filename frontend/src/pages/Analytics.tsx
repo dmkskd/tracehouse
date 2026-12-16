@@ -29,7 +29,9 @@ import type { Query } from '../components/analytics/types';
 import type { TableOrderingKeyEfficiency, PatternSurfaceRow, QuerySeries, ResourceLanesData } from '@tracehouse/core';
 import { resolveCustomTimeRange } from '../utils/customTimeRange';
 
-type AnalyticsTab = 'tables' | 'misc' | 'dashboards' | 'surfaces';
+const PartFlow = React.lazy(() => import('../components/part-flow/PartFlow'));
+
+type AnalyticsTab = 'tables' | 'misc' | 'dashboards' | 'surfaces' | 'partflow';
 type SurfaceSubTab = 'resource' | 'pattern';
 
 const LOOKBACK_OPTIONS = [
@@ -67,6 +69,7 @@ export const Analytics: React.FC = () => {
     urlState.tab === 'misc' ? 'misc' :
     urlState.tab === 'tables' ? 'tables' :
     urlState.tab === 'surfaces' ? 'surfaces' :
+    urlState.tab === 'partflow' ? 'partflow' :
     'dashboards'
   );
   const setActiveTab = useCallback((tab: AnalyticsTab) => updateUrl({ tab, fromDashboard: undefined }, { push: true }), [updateUrl]);
@@ -152,10 +155,10 @@ export const Analytics: React.FC = () => {
   const resourceMaxLanes = urlState.surfaceLanes ?? 10;
   const setResourceMaxLanes = useCallback((lanes: number) => updateUrl({ surfaceLanes: lanes }), [updateUrl]);
 
-  // Reset to Tables tab if experimental is disabled while on Surfaces
+  // Return to dashboards when an experimental tab is disabled.
   useEffect(() => {
-    if (!experimentalEnabled && activeTab === 'surfaces') setActiveTab('dashboards');
-  }, [experimentalEnabled]);
+    if (!experimentalEnabled && (activeTab === 'surfaces' || activeTab === 'partflow')) setActiveTab('dashboards');
+  }, [experimentalEnabled, activeTab, setActiveTab]);
 
   const fromDashboardName = useMemo(() => {
     if (!urlState.fromDashboard) return null;
@@ -525,6 +528,18 @@ export const Analytics: React.FC = () => {
               </button>
             )}
             <button onClick={() => setActiveTab('tables')} style={tabStyle(activeTab === 'tables')}>Tables Efficiency</button>
+            {experimentalEnabled && (
+              <button onClick={() => setActiveTab('partflow')} style={{ ...tabStyle(activeTab === 'partflow'), position: 'relative' }}>
+                Part flow
+                <span style={{
+                  position: 'absolute', top: -4, right: -2,
+                  fontSize: 7, fontWeight: 700, color: '#f0883e',
+                  background: 'var(--bg-secondary)', border: '1px solid rgba(240,136,62,0.3)',
+                  borderRadius: 3, padding: '0 3px', lineHeight: '12px',
+                  textTransform: 'uppercase', letterSpacing: '0.3px',
+                }}>exp</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -741,6 +756,12 @@ export const Analytics: React.FC = () => {
             )}
           </div>
         </>
+      )}
+
+      {experimentalEnabled && activeTab === 'partflow' && (
+        <React.Suspense fallback={<div style={{ padding: 24 }}>Loading part flow…</div>}>
+          <PartFlow />
+        </React.Suspense>
       )}
 
       {/* ─── Dashboards tab content ─── */}

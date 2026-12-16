@@ -19,3 +19,4 @@ export * from './analytics.js';
 export * from './chart.js';
 export * from './replication-topology.js';
 export * from './resource-attribution.js';
+export * from './part-flow.js';

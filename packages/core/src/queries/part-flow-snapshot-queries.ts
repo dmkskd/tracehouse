@@ -1,0 +1,78 @@
+import { escapeValue, tagQuery, utcDateTimeLiteral } from './builder.js';
+import type { PartFlowScope } from '../types/part-flow.js';
+
+const q = (value: string) => `'${escapeValue(value)}'`;
+const day = 86400000;
+/** Explicit table predicates can be pushed down independently of the host filter. */
+function source(instances: PartFlowScope[]) {
+  if (!instances.length) throw new Error('Part flow snapshot needs table instances');
+  const cluster = instances[0].cluster;
+  if (instances.some(i => i.cluster !== cluster)) throw new Error('Part flow instances must share a discovery cluster');
+  const from = (name: string) => cluster ? `clusterAllReplicas(${q(cluster)}, system.${name})` : `system.${name}`;
+  const hosts = `hostName() IN (${[...new Set(instances.map(i => i.host))].map(q).join(', ')})`;
+  const tables = [...new Set(instances.map(i => `(database = ${q(i.database)} AND table = ${q(i.table)})`))].join(' OR ');
+  return { from, hosts, where: `${hosts} AND (${tables})` };
+}
+const tagged = (sql: string, operation: string) => tagQuery(sql, `TraceHouse:Analytics:partFlow:${operation}`);
+const since = (start: Date) => `event_date >= toDate(${utcDateTimeLiteral(new Date(start.getTime() - day))}) AND event_time > ${utcDateTimeLiteral(start)}`;
+
+/**
+ * Part events of every replica and partition of the table; scope changes never change this SQL. Kept:
+ * - every relevant event in the interval
+ * - successful merges and mutations in the day before it (fetched results' sources, merge cleanup vs drops)
+ * - creation events, up to eight days back, of the source parts of merges and mutations since an hour before the
+ *   interval (their size and which replica held them); other older events are not read
+ */
+export function snapshotEventsQuery(instances: PartFlowScope[], start: Date, end: Date) {
+  const { from, where } = source(instances);
+  const at = (ms: number) => utcDateTimeLiteral(new Date(ms));
+  const created = `error = 0 AND event_type IN ('NewPart', 'MergeParts', 'MutatePart', 'DownloadPart')`;
+  const t = start.getTime();
+  return tagged(`SELECT hostName() AS host, database, table, partition_id, part_name AS name,
+  toUnixTimestamp(event_time) * 1000 AS time_ms, toString(event_type) AS kind,
+  size_in_bytes AS bytes, rows, merged_from, error, errorCodeToName(toUInt32(error)) AS error_name,
+  if(error = 0, '', splitByString(' Stack trace', exception)[1]) AS exception
+FROM ${from('part_log')}
+WHERE ${where} AND event_date >= toDate(${at(t - 8 * day)}) AND event_time <= ${at(end.getTime())}
+  AND ((event_time > ${at(t)} AND ((${created}) OR (event_type = 'MergeParts' AND error NOT IN (0, 236)) OR (event_type = 'RemovePart' AND rows > 0)))
+    OR (event_time > ${at(t - day)} AND error = 0 AND event_type IN ('MergeParts', 'MutatePart'))
+    OR (${created} AND part_name GLOBAL IN (
+      SELECT arrayJoin(merged_from) FROM ${from('part_log')}
+      WHERE ${where} AND event_date >= toDate(${at(t - 3600000)}) AND event_time > ${at(t - 3600000)} AND event_time <= ${at(end.getTime())}
+        AND event_type IN ('MergeParts', 'MutatePart'))))`, 'snapshotEvents');
+}
+
+export function snapshotPartsQuery(instances: PartFlowScope[]) {
+  const { from, where } = source(instances);
+  return tagged(`SELECT hostName() AS host, database, table, partition_id, name, bytes_on_disk AS bytes, rows, level, active,
+  toUnixTimestamp(modification_time) * 1000 AS modified_ms, toUnixTimestamp(remove_time) * 1000 AS removed_ms
+FROM ${from('parts')} WHERE ${where}`, 'snapshotParts');
+}
+
+/** Lossless histogram for exact weighted p95 after selecting hosts. Query logs do not identify partitions. */
+export function snapshotQueriesQuery(instances: PartFlowScope[], start: Date, end: Date) {
+  const { from, hosts } = source(instances);
+  const reads = [...new Set(instances.map(i => `(hostName() = ${q(i.host)} AND has(tables, ${q(`${i.database}.${i.table}`)}))`))].join(' OR ');
+  const previous = new Date(start.getTime() - (end.getTime() - start.getTime()));
+  return tagged(`SELECT hostName() AS host, toUnixTimestamp(toStartOfMinute(event_time)) * 1000 AS minute_ms,
+  event_time > ${utcDateTimeLiteral(start)} AS current, query_kind AS kind, toString(type) AS status,
+  query_duration_ms AS duration, ProfileEvents['SelectedParts'] AS selected_parts,
+  mapContains(ProfileEvents, 'SelectedParts') AS has_selected_parts,
+  ProfileEvents['DelayedInserts'] AS delayed, ProfileEvents['RejectedInserts'] AS rejected, count() AS executions
+FROM ${from('query_log')} WHERE ${hosts} AND (${reads}) AND ${since(previous)} AND event_time <= ${utcDateTimeLiteral(end)}
+  AND ((query_kind = 'Select' AND type = 'QueryFinish') OR (query_kind = 'Insert' AND event_time > ${utcDateTimeLiteral(start)} AND type IN ('QueryFinish', 'ExceptionWhileProcessing')))
+GROUP BY host, minute_ms, current, kind, status, duration, selected_parts, has_selected_parts, delayed, rejected`, 'snapshotQueries');
+}
+
+export function snapshotMetadataQuery(instances: PartFlowScope[]) {
+  const { from, hosts, where } = source(instances);
+  const tables = [...new Set(instances.map(i => `(database = ${q(i.database)} AND name = ${q(i.table)})`))].join(' OR ');
+  // Preserve separate rows for every physical table and host; apply limits and pool selection locally.
+  const sections = [
+    ['tables', `SELECT hostName() AS host, database, name AS table, engine_full FROM ${from('tables')} WHERE ${hosts} AND (${tables})`],
+    ['settings', `SELECT hostName() AS host, name, value FROM ${from('merge_tree_settings')} WHERE ${hosts} AND name IN ('parts_to_delay_insert', 'parts_to_throw_insert')`],
+    ['metrics', `SELECT hostName() AS host, metric, value FROM ${from('metrics')} WHERE ${hosts} AND metric IN ('BackgroundMergesAndMutationsPoolTask', 'BackgroundMergesAndMutationsPoolSize')`],
+    ['merges', `SELECT hostName() AS host, database, table, partition_id FROM ${from('merges')} WHERE ${where}`],
+  ];
+  return tagged(sections.map(([section, sql]) => `SELECT '${section}' AS section, formatRowNoNewline('JSONEachRow', *) AS row FROM (${sql})`).join('\nUNION ALL\n'), 'snapshotMetadata');
+}
