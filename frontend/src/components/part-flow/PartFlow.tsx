@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react';
 import { css } from '@emotion/css';
-import { GROUPS, groupMerges, instanceKey, logicalTables, num, selectInstances, selectPeers, sharedHostPrefix, type FlowScope, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
+import { GROUPS, groupMerges, instanceKey, logicalTables, num, selectInstances, selectPeers, sharedHostPrefix, snapshotHostParts, snapshotPartitions, snapshotGroupParts, type FlowScope, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
-import { useMonitoringCapabilitiesStore } from '../../stores/monitoringCapabilitiesStore';
-import { useGroupParts, useHostParts, usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology, usePartitions } from '../../hooks/usePartFlow';
+import { usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology } from '../../hooks/usePartFlow';
 import { PermissionGate } from '../shared/PermissionGate';
 import { segmentsStyle } from '../timeline/TimeTravelSegments.styles';
 import { FlowScene } from './FlowScene';
@@ -29,6 +28,8 @@ const page = css`
   .finding { font-size: 15px; font-weight: 500; padding: 10px 14px; border-left: 4px solid #278d81; background: var(--bg-secondary); margin: 10px 0 12px; }
   .finding.warn { border-color: #a87525; } .finding.bad { border-color: #c64c59; }
   .canvas { border: 1px solid var(--border-primary); border-radius: 10px; background: var(--bg-secondary); box-shadow: 0 1px 3px rgba(0,0,0,.2); overflow-x: auto; padding: 12px 0 4px; }
+  .scope-summary { margin: -12px 0 8px; padding: 9px 20px; display: flex; gap: 18px; font-size: 12px; border-bottom: 1px solid var(--border-secondary); background: var(--bg-tertiary, var(--bg-card)); border-radius: 10px 10px 0 0; }
+  .scope-summary .k { color: var(--text-muted); margin-right: 6px; }
   .strip { display: flex; flex-wrap: wrap; gap: 10px 48px; padding: 14px 20px; border: 1px solid var(--border-primary); border-radius: 8px; margin-top: 12px; }
   .strip b { display: block; font-size: 24px; font-weight: 600; }
   .strip span { color: var(--text-muted); font-size: 12px; }
@@ -82,14 +83,10 @@ export default function PartFlow() {
   const instances = useMemo(() => selectInstances(groups, scope), [groups, scope]);
   const peers = useMemo(() => selectPeers(groups, instances), [groups, instances]);
   const limitsOn = useMemo(() => scope.replica ? instances : peers.flat(), [scope.replica, instances, peers]);
-  const allInstances = useMemo(() => groups.flatMap(group => group.instances), [groups]);
-  const hostParts = useHostParts(service, logical ? allInstances : [], revision);
-  // Partitions offered for the current shard / replica choice, on every replica whose limits apply.
-  const partitionScope = useMemo(() => limitsOn.map(instance => ({ ...instance, partition: undefined })), [limitsOn]);
-  const partitionList = usePartitions(service, logical ? partitionScope : [], revision);
-  const materialize = useMonitoringCapabilitiesStore(state => state.flags.hasMaterializedCte);
-  const { flow, loading, steps } = usePartFlow(service, logical ? instances : [], peers, limitsOn, minutes, revision, materialize);
-  const groupParts = useGroupParts(service, instances, selectedGroup, flow?.key ?? '');
+  const { flow, snapshot, loading, steps } = usePartFlow(service, groups, logical ? instances : [], peers, limitsOn, minutes, revision);
+  const hostParts = useMemo(() => snapshot ? { value: snapshotHostParts(snapshot) } : null, [snapshot]);
+  const partitionList = useMemo(() => snapshot ? { value: snapshotPartitions(snapshot, limitsOn), error: snapshot.errors['Active parts'] ?? null } : null, [snapshot, limitsOn]);
+  const groupParts = useMemo(() => snapshot && selectedGroup !== null ? { value: snapshotGroupParts(snapshot, instances, selectedGroup), error: snapshot.errors['Active parts'] ?? null } : null, [snapshot, instances, selectedGroup]);
   const focusedGroup = groups.find(group => group.key === scope.group);
 
   const step = (label: string, detail: string, done: boolean, failed = false): LoadStep => ({ label, detail, state: failed ? 'error' : done ? 'done' : 'running', ms: null });
@@ -100,6 +97,14 @@ export default function PartFlow() {
         ...steps.map(item => resolved ? item : { ...item, state: 'pending' as const })] : null);
   const hosts = instances.map(instance => instance.host).join(', ');
   const scopeHint = `${hosts} · ${scope.partition ? `partition_id ${scope.partition}` : 'all partitions'}`;
+  const scopeItems: [string, string, boolean?][] = [
+    ...(scope.group === 'all'
+      ? [['Shards', String(groups.length)], ['Replica', 'one per shard']] as [string, string][]
+      : [['Shard', instances[0]?.shard !== undefined ? String(instances[0].shard) : (focusedGroup?.label ?? '')], ['Replica', instances[0]?.host ?? '', true]] as [string, string, boolean][]),
+    ['partition_id', scope.partition ?? 'all', !!scope.partition],
+  ];
+  const limitAppliesToHistory = instances.length === 1 && !!scope.partition && flow?.data.limits?.host === instances[0].host;
+
   const range = logical ? flow : overview?.value ?? null;
   // Replica names without the prefix all hosts share; the full name is in the hover.
   const prefix = sharedHostPrefix(groups.flatMap(group => group.instances.map(instance => instance.host)));
@@ -160,7 +165,12 @@ export default function PartFlow() {
 
     {logical && flow && <>
       {Object.entries(flow.data.errors).map(([name, error]) => <details key={name} className="err"><summary>{name} unavailable</summary>{error}</details>)}
-      <div className="canvas"><FlowScene flow={flow} value={value} selectedGroup={selectedGroup} onSelectGroup={setSelectedGroup} partition={scope.partition} scopeHint={scopeHint} /></div>
+      <div className="canvas">
+        <div className="scope-summary" aria-label="Chart scope" title={`Counted: ${hosts}\nInsert limits: per partition, every replica of the shards${scope.replica ? ' (selected replica only)' : ''}\nFailed merges, INSERT, SELECT: every replica of the shards`}>
+          {scopeItems.map(([key, text, mono]) => <span key={key}><span className="k">{key}</span><span className={mono ? 'mono' : undefined}>{text}</span></span>)}
+        </div>
+        <FlowScene flow={flow} value={value} selectedGroup={selectedGroup} onSelectGroup={setSelectedGroup} partition={scope.partition} scopeHint={scopeHint} limitAppliesToHistory={limitAppliesToHistory} />
+      </div>
       {selectedGroup !== null && (() => { const merges = groupMerges(flow.data.transitions, selectedGroup); return <section className="detail" aria-label={`${GROUPS[selectedGroup]} details`}>
         <h3>{GROUPS[selectedGroup]} · details</h3>
         <div className="strip" style={{ marginTop: 0, border: 'none', padding: '0 0 10px' }}>

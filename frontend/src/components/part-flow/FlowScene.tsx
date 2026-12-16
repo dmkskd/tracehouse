@@ -10,7 +10,7 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-dig
 /** Rate with a sign; zero has none. */
 const signedRate = (value: number | null, sign: '+' | '−') => value === null || value === 0 ? rate(value) : `${sign}${rate(value)}`;
 
-interface Props { flow: LoadedFlow; value: PartsValue; selectedGroup: number | null; onSelectGroup: (group: number | null) => void; partition?: string | null; scopeHint: string }
+interface Props { flow: LoadedFlow; value: PartsValue; selectedGroup: number | null; onSelectGroup: (group: number | null) => void; partition?: string | null; scopeHint: string; limitAppliesToHistory?: boolean }
 
 function T({ x, y, children, size = 12, weight = 400, fill = TEXT, anchor = 'start', style }: { x: number; y: number; children: ReactNode; size?: number; weight?: number; fill?: string; anchor?: 'start' | 'middle' | 'end'; style?: CSSProperties }) {
   return <text x={x} y={y} fontSize={size} fontWeight={weight} fill={fill} textAnchor={anchor} style={style}>{children}</text>;
@@ -29,7 +29,7 @@ function LaneTitle({ x, y, name, unit, colour, hint }: { x: number; y: number; n
 /** Approximate text width in px at a font size, for laying out inline legends. */
 const textWidth = (text: string, size: number) => text.length * size * .58;
 
-export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition, scopeHint }: Props) {
+export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition, scopeHint, limitAppliesToHistory = false }: Props) {
   const id = useId().replace(/:/g, '');
   const [hover, setHover] = useState<number | null>(null);
   const [limitsOpen, setLimitsOpen] = useState(false);
@@ -59,7 +59,7 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
   // Blocks: one block = k active parts. With one partition the dashed insert limits are drawn when within reach.
   const totals = cols.map(c => c.groups ? c.groups.reduce((a, b) => a + b, 0) : 0);
   const peak = Math.max(1, ...totals);
-  const showLimits = !!(partition && limits && peak >= limits.delay * .4);
+  const showLimits = !!(limitAppliesToHistory && partition && limits && peak >= limits.delay * .4);
   const top = Math.max(peak * 1.05, showLimits && limits ? limits.delay * 1.1 : 0);
   // Blocks resize to fill the height: few parts give tall blocks (up to 10 px), many give 5 px blocks of k parts each.
   const k = Math.max(1, Math.ceil(top / Math.floor(ah / 5))), blockH = Math.min(10, ah / Math.max(1, Math.ceil(top / k)));
@@ -118,14 +118,19 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
         stacked += blocks;
         if (!blocks) return null;
         const dim = selectedGroup !== null && selectedGroup !== g;
+        // Failure attempts use the same block count scale; they are not individual active parts.
+        const failedBlocks = Math.min(blocks, Math.ceil(c.failedGroups[g] / k));
         return <g key={g} opacity={dim ? .3 : 1}>
           {/* One bar per size group; faint lines mark each block; a gap separates groups. */}
           <rect x={colX(i) + 1} y={ay + ah - (base + blocks) * blockH + 1.5} width={bw} height={blocks * blockH - 1.5} rx={2} fill={COLOURS[g]} />
+          {failedBlocks > 0 && <rect x={colX(i) + 1} y={ay + ah - (base + blocks) * blockH + 1.5} width={bw} height={failedBlocks * blockH - 1.5} rx={2} fill={RED} data-failed-blocks={failedBlocks}>
+            <title>{`${countLabel(c.failedGroups[g])} failed merge attempts with largest source in ${GROUPS[g]}; ${failedBlocks} red blocks, up to ${countLabel(k)} attempts per block, capped at the displayed group height. Active-part count unchanged.`}</title>
+          </rect>}
           {Array.from({ length: blocks - 1 }, (_, b) => { const y = ay + ah - (base + b + 1) * blockH; return <line key={b} x1={colX(i) + 1} x2={colX(i) + 1 + bw} y1={y} y2={y} stroke="#fff" strokeOpacity={.35} />; })}
-          {c.failedGroups[g] > 0 && <rect x={colX(i) + .5} y={ay + ah - (base + blocks) * blockH} width={bw + 1} height={blocks * blockH} fill="none" stroke={RED} strokeWidth={1.5}><title>{`${countLabel(c.failedGroups[g])} failed merges of ${GROUPS[g]} parts`}</title></rect>}
         </g>;
       })}</g>;
     })}
+    {cols.some(c => c.failedGroups.some(count => count > 0)) && <T x={cx + cw} y={ay + ah + 13} size={9.5} fill={RED} anchor="end">{`Red blocks: failed merge attempts · up to ${countLabel(k)} per block`}</T>}
     {unknown > 0 && <g><rect x={cx} y={ay} width={colX(unknown) - cx} height={ah} fill="var(--bg-secondary)" opacity={.8} />
       <T x={cx + 8} y={ay + ah / 2} size={10} fill={MUTED}><title>Parts removed without a logged event</title>{`unknown before ${clock(cols[unknown].startMs)}`}</T></g>}
     {!data.history && <T x={cx + cw / 2} y={ay + ah / 2} anchor="middle" fill={MUTED}>Active-part history unavailable</T>}
@@ -190,7 +195,7 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
     {/* Insert limits: a chip at the right of the ACTIVE PARTS title row; hover for both limits on a linear gauge. */}
     {limits && (() => {
       const state = { bad: RED, warn: AMBER, ok: TEAL }[limitState(limits.total, limits.delay)];
-      const w = 150, x = cx + cw - w, y = at - 14;
+      const w = 192, x = cx + cw - w, y = at - 14;
       const pw = 300, px = cx + cw - pw, py = y + 26, gx = px + 16, gw = pw - 32, gy = py + 58;
       const lx = (v: number) => gx + Math.min(1, v / limits.throw) * gw;
       const rows = [
@@ -201,10 +206,10 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
       return <g onMouseEnter={() => setLimitsOpen(true)} onMouseLeave={() => setLimitsOpen(false)} style={{ cursor: 'default' }}>
         <rect x={x} y={y} width={w} height={20} rx={10} fill="var(--bg-secondary)" stroke={LINE} />
         <circle cx={x + 12} cy={y + 10} r={3.5} fill={state} />
-        <T x={x + 21} y={y + 14} size={10.5}><tspan fontWeight={700}>{countLabel(limits.total)}</tspan>{` / ${countLabel(limits.delay)} delay limit`}</T>
+        <T x={x + 21} y={y + 14} size={10.5}><tspan fontWeight={700}>{countLabel(limits.total)}</tspan>{` / ${countLabel(limits.delay)} · largest partition`}</T>
         {limitsOpen && <g>
           <rect x={px} y={py} width={pw} height={142} rx={8} fill="var(--bg-secondary)" stroke={LINE} style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.18))' }} />
-          <T x={px + 16} y={py + 20} size={11} weight={700}><title>Limits apply per partition on each replica</title>Insert limits</T>
+          <T x={px + 16} y={py + 20} size={11} weight={700}><title>Limits apply per partition on each replica</title>Per-partition limits</T>
           <T x={px + pw - 16} y={py + 20} size={10} fill={MUTED} anchor="end"><title>{limits.host}</title>{`partition_id ${limits.partition} · ${limits.host.split('-').slice(-3).join('-')}`}</T>
           {/* Linear, 0 to parts_to_throw_insert: the gap to the limits at true scale. */}
           <rect x={gx} y={gy - 4} width={gw} height={8} rx={4} fill="var(--bg-tertiary, #eceef2)" />
@@ -231,7 +236,10 @@ export function FlowScene({ flow, value, selectedGroup, onSelectGroup, partition
         { label: 'new parts /min', value: signedRate(hovered.newParts, '+'), chip: NEW },
         { label: 'merged parts /min', value: signedRate(hovered.merged, '−'), chip: MERGED },
         ...(net !== null ? [{ label: 'net /min', value: signedRate(Math.abs(net), net >= 0 ? '+' : '−'), bold: true }] : []),
-        ...(hovered.failed ? [{ label: 'failed merges', value: countLabel(hovered.failed), colour: RED }] : []),
+        ...(hovered.failed ? [{ label: 'failed merges', value: countLabel(hovered.failed), colour: RED, bold: true },
+          ...hovered.failedGroups.flatMap((count, g) => count > 0 ? [{ label: `  ${GROUPS[g]}`, value: countLabel(count), colour: RED }] : []),
+          ...(hovered.failed > hovered.failedGroups.reduce((a, b) => a + b, 0) ? [{ label: '  size unknown', value: countLabel(hovered.failed - hovered.failedGroups.reduce((a, b) => a + b, 0)), colour: RED }] : []),
+        ] : []),
         ...(hovered.rejected ? [{ label: 'RejectedInserts', value: countLabel(hovered.rejected), colour: RED }] : hovered.delayed ? [{ label: 'DelayedInserts', value: countLabel(hovered.delayed), colour: AMBER }] : []),
         'rule',
         { label: 'SELECT p95 parts read', value: hovered.p95Parts !== null ? countLabel(Math.round(hovered.p95Parts)) : '—', chip: PURPLE },

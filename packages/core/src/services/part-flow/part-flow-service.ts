@@ -1,3 +1,5 @@
+import { snapshotEventsQuery, snapshotPartsQuery, snapshotQueriesQuery, snapshotMetadataQuery } from '../../queries/part-flow-snapshot-queries.js';
+import type { FlowSnapshot } from './snapshot.js';
 import type { IClickHouseAdapter } from '../../adapters/types.js';
 import {
   currentQuery, groupPartsQuery, historyQuery, hostPartsQuery, insertsQuery, levelsQuery, limitsQuery, mergeStateQuery,
@@ -53,6 +55,40 @@ export class PartFlowService {
     const [clock] = await this.adapter.executeQuery<Row>(serverNowQuery());
     const end = new Date(num(clock.now_ms));
     return { start: new Date(end.getTime() - minutes * 60000), end };
+  }
+
+  /** Load every replica and partition once. Scope projections never call the adapter. */
+  async loadSnapshot(instances: PartFlowScope[], minutes: number, onStep: (label: string, state: LoadStep['state'], ms?: number) => void = () => {}): Promise<FlowSnapshot> {
+    const errors: Record<string, string> = {};
+    const read = async (names: string[], sql: Sql): Promise<Row[] | null> => {
+      const began = performance.now();
+      names.forEach(name => onStep(name, 'running'));
+      try {
+        const rows = await this.adapter.executeQuery<Row>(sql);
+        names.forEach(name => onStep(name, 'done', performance.now() - began));
+        return rows;
+      } catch (error) {
+        names.forEach(name => { errors[name] = message(error); onStep(name, 'error', performance.now() - began); });
+        return null;
+      }
+    };
+    const began = performance.now();
+    onStep('Server time', 'running');
+    let start: Date, end: Date;
+    try { ({ start, end } = await this.interval(minutes)); onStep('Server time', 'done', performance.now() - began); }
+    catch (error) {
+      onStep('Server time', 'error', performance.now() - began);
+      return { start: new Date(), end: new Date(), events: null, parts: null, queries: null, metadata: null, errors: { 'Server time': message(error) } };
+    }
+    const [events, parts, queries, metadataRows] = await Promise.all([
+      read(['Active parts history', 'Part log rates', 'Merges between groups'], snapshotEventsQuery(instances, start, end)),
+      read(['Active parts', 'Levels'], snapshotPartsQuery(instances)),
+      read(['Inserts', 'SELECT per minute', 'SELECT, previous interval'], snapshotQueriesQuery(instances, start, end)),
+      read(['Limits', 'Merge state'], snapshotMetadataQuery(instances)),
+    ]);
+    const metadata: FlowSnapshot['metadata'] = metadataRows ? { tables: [], settings: [], metrics: [], merges: [] } : null;
+    if (metadata) for (const row of metadataRows!) metadata[String(row.section) as keyof typeof metadata].push(JSON.parse(String(row.row)) as Row);
+    return { start, end, events, parts, queries, metadata, errors };
   }
 
   /** Every read of one table's flow. Failed reads leave their part null and their message in `errors`; `onStep` reports progress. */

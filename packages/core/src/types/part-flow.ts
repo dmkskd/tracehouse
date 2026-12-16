@@ -13,7 +13,8 @@ export interface PartFlowTopology { logical: LogicalTable; groups: StorageGroup[
 export type FlowInstance = PartFlowScope & { partition?: string };
 /**
  * 'all' = one replica per storage group (replicas hold copies); otherwise one group, on the chosen replica.
- * A partition narrows every part_log / system.parts read to that partition_id, in any shard or replica scope.
+ * A partition narrows the retained part events and parts to that partition_id, in any shard or replica scope.
+ * Query counts remain table-level because query_log has no partition_id.
  */
 export interface FlowScope { group: 'all' | string; replica: string | null; partition?: string | null }
 
