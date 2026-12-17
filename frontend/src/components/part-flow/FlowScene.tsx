@@ -330,6 +330,11 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
       type Row = { label: string; value: string; chip?: string; split?: [string, string]; colour?: string; bold?: boolean; sub?: boolean } | 'rule';
       const net = hovered.newParts !== null && hovered.merged !== null ? hovered.newParts - hovered.merged : null;
       const rows: Row[] = [
+        // Lane order: INSERT first, with DelayedInserts and RejectedInserts under it.
+        { label: 'INSERT queries /min', value: rate(hovered.insertQueries), chip: NEW },
+        ...(hovered.delayed ? [{ label: 'DelayedInserts', value: countLabel(hovered.delayed), colour: AMBER, sub: true }] : []),
+        ...(hovered.rejected ? [{ label: 'RejectedInserts', value: countLabel(hovered.rejected), colour: RED, sub: true }] : []),
+        'rule',
         ...(groups ? [0, 1, 2, 3, 4, 5].filter(g => groups[g] > 0).map(g => ({ label: GROUPS[g], value: countLabel(groups[g]), chip: COLOURS[g] })) : [{ label: 'active parts unknown', value: '' }]),
         'rule',
         { label: 'new parts /min', value: signedRate(hovered.newParts, '+'), chip: NEW },
@@ -339,13 +344,12 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
           ...hovered.failedGroups.flatMap((count, g) => count > 0 ? [{ label: GROUPS[g], value: countLabel(count), colour: RED, sub: true }] : []),
           ...(hovered.failed > hovered.failedGroups.reduce((a, b) => a + b, 0) ? [{ label: 'size unknown', value: countLabel(hovered.failed - hovered.failedGroups.reduce((a, b) => a + b, 0)), colour: RED, sub: true }] : []),
         ] : []),
-        ...(hovered.rejected ? [{ label: 'RejectedInserts', value: countLabel(hovered.rejected), colour: RED }] : hovered.delayed ? [{ label: 'DelayedInserts', value: countLabel(hovered.delayed), colour: AMBER }] : []),
         'rule',
         { label: 'SELECT p95 parts read', value: hovered.p95Parts !== null ? countLabel(Math.round(hovered.p95Parts)) : '—', chip: PURPLE },
       ];
       // Header: time on the left, total on the right; the box widens to fit both (bold 12 px runs wider than the estimate).
       const title = `${timeLabel(hovered)}${shown === pinned ? ' · pinned' : ''}`, total = groups ? `${countLabel(groups.reduce((a, b) => a + b, 0))} ${value} active parts` : '';
-      const w = Math.max(220, Math.ceil((textWidth(title, 12) + textWidth(total, 12)) * 1.15) + 40), lineH = 16, h = 44 + rows.reduce((t, r) => t + (r === 'rule' ? 9 : lineH), 0);
+      const w = Math.max(220, Math.ceil((textWidth(title, 12) + textWidth(total, 12)) * 1.15) + 40), lineH = 16, h = 44 + rows.reduce((t, r) => t + (r === 'rule' ? 12 : lineH), 0);
       const bx = hx + w + 14 > cx + cw ? hx - w - 10 : hx + 10, by0 = I0 + 6;
       let y = by0 + 42;
       return <g pointerEvents="none">
@@ -355,7 +359,8 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         <T x={bx + w - 12} y={by0 + 20} size={12} weight={700} anchor="end">{total}</T>
         <line x1={bx + 12} x2={bx + w - 12} y1={by0 + 28} y2={by0 + 28} stroke={LINE} />
         {rows.map((r, i) => {
-          if (r === 'rule') { y += 9; return <line key={i} x1={bx + 12} x2={bx + w - 12} y1={y - 12} y2={y - 12} stroke={LINE} strokeDasharray="2 3" />; }
+          // Separator nearer the row above: more space between it and the row below.
+          if (r === 'rule') { y += 12; return <line key={i} x1={bx + 12} x2={bx + w - 12} y1={y - 18} y2={y - 18} stroke={LINE} strokeDasharray="2 3" />; }
           const at = y; y += lineH;
           return <g key={i}>
             {r.chip && <rect x={bx + 12} y={at - 8} width={8} height={8} rx={2} fill={r.chip} />}
