@@ -207,10 +207,26 @@ export function windowGroupChange(cols: FlowColumn[]): number[] | null {
   return last.map((v, g) => v - first[g]);
 }
 
-export type PartitionSort = 'parts' | 'delta' | 'newParts';
-/** Partitions by the chosen column, highest first; ties by partition_id. */
-export function sortPartitions(options: PartitionOption[], by: PartitionSort): PartitionOption[] {
-  return [...options].sort((a, b) => b[by] - a[by] || a.partition.localeCompare(b.partition));
+/** Partition picker filters, combined: a NewPart in the window, failed merges, the latest NewPart at most `withinMinutes` before `endMs`. */
+export interface PartitionFilter { written?: boolean; failed?: boolean; withinMinutes?: number | null }
+export function filterPartitions(options: PartitionOption[], filter: PartitionFilter, endMs: number | null): PartitionOption[] {
+  return options.filter(o => (!filter.written || o.lastNewPartMs !== null) && (!filter.failed || o.failed > 0)
+    && (filter.withinMinutes == null || (endMs !== null && o.lastNewPartMs !== null && endMs - o.lastNewPartMs <= filter.withinMinutes * 60_000)));
+}
+
+export type PartitionSort = 'partition' | 'parts' | 'delta' | 'newParts' | 'lastNewPart' | 'failed';
+/**
+ * Partitions by the chosen column: descending (highest, latest first) or ascending; partition_id by its text. Partitions
+ * without a NewPart in the window go last either way. Ties by partition_id.
+ */
+export function sortPartitions(options: PartitionOption[], by: PartitionSort, descending = by !== 'partition'): PartitionOption[] {
+  const sign = descending ? -1 : 1;
+  const compare = (a: PartitionOption, b: PartitionOption) => {
+    if (by === 'partition') return sign * a.partition.localeCompare(b.partition);
+    if (by === 'lastNewPart') return a.lastNewPartMs === b.lastNewPartMs ? 0 : a.lastNewPartMs === null ? 1 : b.lastNewPartMs === null ? -1 : sign * (a.lastNewPartMs - b.lastNewPartMs);
+    return sign * (a[by] - b[by]);
+  };
+  return [...options].sort((a, b) => compare(a, b) || a.partition.localeCompare(b.partition));
 }
 
 export function limitState(parts: number, delay: number): TableState {

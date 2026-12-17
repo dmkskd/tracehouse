@@ -57,6 +57,7 @@ export interface LoadStep { label: string; detail: string; state: 'pending' | 'r
 export type TableState = 'bad' | 'warn' | 'ok';
 export interface TableRow { database: string; table: string; maxParts: number; host: string; partition: string; delay: number; throw: number; newParts: number; mergedParts: number; newSeries: number[]; mergedSeries: number[]; failedMerges: number; delayedInserts: number; state: TableState }
 /** A partition on one replica: active parts now, Δ active parts over the interval, NewPart and failed MergeParts in it, parts_to_delay_insert. */
-export interface PartitionOption { partition: string; host: string; parts: number; delta: number; newParts: number; failed: number; delay: number }
+/** lastNewPartMs: latest NewPart in the window, null without one. */
+export interface PartitionOption { partition: string; host: string; parts: number; delta: number; newParts: number; lastNewPartMs: number | null; failed: number; delay: number }
 /** Active parts of a replica, and its max active parts per partition against the limits. */
 export interface HostLoad { host: string; parts: number; maxParts: number; partition: string; delay: number; throw: number }

@@ -180,7 +180,7 @@ export default function PartFlow() {
       const replicas = scope.group === 'all' ? groups.flatMap(group => group.instances) : focusedGroup?.instances ?? [];
       const pickReplica = (instance: PartFlowScope) => { const group = groups.find(item => item.instances.some(other => instanceKey(other) === instanceKey(instance))); if (group) setScope({ group: group.key, replica: instanceKey(instance), partition: scope.partition }); };
       const options = partitionList?.value ?? [];
-      const shown = scope.partition && !options.some(p => p.partition === scope.partition) ? [...options, { partition: scope.partition, parts: 0, host: '', delta: 0, newParts: 0, failed: 0, delay: 0 }] : options;
+      const shown = scope.partition && !options.some(p => p.partition === scope.partition) ? [...options, { partition: scope.partition, parts: 0, host: '', delta: 0, newParts: 0, lastNewPartMs: null, failed: 0, delay: 0 }] : options;
       return <div className="scope-box">
         {groups.length > 1 && <div className={segmentsStyle} role="group" aria-label="Shard">
           <button aria-pressed={scope.group === 'all'} title="one replica per shard" onClick={() => setScope({ group: 'all', replica: null, partition: scope.partition })}>All shards</button>
@@ -190,7 +190,7 @@ export default function PartFlow() {
           {replicas.map(instance => <button key={instanceKey(instance)} aria-pressed={counted.has(instanceKey(instance))} className="loaded" title={`${instance.host}${load?.hosts.get(instance.host) ? ` · ${hint(load.hosts.get(instance.host))}` : ''}${counted.has(instanceKey(instance)) ? ' · counted' : ''}`} onClick={() => pickReplica(instance)}><span>{instance.host.slice(prefix.length) || instance.host}</span>{bar(load?.hosts.get(instance.host))}</button>)}
         </div></>}
         {partitionList?.error && <><span className="sep" /><span className="err" title={partitionList.error}>partitions: query failed</span></>}
-        {shown.length > 0 && <><span className="sep" /><PartitionPicker options={shown} value={scope.partition ?? null} minutes={minutes} onChange={partition => setScope({ ...scope, partition })} /></>}
+        {shown.length > 0 && <><span className="sep" /><PartitionPicker options={shown} value={scope.partition ?? null} minutes={minutes} endMs={flow?.end.getTime() ?? null} onChange={partition => setScope({ ...scope, partition })} /></>}
       </div>;
   })() : null;
   const openTable = (key: string | null) => updateUrl({ pf_table: key ?? undefined, pf_shard: undefined, pf_replica: undefined, pf_partition: undefined, pf_group: undefined, pf_at: undefined }, { push: true });

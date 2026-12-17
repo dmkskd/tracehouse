@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, firstConsistentMinute, flowWindow, groupChanges, trend, windowGroupChange, zoomRange, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
+import { axisTicks, firstConsistentMinute, flowWindow, filterPartitions, groupChanges, sortPartitions, trend, windowGroupChange, zoomRange, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
 import type { FlowData, StorageGroup } from '../../../types/part-flow.js';
 
 const instance = (host: string, replica?: string) => ({ host, database: 'app', table: 'events', uuid: host, engine: 'ReplicatedMergeTree', cluster: 'c', ...(replica ? { replica } : {}) });
@@ -118,6 +118,28 @@ describe('flowWindow', () => {
     expect(flowWindow('CUSTOM:2026-12-10T00:00:00.000Z,2026-12-16T00:00:00.000Z')).toEqual({ minutes: 1440, endMs: Date.parse('2026-12-16T00:00:00.000Z') });
     expect(flowWindow('CUSTOM:2026-12-16T09:00:00.000Z,2026-12-16T08:00:00.000Z')).toEqual({ minutes: 60 });
     expect(flowWindow(undefined)).toEqual({ minutes: 60 });
+  });
+});
+
+describe('sortPartitions', () => {
+  const option = (partition: string, parts: number, lastNewPartMs: number | null) => ({ partition, host: 'a', parts, delta: 0, newParts: 0, lastNewPartMs, failed: 0, delay: 1000 });
+  const options = [option('b', 5, 100), option('a', 9, null), option('c', 5, 300)];
+  it('sorts by a column either way, ties and partitions without a NewPart last', () => {
+    expect(sortPartitions(options, 'parts').map(o => o.partition)).toEqual(['a', 'b', 'c']);
+    expect(sortPartitions(options, 'parts', false).map(o => o.partition)).toEqual(['b', 'c', 'a']);
+    expect(sortPartitions(options, 'lastNewPart').map(o => o.partition)).toEqual(['c', 'b', 'a']);
+    expect(sortPartitions(options, 'lastNewPart', false).map(o => o.partition)).toEqual(['b', 'c', 'a']);
+    expect(sortPartitions(options, 'partition').map(o => o.partition)).toEqual(['a', 'b', 'c']);
+  });
+  it('filters by NewPart in the window, failed merges and the latest NewPart, combined', () => {
+    // At 10 minutes: b wrote at 0 (10 minutes ago), c at 7 and d at 8 minutes (within 5 minutes); a never.
+    const min = 60_000, withFailed = [option('a', 9, null), option('b', 5, 0), option('c', 5, 7 * min), { ...option('d', 1, 8 * min), failed: 2 }];
+    const names = (filter: Parameters<typeof filterPartitions>[1]) => filterPartitions(withFailed, filter, 10 * min).map(o => o.partition);
+    expect(names({ written: true })).toEqual(['b', 'c', 'd']);
+    expect(names({ failed: true })).toEqual(['d']);
+    expect(names({ withinMinutes: 5 })).toEqual(['c', 'd']);
+    expect(names({ withinMinutes: 5, failed: true })).toEqual(['d']);
+    expect(filterPartitions(withFailed, { withinMinutes: 5 }, null)).toEqual([]);
   });
 });
 

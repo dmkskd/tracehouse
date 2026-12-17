@@ -148,7 +148,7 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
     const key = id(r.host, r.partition_id);
     let item = stats.get(key);
     if (!item) {
-      item = { host: String(r.host), partition: String(r.partition_id), parts: 0, delta: 0, newParts: 0, failed: 0, delay: limitOf(snapshot.metadata, r, 'parts_to_delay_insert') };
+      item = { host: String(r.host), partition: String(r.partition_id), parts: 0, delta: 0, newParts: 0, lastNewPartMs: null, failed: 0, delay: limitOf(snapshot.metadata, r, 'parts_to_delay_insert') };
       stats.set(key, item);
     }
     return item;
@@ -184,7 +184,7 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
     const here = inPartition(e), r = here ? slot : undefined;
     if (success && created.has(String(e.kind))) {
       if (num(e.rows) > 0) life(e, e.name, group(level(e.name, e.partition_id), num(e.bytes)), 'born');
-      if (e.kind === 'NewPart' && num(e.rows) > 0) { stat(e).newParts++; if (r) r.newParts++; }
+      if (e.kind === 'NewPart' && num(e.rows) > 0) { const item = stat(e); item.newParts++; item.lastNewPartMs = Math.max(item.lastNewPartMs ?? 0, num(e.time_ms)); if (r) r.newParts++; }
       const fetched = e.kind === 'DownloadPart', replacement = fetched ? ran.get(shardKey(e)) : replaces(e) ? e : undefined;
       if (fetched && !replacement && num(e.rows) > 0 && r) r.downloaded++;
       if (replacement) {

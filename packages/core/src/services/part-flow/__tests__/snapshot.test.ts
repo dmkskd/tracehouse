@@ -57,8 +57,8 @@ describe('Part flow snapshot projections', () => {
     // Limits look at every replica of the shard: b holds more parts of p than a.
     expect(data.limits).toMatchObject({ host: 'b', partition: 'p', total: 1200 });
     expect(data.partitionOptions).toEqual([
-      { host: 'a', partition: 'p', parts: 1001, delta: 1, newParts: 2, failed: 0, delay: 1000 },
-      { host: 'a', partition: 'q', parts: 40, delta: 0, newParts: 0, failed: 1, delay: 1000 },
+      { host: 'a', partition: 'p', parts: 1001, delta: 1, newParts: 2, lastNewPartMs: time(3), failed: 0, delay: 1000 },
+      { host: 'a', partition: 'q', parts: 40, delta: 0, newParts: 0, lastNewPartMs: null, failed: 1, delay: 1000 },
     ]);
     // Direction: the largest partition is on b, which a does not count; a holds 1,041 active parts, one more than at the window start.
     s.metadata!.settings.push({ host: 'a', name: 'max_parts_in_total', value: '100000' });
