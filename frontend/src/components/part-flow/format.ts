@@ -17,3 +17,10 @@ export const aheadLabel = (hours: number) => hours < 1 ? `${Math.max(1, Math.rou
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 /** A column's time: one minute, or the first and last minute of a bucket. */
 export const columnTimeLabel = (column: { startMs: number; endMs: number }) => column.startMs === column.endMs ? clock(column.startMs) : `${clock(column.startMs)}–${clock(column.endMs)}`;
+/** A duration: seconds under a minute, minutes under an hour, then hours and minutes. */
+export const durationLabel = (ms: number) => ms < 60_000 ? `${Math.max(0, Math.round(ms / 1000))}s` : ms < 3_600_000 ? `${Math.round(ms / 60_000)}m` : `${Math.floor(ms / 3_600_000)}h ${Math.round((ms % 3_600_000) / 60_000)}m`;
+/** A time with seconds; with the date ("16 Dec 09:39:02") when on another day than `refMs`. */
+export const timeOn = (ms: number, refMs: number) => {
+  const at = new Date(ms), time = at.toLocaleTimeString();
+  return at.toDateString() === new Date(refMs).toDateString() ? time : `${at.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
+};

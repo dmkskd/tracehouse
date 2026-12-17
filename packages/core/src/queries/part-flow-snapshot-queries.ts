@@ -87,13 +87,62 @@ FROM ${from('query_log')} WHERE ${hosts} AND (${reads}) AND ${since(previous)} A
 GROUP BY host, minute_ms, current, kind, status, duration, selected_parts, has_selected_parts, delayed, rejected`, 'snapshotQueries');
 }
 
+/**
+ * Earliest part_log row per host from the interval's first day. Later than the interval start when part_log was pruned
+ * (TTL, truncation) or written only since then: earlier minutes have no part_log to rebuild active parts from.
+ */
+export function snapshotPartLogStartQuery(instances: PartFlowScope[], start: Date) {
+  const { from, hosts } = source(instances);
+  return tagged(`SELECT hostName() AS host, toUnixTimestamp(min(event_time)) * 1000 AS first_ms
+FROM ${from('part_log')} WHERE ${hosts} AND event_date >= toDate(${utcDateTimeLiteral(start)})
+GROUP BY host`, 'snapshotPartLogStart');
+}
+
+/** First and end (exclusive) instants of the interval's minute columns: the minute after the one holding `start`, to the minute after the last. */
+function minuteSpan(start: Date, end: Date) {
+  const lo = Math.floor(start.getTime() / 60000) * 60000 + 60000;
+  return { lo, hi: lo + Math.round((end.getTime() - start.getTime()) / 60000) * 60000 };
+}
+
+/** Merge pool per host and minute (metric_log): average BackgroundMergesAndMutationsPoolTask, max BackgroundMergesAndMutationsPoolSize. */
+export function snapshotPoolQuery(instances: PartFlowScope[], start: Date, end: Date) {
+  const { from, hosts } = source(instances), { lo, hi } = minuteSpan(start, end);
+  const at = (ms: number) => utcDateTimeLiteral(new Date(ms));
+  return tagged(`SELECT hostName() AS host, toUnixTimestamp(toStartOfMinute(event_time)) * 1000 AS minute_ms,
+  avg(CurrentMetric_BackgroundMergesAndMutationsPoolTask) AS tasks, max(CurrentMetric_BackgroundMergesAndMutationsPoolSize) AS size
+FROM ${from('metric_log')} WHERE ${hosts} AND event_date >= toDate(${at(lo)}) AND event_time >= ${at(lo)} AND event_time < ${at(hi)}
+GROUP BY host, minute_ms`, 'snapshotPool');
+}
+
+/**
+ * Merge pool tasks of the table per host, partition_id and minute: MergeParts and MutatePart in part_log (any error) run
+ * from event_time - duration_ms to event_time; merges in system.merges run from now - elapsed to now. tasks = seconds
+ * running in the minute / 60.
+ */
+export function snapshotPoolTasksQuery(instances: PartFlowScope[], start: Date, end: Date) {
+  const { from, where } = source(instances), { lo, hi } = minuteSpan(start, end);
+  return tagged(`SELECT host, database, table, partition_id, m * 60000 AS minute_ms,
+  sum(least(e, (m + 1) * 60000) - greatest(b, m * 60000)) / 60000 AS tasks
+FROM (
+  SELECT hostName() AS host, database, table, partition_id, toInt64(toUnixTimestamp64Milli(event_time_microseconds)) AS e, e - toInt64(duration_ms) AS b
+  FROM ${from('part_log')}
+  WHERE ${where} AND event_date >= toDate(${utcDateTimeLiteral(new Date(lo))}) AND event_time > ${utcDateTimeLiteral(new Date(lo))}
+    AND event_type IN ('MergeParts', 'MutatePart')
+  UNION ALL
+  SELECT hostName() AS host, database, table, partition_id, toInt64(toUnixTimestamp64Milli(now64(3))) AS e, e - toInt64(elapsed * 1000) AS b
+  FROM ${from('merges')} WHERE ${where})
+ARRAY JOIN range(intDiv(greatest(b, toInt64(${lo})), 60000), intDiv(least(e, toInt64(${hi})) - 1, 60000) + 1) AS m
+WHERE e > ${lo} AND b < ${hi}
+GROUP BY host, database, table, partition_id, minute_ms`, 'snapshotPoolTasks');
+}
+
 export function snapshotMetadataQuery(instances: PartFlowScope[]) {
   const { from, hosts, where } = source(instances);
   const tables = [...new Set(instances.map(i => `(database = ${q(i.database)} AND name = ${q(i.table)})`))].join(' OR ');
   // Preserve separate rows for every physical table and host; apply limits and pool selection locally.
   const sections = [
     ['tables', `SELECT hostName() AS host, database, name AS table, engine_full FROM ${from('tables')} WHERE ${hosts} AND (${tables})`],
-    ['settings', `SELECT hostName() AS host, name, value FROM ${from('merge_tree_settings')} WHERE ${hosts} AND name IN ('parts_to_delay_insert', 'parts_to_throw_insert', 'max_parts_in_total')`],
+    ['settings', `SELECT hostName() AS host, name, value FROM ${from('merge_tree_settings')} WHERE ${hosts} AND name IN ('parts_to_delay_insert', 'parts_to_throw_insert', 'max_parts_in_total', 'number_of_free_entries_in_pool_to_lower_max_size_of_merge')`],
     ['metrics', `SELECT hostName() AS host, metric, value FROM ${from('metrics')} WHERE ${hosts} AND metric IN ('BackgroundMergesAndMutationsPoolTask', 'BackgroundMergesAndMutationsPoolSize')`],
     ['merges', `SELECT hostName() AS host, database, table, partition_id FROM ${from('merges')} WHERE ${where}`],
   ];

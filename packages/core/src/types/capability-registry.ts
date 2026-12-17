@@ -92,6 +92,7 @@ export const CAPABILITY_REGISTRY: CapabilityRegistryEntry[] = [
       { screen: 'Time Travel', tab: 'Time Travel', route: '/timetravel', enables: 'Memory and metric timeline visualization', importance: 'required' },
       { screen: 'Overview', tab: 'Overview', route: '/overview', enables: 'Historical metrics trend charts, QPS history', importance: 'optional' },
       { screen: 'Events', tab: 'Events', route: '/events', enables: 'Historical host metrics immediately before and around an event', importance: 'optional' },
+      { screen: 'Part flow', tab: 'Analytics', route: '/analytics', enables: 'Merge pool tasks behind the active parts change lane', importance: 'optional' },
     ],
   },
   {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { projectSnapshot, snapshotHistory, snapshotLoad, type FlowSnapshot } from '../snapshot.js';
+import { flowColumns, knownFrom, loggedMinutes } from '../model.js';
 import type { PartFlowRow as Row, StorageGroup } from '../../../types/part-flow.js';
 
 const start = new Date('2026-01-01T00:00:00Z'), end = new Date('2026-01-01T00:10:00Z');
@@ -20,6 +21,45 @@ const project = (s: FlowSnapshot, host = 'a', partition?: string) => {
 };
 
 describe('Part flow snapshot projections', () => {
+  it('leaves the minutes before the first part_log row unknown, and rates cover the logged minutes only', () => {
+    const s = { ...snapshot([event('a', 'p_2_2_0', 6)], [counted('a', 'p', 3), part('a', 'p_2_2_0', { modified_ms: time(6) })]), partLogStart: [{ host: 'a', first_ms: time(4) }] };
+    const data = project(s);
+    expect(data.partLogStartMs).toBe(time(4));
+    expect(knownFrom(data)).toEqual({ minute: 3, cause: 'part_log' });
+    expect(loggedMinutes(data)).toBe(7);
+    const cols = flowColumns(data, 10);
+    expect(cols.slice(0, 3).every(c => c.groups === null && c.newParts === null)).toBe(true);
+    expect(cols[3].groups![0]).toBe(3);
+    expect(cols[5].groups![0]).toBe(4);
+    // part_log covering the interval, or not read: every minute is known.
+    expect(project({ ...s, partLogStart: [{ host: 'a', first_ms: time(-5) }] }).partLogStartMs).toBeNull();
+    expect(project({ ...s, partLogStart: null }).partLogStartMs).toBeNull();
+    // A counted host without part_log rows: no minute is known.
+    const none = project({ ...s, partLogStart: [{ host: 'b', first_ms: time(-5) }] });
+    expect(knownFrom(none)).toEqual({ minute: 10, cause: 'part_log' });
+    expect(flowColumns(none, 10).every(c => c.groups === null)).toBe(true);
+  });
+
+  it('projects the merge pool of the counted host per minute, with the scope tasks and the free entries setting', () => {
+    const pool = [{ host: 'a', minute_ms: time(1), tasks: 10, size: 32 }, { host: 'a', minute_ms: time(3), tasks: 20, size: 32 }, { host: 'b', minute_ms: time(1), tasks: 30, size: 32 }];
+    const task = (host: string, table: string, partition_id: string, minute: number, tasks: number): Row => ({ host, database: 'db', table, partition_id, minute_ms: time(minute), tasks });
+    const poolTasks = [task('a', 't', 'p', 1, 2.5), task('a', 't', 'q', 1, 1), task('a', 'other', 'p', 1, 5), task('b', 't', 'p', 1, 4)];
+    const base = snapshot();
+    const s: FlowSnapshot = { ...base, pool, poolTasks, metadata: { ...base.metadata!, settings: [{ host: 'a', name: 'number_of_free_entries_in_pool_to_lower_max_size_of_merge', value: '8' }] } };
+    const data = project(s);
+    // Host b is not counted; table 'other' is not in scope.
+    expect(data.pool!.host).toBe('a');
+    expect(data.pool!.freeToLower).toBe(8);
+    expect(data.pool!.minutes.slice(0, 3)).toEqual([{ size: 32, tasks: 10, scope: 3.5 }, null, { size: 32, tasks: 20, scope: 0 }]);
+    expect(project(s, 'a', 'p').pool!.minutes[0]).toEqual({ size: 32, tasks: 10, scope: 2.5 });
+    expect(project({ ...s, poolTasks: null }).pool!.minutes[0]!.scope).toBeNull();
+    expect(project({ ...s, pool: null }).pool).toBeNull();
+    // A column averages the minutes with a metric_log row.
+    expect(flowColumns(data, 5)[1].pool).toEqual({ size: 32, tasks: 20, scope: 0 });
+    expect(flowColumns(data, 5)[0].pool).toEqual({ size: 32, tasks: 10, scope: 3.5 });
+    expect(flowColumns(data, 5)[2].pool).toBeNull();
+  });
+
   it('reconstructs extrema jointly across partitions and applies changes in the same second together', () => {
     const history = snapshotHistory([
       { grp: 0, born: time(0) / 1000, died: time(1.5) / 1000, alive: false },

@@ -1,10 +1,10 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode, type CSSProperties } from 'react';
-import { GROUPS, axisTicks, flowColumns, groupChanges, lastMergeByGroup, limitState, sinceLabel, summarize, trend, windowGroupChange, windowLabel, zoomRange, type FlowColumn, type LoadedFlow, type PartsValue, type Transition } from '@tracehouse/core';
+import { GROUPS, axisTicks, flowColumns, groupChanges, knownFrom, lastMergeByGroup, loggedMinutes, limitState, sinceLabel, summarize, trend, windowGroupChange, windowLabel, zoomRange, type FlowColumn, type LoadedFlow, type PartsValue, type Transition } from '@tracehouse/core';
 import { aheadLabel, clock, columnTimeLabel as timeLabel, countLabel, perHourLabel, rateLabel as rate, signedCount } from './format';
 
 /** Size groups, L0 to ≥10 GiB: one hue each so a block's size group reads without the legend. */
-const COLOURS = ['#e0a33a', '#9fd3b4', '#4fa79a', '#4a7fc1', '#2f4b8f', '#6a4c93'];
-const BLUE = '#417cdf', TEAL = '#278d81', PURPLE = '#8454ce', RED = '#c64c59', AMBER = '#a87525', NEW = '#d08f2a', MERGED = '#3d6ca8';
+export const COLOURS = ['#e0a33a', '#9fd3b4', '#4fa79a', '#4a7fc1', '#2f4b8f', '#6a4c93'];
+const POOL_OTHER = '#9aa3b5', BLUE = '#417cdf', TEAL = '#278d81', PURPLE = '#8454ce', RED = '#c64c59', AMBER = '#a87525', NEW = '#d08f2a', MERGED = '#3d6ca8';
 const MUTED = 'var(--text-muted)', TEXT = 'var(--text-primary)', LINE = 'var(--border-primary)';
 /** Rate with a sign; zero has none. */
 const signedRate = (value: number | null, sign: '+' | '−') => value === null || value === 0 ? rate(value) : `${sign}${rate(value)}`;
@@ -73,7 +73,8 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
   const failedFrom = GROUPS.map((_, g) => sumOf(transitions.filter(t => t.from === g), t => t.failed));
   const endMs = data.minutes[data.minutes.length - 1] ?? flow.end.getTime();
   const lastMerge = lastMergeByGroup(data.transitions);
-  const window = windowLabel(data.minutes.length);
+  // Changes and rates cover the minutes from the first part_log row.
+  const window = windowLabel(loggedMinutes(data));
 
   // Blocks: one block = k active parts. With one partition the dashed insert limits are drawn when within reach.
   const totals = cols.map(c => c.groups ? c.groups.reduce((a, b) => a + b, 0) : 0);
@@ -83,7 +84,9 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
   // Blocks resize to fill the height: few parts give tall blocks (up to 10 px), many give 5 px blocks of k parts each.
   const k = Math.max(1, Math.ceil(top / Math.floor(ah / 5))), blockH = Math.min(10, ah / Math.max(1, Math.ceil(top / k)));
   const blockY = (parts: number) => ay + ah - (parts / k) * blockH;
-  const unknown = cols.findIndex(c => c.groups !== null);
+  // Columns before the first with known active parts; every column when none is known.
+  const known = cols.findIndex(c => c.groups !== null), unknown = known < 0 ? cols.length : known;
+  const unknownCause = knownFrom(data).cause;
   const now = cols[cols.length - 1]?.groups ?? null;
 
   // Each row's scale ends on a round tick so its y-axis numbers are round.
@@ -92,9 +95,14 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
   // Active parts change per minute by size group, stacked above (added) and below (removed) zero on a symmetric scale.
   const changes = groupChanges(cols), windowChange = windowGroupChange(cols);
   const cmax = ceilTick(Math.max(...changes.flatMap(c => c ? [c.reduce((t, v) => t + Math.max(0, v), 0), -c.reduce((t, v) => t + Math.min(0, v), 0)] : [0])));
-  const minutesInWindow = data.minutes.length;
+  const minutesInWindow = loggedMinutes(data);
   const partitionTrend = data.direction?.partition ? trend(data.direction.partition.parts, data.direction.partition.delta, minutesInWindow, data.direction.partition.delay) : null;
   const replica = data.direction?.replica ?? null, replicaTrend = replica ? trend(replica.parts, replica.delta, minutesInWindow, replica.maxTotal) : null;
+  // Merge pool: the largest pool size of the columns; the dashed line at pool size − number_of_free_entries_in_pool_to_lower_max_size_of_merge.
+  const poolMax = Math.max(0, ...cols.map(c => c.pool?.size ?? 0));
+  const pool = data.pool && poolMax > 0 ? { host: data.pool.host, max: poolMax, lowerAt: data.pool.freeToLower > 0 ? poolMax - data.pool.freeToLower : 0 } : null;
+  const poolY = (v: number) => ry + rh - (v / (pool?.max ?? 1)) * rh;
+  const scopeName = partition ? 'this partition' : 'this table';
   const smax = ceilTick(Math.max(...cols.map(c => c.p95Parts ?? 0)));
   /** y-axis numbers left of the plot with dashed gridlines; the zero line solid. */
   const axis = (y0: number, h: number, hi: number, ticks: number[] = [0, hi / 2, hi]) => ticks.map(v => { const y = y0 + h - (v / hi) * h; return <g key={v}>
@@ -125,7 +133,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     partition ? 'Table level: query_log has no partition_id.' : '',
   ].filter(Boolean).join('\n');
 
-  return <svg viewBox={`0 0 1240 ${height}`} role="img" aria-label="Inserts add parts, merges remove them, SELECT reads them" style={{ display: 'block', width: '100%', minWidth: 1100 }}>
+  return <svg viewBox={`0 0 1256 ${height}`} role="img" aria-label="Inserts add parts, merges remove them, SELECT reads them" style={{ display: 'block', width: '100%', minWidth: 1100 }}>
     <defs>{[['blue', BLUE], ['teal', TEAL], ['purple', PURPLE], ['red', RED]].map(([name, colour]) =>
       <marker key={name} id={`${id}-${name}`} viewBox="0 0 10 10" refX={8} refY={5} markerWidth={10} markerHeight={10} markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill={colour} /></marker>)}    </defs>
 
@@ -164,8 +172,11 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
       })}</g>;
     })}
     {cols.some(c => c.failedGroups.some(count => count > 0)) && <T x={cx + cw} y={ay + ah + 13} size={9.5} fill={RED} anchor="end">{`Red blocks: failed merges per minute · up to ${countLabel(k)} per block`}</T>}
-    {unknown > 0 && <g><rect x={cx} y={ay} width={colX(unknown) - cx} height={ah} fill="var(--bg-secondary)" opacity={.8} />
-      <T x={cx + 8} y={ay + ah / 2} size={10} fill={MUTED}><title>Parts removed without a logged event</title>{`unknown before ${clock(cols[unknown].startMs)}`}</T></g>}
+    {data.history && unknown > 0 && <g data-unknown={unknownCause ?? undefined}><rect x={cx} y={ay} width={(unknown < cols.length ? colX(unknown) : cx + cw) - cx} height={ah} fill="var(--bg-secondary)" opacity={.8} />
+      <T x={cx + 8} y={ay + ah / 2} size={10} fill={MUTED}>
+        <title>{unknownCause === 'part_log' ? 'part_log has no rows before this time (pruned or not yet written): active parts cannot be rebuilt' : 'Parts removed without a logged event'}</title>
+        {unknownCause === 'part_log' ? (unknown < cols.length && data.partLogStartMs ? `no part_log before ${clock(data.partLogStartMs)}` : 'no part_log in the range') : unknown < cols.length ? `unknown before ${clock(cols[unknown].startMs)}` : 'unknown'}
+      </T></g>}
     {!data.history && <T x={cx + cw / 2} y={ay + ah / 2} anchor="middle" fill={MUTED}>Active-part history unavailable</T>}
     {showLimits && limits && ([[limits.delay, 'parts_to_delay_insert', AMBER], [limits.throw, 'parts_to_throw_insert', RED]] as const).map(([v, name, colour]) => blockY(v) >= ay && <g key={name}>
       <line x1={cx} x2={cx + cw} y1={blockY(v)} y2={blockY(v)} stroke={colour} strokeDasharray="5 4" strokeWidth={1.5} />
@@ -196,7 +207,21 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     })()}
 
     {/* Active parts change per minute by size group: added above zero, removed below, largest size group nearest zero. */}
-    <LaneTitle x={cx} y={rt} name="ACTIVE PARTS CHANGE" unit="BY SIZE GROUP · PARTS/MIN" colour={TEXT} hint={`Change per minute of each size group's active parts (${value}) since the previous column. Merges move parts between size groups: the stack is NewPart − MergeParts in total, not per size group. NewPart and MergeParts per minute: column hover.`} />
+    <LaneTitle x={cx} y={rt} name="ACTIVE PARTS CHANGE" unit="BY SIZE GROUP · PARTS/MIN" colour={TEXT} hint={`Change per minute of each size group's active parts (${value}) since the previous column. Merges move parts between size groups: the stack is NewPart − MergeParts in total, not per size group. NewPart and MergeParts per minute: column hover.${pool ? `\n\nBehind the bars, right axis: merge pool of ${pool.host} (metric_log BackgroundMergesAndMutationsPoolTask, average per minute, of BackgroundMergesAndMutationsPoolSize). Blue: merges and mutations of ${scopeName} (part_log duration_ms, system.merges elapsed). Dashed: max merge size lowered above ${countLabel(pool.lowerAt)} tasks (number_of_free_entries_in_pool_to_lower_max_size_of_merge).` : ''}`} />
+    {/* Merge pool behind the change bars, on its own scale (0 to pool size, right axis): tasks of the scope, of other tables, and the
+        tasks above which the max merge size is lowered. */}
+    {pool && <g pointerEvents="none" data-merge-pool>
+      {cols.map((c, i) => { if (!c.pool) return null;
+        const scope = c.pool.scope ?? 0, all = Math.max(c.pool.tasks, scope);
+        return <g key={i}>
+          <rect x={colX(i) + 1} y={poolY(all)} width={bw} height={poolY(scope) - poolY(all)} fill={POOL_OTHER} opacity={.4} />
+          {scope > 0 && <rect x={colX(i) + 1} y={poolY(scope)} width={bw} height={ry + rh - poolY(scope)} fill={BLUE} opacity={.22} />}
+        </g>; })}
+      {pool.lowerAt > 0 && <line x1={cx} x2={cx + cw} y1={poolY(pool.lowerAt)} y2={poolY(pool.lowerAt)} stroke={AMBER} strokeDasharray="4 3" opacity={.7} />}
+      <T x={cx + cw + 10} y={poolY(pool.max) + 3.5} size={9} fill={MUTED}>{countLabel(pool.max)}</T>
+      {pool.lowerAt > 0 && pool.max - pool.lowerAt >= pool.max / 8 && <T x={cx + cw + 10} y={poolY(pool.lowerAt) + 3.5} size={9} fill={AMBER}>{countLabel(pool.lowerAt)}</T>}
+      <T x={cx + cw + 10} y={ry + rh + 3.5} size={9} fill={MUTED}>0</T>
+    </g>}
     {data.history && [cmax, 0, -cmax].map(v => { const y = ry + rh / 2 - (v / cmax) * (rh / 2); return <g key={v}>
       <line x1={cx} x2={cx + cw} y1={y} y2={y} stroke={LINE} strokeDasharray={v !== 0 ? '3 4' : undefined} />
       <T x={cx - 8} y={y + 3.5} size={10} fill={MUTED} anchor="end">{v > 0 ? `+${countLabel(v)}` : v < 0 ? `−${countLabel(-v)}` : '0'}</T>
@@ -343,6 +368,10 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         ...(hovered.failed ? [{ label: 'failed merges', value: countLabel(hovered.failed), chip: RED, colour: RED, bold: true },
           ...hovered.failedGroups.flatMap((count, g) => count > 0 ? [{ label: GROUPS[g], value: countLabel(count), colour: RED, sub: true }] : []),
           ...(hovered.failed > hovered.failedGroups.reduce((a, b) => a + b, 0) ? [{ label: 'size unknown', value: countLabel(hovered.failed - hovered.failedGroups.reduce((a, b) => a + b, 0)), colour: RED, sub: true }] : []),
+        ] : []),
+        ...(hovered.pool && pool ? ['rule' as const,
+          { label: `merge pool tasks /${countLabel(hovered.pool.size)}`, value: hovered.pool.tasks.toFixed(1), chip: POOL_OTHER, colour: pool.lowerAt > 0 && hovered.pool.tasks > pool.lowerAt ? AMBER : undefined },
+          ...(hovered.pool.scope !== null ? [{ label: scopeName, value: hovered.pool.scope.toFixed(1), sub: true }] : []),
         ] : []),
         'rule',
         { label: 'SELECT p95 parts read', value: hovered.p95Parts !== null ? countLabel(Math.round(hovered.p95Parts)) : '—', chip: PURPLE },

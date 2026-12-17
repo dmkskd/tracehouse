@@ -1,4 +1,4 @@
-import type { FlowData, FlowInstance, FlowScope, FlowWindow, Limits, PartitionOption, PartsValue, PartFlowRow as Row, PartFlowScope as Scope, StorageGroup, TableRow, TableState, Transition } from '../../types/part-flow.js';
+import type { FlowData, FlowInstance, FlowScope, FlowWindow, Limits, PartitionOption, PartsValue, PoolMinute, MinuteMerge, PartFlowRow as Row, PartFlowScope as Scope, StorageGroup, TableRow, TableState, Transition } from '../../types/part-flow.js';
 import { instanceKey } from './topology.js';
 
 /** Size groups: L0 (level 0), then by bytes. Index = group number in every query and series. */
@@ -41,6 +41,23 @@ export function firstConsistentMinute(history: number[][]): number {
   for (let i = history.length - 1; i >= 0; i--) if (history[i].some(count => count < 0)) return i + 1;
   return 0;
 }
+/** Index of the first minute at or after the first part_log row; 0 when part_log covers the interval. */
+export function firstLoggedMinute(data: Pick<FlowData, 'minutes' | 'partLogStartMs'>): number {
+  if (!data.partLogStartMs) return 0;
+  const i = data.minutes.findIndex(minute => minute >= data.partLogStartMs!);
+  return i < 0 ? data.minutes.length : i;
+}
+/**
+ * The first minute with known active parts, and why earlier ones are unknown: 'part_log' when part_log starts later
+ * (pruned or not yet written), 'unlogged' when parts left without a logged event; null cause when all are known.
+ */
+export function knownFrom(data: Pick<FlowData, 'minutes' | 'partLogStartMs' | 'history'>): { minute: number; cause: 'part_log' | 'unlogged' | null } {
+  const logged = firstLoggedMinute(data), consistent = data.history ? firstConsistentMinute(data.history.min) : 0;
+  if (logged === 0 && consistent === 0) return { minute: 0, cause: null };
+  return logged >= consistent ? { minute: logged, cause: 'part_log' } : { minute: consistent, cause: 'unlogged' };
+}
+/** Minutes of the interval from the first part_log row: the span that changes and per-hour rates cover. */
+export const loggedMinutes = (data: Pick<FlowData, 'minutes' | 'partLogStartMs'>) => data.minutes.length - firstLoggedMinute(data);
 /** Axis ticks 0, step, 2·step with step a 1/2/2.5/5 multiple, so the top tick is at or above the peak. */
 export function axisTicks(peak: number): number[] {
   const raw = Math.max(peak, 1) / 2, power = 10 ** Math.floor(Math.log10(raw)), m = raw / power;
@@ -114,8 +131,16 @@ export function minuteBuckets(minutes: number, columns: number): [number, number
  * minute averages; max / min = the minute in the bucket with the highest / lowest total (null before the first consistent minute). Rates and INSERT queries: per-minute average. Failed merges, delayed and rejected inserts: totals; failedGroupsPerMinute: failed merges per minute by size group.
  * SELECT: max p95 parts read over minutes with queries (null without queries).
  */
+/** Merge pool of a column: averages over its minutes with a metric_log row, the largest pool size; null without one. */
+function poolColumn(minutes: (PoolMinute | null)[]): PoolMinute | null {
+  const rows = minutes.filter((m): m is PoolMinute => m !== null);
+  if (!rows.length) return null;
+  const avg = (pick: (m: PoolMinute) => number) => rows.reduce((t, m) => t + pick(m), 0) / rows.length;
+  return { size: Math.max(...rows.map(m => m.size)), tasks: avg(m => m.tasks), scope: rows.some(m => m.scope === null) ? null : avg(m => m.scope!) };
+}
+
 export function flowColumns(data: FlowData, columns: number, value: PartsValue = 'avg') {
-  const from = data.history ? firstConsistentMinute(data.history.min) : 0;
+  const from = knownFrom(data).minute, logged = firstLoggedMinute(data);
   const total = (groups: number[]) => groups.reduce((a, b) => a + b, 0);
   return minuteBuckets(data.minutes.length, columns).map(([a, b]) => {
     const span = Math.max(1, b - a);
@@ -126,14 +151,15 @@ export function flowColumns(data: FlowData, columns: number, value: PartsValue =
       groups: !data.history || a < from ? null
         : value === 'avg' ? GROUPS.map((_, g) => sum(data.history!.avg.slice(a, b), minute => minute[g]) / span)
         : data.history[value].slice(a, b).reduce((best, minute) => (value === 'max' ? total(minute) > total(best) : total(minute) < total(best)) ? minute : best),
-      newParts: data.rates ? sum(rates, r => r.newParts + r.downloaded) / span : null,
-      merged: data.rates ? sum(rates, r => r.removed) / span : null,
+      newParts: data.rates && a >= logged ? sum(rates, r => r.newParts + r.downloaded) / span : null,
+      merged: data.rates && a >= logged ? sum(rates, r => r.removed) / span : null,
       failed: sum(rates, r => r.failed),
       failedGroups: GROUPS.map((_, g) => sum(rates, r => r.failedGroups[g] ?? 0)),
       failedGroupsPerMinute: GROUPS.map((_, g) => sum(rates, r => r.failedGroups[g] ?? 0) / span),
       insertQueries: data.inserts ? sum(inserts, r => r.inserts) / span : null,
       delayed: sum(inserts, r => r.delayed), rejected: sum(inserts, r => r.rejected),
       p95Parts: reads.length ? Math.max(...reads.map(r => r.p95Parts)) : null,
+      pool: poolColumn(data.pool?.minutes.slice(a, b) ?? []),
     };
   });
 }
@@ -260,5 +286,28 @@ export function groupMerges(transitions: Transition[] | null, group: number) {
     into: list.filter(t => t.to === group && t.from >= 0).reduce((sum, t) => sum + t.merges, 0),
     from: list.filter(t => t.from === group).reduce((sum, t) => sum + t.merges, 0),
     failed: list.filter(t => t.from === group && t.failed > 0),
+  };
+}
+
+/** Rows of mergesAtQuery. */
+export const mapMergesAt = (rows: Row[]): MinuteMerge[] => rows.map(r => ({
+  host: String(r.host), database: String(r.database), table: String(r.table), partition: String(r.partition_id), part: String(r.name),
+  kind: String(r.kind), reason: String(r.reason ?? ''), sources: num(r.sources), sourceParts: (r.source_parts ?? []) as string[], bytes: num(r.bytes), sizeGroup: num(r.size_group),
+  startMs: num(r.start_ms), endMs: num(r.end_ms), error: num(r.error), errorName: String(r.error_name ?? ''), exception: String(r.exception ?? ''),
+  running: num(r.running) > 0, progress: num(r.progress),
+}));
+
+/** The merge with `part` on `host` as a source; with several, the latest to start. */
+export function mergeOfPart(merges: MinuteMerge[], host: string, part: string): MinuteMerge | null {
+  return merges.filter(m => m.host === host && m.sourceParts.includes(part)).sort((a, b) => b.startMs - a.startMs)[0] ?? null;
+}
+
+/** Merges in [startMs, endMs): running at any point of it, failed ending in it (cancelled, 236, excluded), the longest duration (running: so far). */
+export function mergesAtSummary(merges: MinuteMerge[], startMs: number, endMs: number) {
+  return {
+    running: merges.length,
+    failed: merges.filter(m => m.error !== 0 && m.error !== 236 && m.endMs >= startMs && m.endMs < endMs).length,
+    longestMs: merges.length ? Math.max(...merges.map(m => m.endMs - m.startMs)) : null,
+    span: merges.length ? { startMs: Math.min(startMs, ...merges.map(m => m.startMs)), endMs: Math.max(endMs, ...merges.map(m => m.endMs)) } : { startMs, endMs },
   };
 }

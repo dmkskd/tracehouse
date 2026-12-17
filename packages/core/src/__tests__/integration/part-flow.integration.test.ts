@@ -75,6 +75,12 @@ describe.skipIf(!url)('Part flow snapshot on a live server', { tags: ['merge-eng
     expect(data.limits!.throw).toBeGreaterThan(data.limits!.delay);
     expect(data.limits!.groups.reduce((a, b) => a + b, 0)).toBe(data.limits!.total);
     expect(data.merging!.poolSize).toBeGreaterThan(0);
+    // Merge pool per minute from metric_log; the scope's tasks from part_log and system.merges.
+    expect(data.pool!.minutes).toHaveLength(60);
+    const pool = data.pool!.minutes.filter(m => m !== null);
+    expect(pool.length).toBeGreaterThan(0);
+    for (const m of pool) { expect(m!.size).toBeGreaterThan(0); expect(m!.scope).toBeGreaterThanOrEqual(0); }
+    expect(pool.reduce((sum, m) => sum + m!.scope!, 0)).toBeGreaterThan(0);
   }, 60000);
 
   it('narrows to one partition on one replica with the same checks, and lists tables with matching counts', async () => {

@@ -54,7 +54,12 @@ export const serverNowQuery = () => tagged(`SELECT toUnixTimestamp64Milli(now64(
  * failed / error_code / error_name: merges on the part's host in [start, end) with the part as a source that failed
  * (error other than ABORTED), the latest one's error; parts with failed merges come first.
  */
-export function groupPartsAtQuery(instances: Scope[], group: number, start: Date, end: Date, page = 0, pageSize = 20) {
+/** Columns the parts of a size group in a minute sort by; failed: failed merges with the part as a source. */
+export const GROUP_PART_SORTS = { name: 'name', host: 'host', partition: 'partition_id', bytes: 'part_bytes', born: 'born_at', died: 'died_at', failed: 'failed' } as const;
+export type GroupPartSort = keyof typeof GROUP_PART_SORTS;
+export function groupPartsAtQuery(instances: Scope[], group: number, start: Date, end: Date, page = 0, pageSize = 20, sort?: { by: GroupPartSort; descending: boolean }) {
+  // Default: failed first, then largest; active parts (no died_at) sort after removed ones either way.
+  const order = sort && GROUP_PART_SORTS[sort.by] ? `${GROUP_PART_SORTS[sort.by]} ${sort.descending ? 'DESC' : 'ASC'} NULLS LAST, ` : 'failed DESC, ';
   const cluster = clusterOf(instances), lookback = new Date(start.getTime() - 8 * 86400000);
   const since = `event_date >= toDate(${utcDateTimeLiteral(lookback)})`;
   return tagged(`SELECT host, database, table, name, part_partition AS partition_id, part_bytes AS bytes, part_rows AS rows, part_level AS level,
@@ -87,7 +92,33 @@ LEFT JOIN (
     AND event_type = 'MergeParts' AND error NOT IN (0, 236)
   GROUP BY host, database, table, name) AS f USING (host, database, table, name)
 WHERE born_at IS NOT NULL AND (is_alive = 1 OR died_at >= ${utcDateTimeLiteral(start)}) AND ${sizeGroup('part_level', 'part_bytes')} = ${Math.trunc(group)}
-ORDER BY failed DESC, part_bytes DESC, host, name LIMIT ${Math.trunc(pageSize)} OFFSET ${Math.trunc(page) * Math.trunc(pageSize)}`, 'groupPartsAt');
+ORDER BY ${order}part_bytes DESC, host, name LIMIT ${Math.trunc(pageSize)} OFFSET ${Math.trunc(page) * Math.trunc(pageSize)}`, 'groupPartsAt');
+}
+
+/**
+ * Merges and mutations of the instances running at any point in [start, end): MergeParts and MutatePart in part_log
+ * (from event_time - duration_ms to event_time, any error) and system.merges (from now - elapsed). size_group: of the
+ * result part; -1 for a failed merge (no result part). With `sources`, only merges with one of those source parts, also
+ * those starting after `end` (the merge that replaced a part active in the window).
+ */
+export function mergesAtQuery(instances: Scope[], start: Date, end: Date, limit = 200, sources?: string[]) {
+  const cluster = clusterOf(instances), startMs = start.getTime(), endMs = end.getTime();
+  const of = (column: string) => sources ? ` AND hasAny(${column}, [${sources.map(q).join(', ')}])` : '';
+  return tagged(`SELECT host, database, table, partition_id, name, kind, reason, sources, bytes, if(error != 0, -1, ${sizeGroup(levelOf('name', 'partition_id'), 'bytes')}) AS size_group,
+  source_parts, start_ms, end_ms, error, error_name, exception, running, progress
+FROM (
+  SELECT hostName() AS host, database, table, partition_id, part_name AS name, toString(event_type) AS kind, toString(merge_reason) AS reason,
+    length(merged_from) AS sources, merged_from AS source_parts, size_in_bytes AS bytes, toInt64(toUnixTimestamp64Milli(event_time_microseconds)) AS end_ms, end_ms - toInt64(duration_ms) AS start_ms,
+    error, errorCodeToName(toUInt32(error)) AS error_name, if(error = 0, '', splitByString(' Stack trace', exception)[1]) AS exception, 0 AS running, 1. AS progress
+  FROM ${table('part_log', cluster)}
+  WHERE ${instancesIn(instances)} AND event_date >= toDate(${utcDateTimeLiteral(start)}) AND event_time > ${utcDateTimeLiteral(start)} AND event_type IN ('MergeParts', 'MutatePart')${of('merged_from')}
+  UNION ALL
+  SELECT hostName(), database, table, partition_id, result_part_name, if(is_mutation, 'MutatePart', 'MergeParts'), merge_type,
+    num_parts, source_part_names, total_size_bytes_compressed, toInt64(toUnixTimestamp64Milli(now64(3))) AS now_ms, now_ms - toInt64(elapsed * 1000),
+    0, 'OK', '', 1, progress
+  FROM ${table('merges', cluster)} WHERE ${instancesIn(instances)}${of('source_part_names')})
+WHERE end_ms > ${Math.trunc(startMs)}${sources ? '' : ` AND start_ms < ${Math.trunc(endMs)}`}
+ORDER BY start_ms, host, name LIMIT ${Math.trunc(limit)}`, 'mergesAt');
 }
 
 /** The largest active parts of one size group, by bytes_on_disk. */

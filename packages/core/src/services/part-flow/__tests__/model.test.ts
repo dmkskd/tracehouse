@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, firstConsistentMinute, flowWindow, filterPartitions, groupChanges, sortPartitions, trend, windowGroupChange, zoomRange, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
+import { axisTicks, firstConsistentMinute, flowWindow, filterPartitions, groupChanges, sortPartitions, trend, windowGroupChange, zoomRange, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState, mapMergesAt, mergeOfPart, mergesAtSummary } from '../model.js';
 import type { FlowData, StorageGroup } from '../../../types/part-flow.js';
 
 const instance = (host: string, replica?: string) => ({ host, database: 'app', table: 'events', uuid: host, engine: 'ReplicatedMergeTree', cluster: 'c', ...(replica ? { replica } : {}) });
@@ -171,5 +171,17 @@ describe('zoomRange', () => {
   it('is null across every column', () => {
     expect(zoomRange(cols, 0, 2)).toBeNull();
     expect(zoomRange([], 0, 0)).toBeNull();
+  });
+
+  it('summarizes the merges of a minute: failed ending in it without cancelled ones, the longest, and the span', () => {
+    const row = (name: string, start_ms: number, end_ms: number, error = 0, running = 0) => ({ source_parts: ['p_1_1_0', name], host: 'a', database: 'db', table: 't', partition_id: 'p', name, kind: 'MergeParts', reason: 'RegularMerge', sources: '3', bytes: '10', size_group: error ? -1 : 1, start_ms, end_ms, error, error_name: error ? 'X' : 'OK', exception: '', running, progress: 0.5 });
+    const merges = mapMergesAt([row('p_1_3_1', 0, 90_000), row('p_4_6_1', 61_000, 70_000, 241), row('p_7_9_1', 61_000, 65_000, 236), row('p_1_9_2', 30_000, 200_000, 0, 1), row('p_10_12_1', 50_000, 130_000, 241)]);
+    expect(merges[3]).toMatchObject({ part: 'p_1_9_2', running: true, sources: 3, bytes: 10, sizeGroup: 1, progress: 0.5 });
+    expect(mergesAtSummary(merges, 60_000, 120_000)).toEqual({ running: 5, failed: 1, longestMs: 170_000, span: { startMs: 0, endMs: 200_000 } });
+    // The merge of a source part: the latest to start.
+    expect(mergeOfPart(merges, 'a', 'p_1_1_0')?.part).toBe('p_4_6_1');
+    expect(mergeOfPart(merges, 'a', 'p_1_3_1')?.part).toBe('p_1_3_1');
+    expect(mergeOfPart(merges, 'b', 'p_1_1_0')).toBeNull();
+    expect(mergesAtSummary([], 60_000, 120_000)).toEqual({ running: 0, failed: 0, longestMs: null, span: { startMs: 60_000, endMs: 120_000 } });
   });
 });

@@ -1,22 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { Link, useLocation } from 'react-router-dom';
-import { DEFAULT_FLOW_WINDOW, GROUPS, flowColumns, flowWindow, groupMerges, instanceKey, limitsMatchHistory, logicalTables, num, selectInstances, selectLimitInstances, selectPeers, sharedHostPrefix, snapshotLoad, type FlowScope, type HostLoad, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
+import { DEFAULT_FLOW_WINDOW, GROUPS, flowColumns, flowWindow, groupMerges, instanceKey, limitsMatchHistory, logicalTables, mergeOfPart, mergesAtSummary, num, selectInstances, selectLimitInstances, selectPeers, sharedHostPrefix, snapshotLoad, type FlowScope, type GroupPartSort, type HostLoad, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
 import { useUrlState } from '../../hooks/useUrlState';
 import { useReturnToOrigin } from '../../hooks/useReturnToOrigin';
 import { BackLink } from '../common/BackLink';
 import { defineShareSchema } from '../../share/shareSchema';
-import { useGroupPartsAt, useLargestParts, usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology } from '../../hooks/usePartFlow';
+import { useGroupPartsAt, useLargestParts, useMergesAt, usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology } from '../../hooks/usePartFlow';
 import { PermissionGate } from '../shared/PermissionGate';
+import { useCapabilityCheck } from '../shared/RequiresCapability';
 import { segmentsStyle } from '../timeline/TimeTravelSegments.styles';
-import { FlowScene, type BlockSelection } from './FlowScene';
+import { COLOURS, FlowScene, type BlockSelection } from './FlowScene';
 import { LoadBar, TablesOverview } from './TablesOverview';
 import { FlowLoading } from './FlowLoading';
 import { PartitionPicker } from './PartitionPicker';
+import { PartHover, type HoverPart } from './PartHover';
 import { WindowPicker } from './WindowPicker';
-import { bytesLabel, columnTimeLabel, countLabel } from './format';
+import { bytesLabel, clock, columnTimeLabel, countLabel, durationLabel, timeOn } from './format';
 import { mergeDetailUrl, mergesUrl } from './links';
 
 const VALUES: [PartsValue, string, string][] = [['avg', 'Avg', 'time-weighted average active parts per minute'], ['max', 'Max', 'highest active parts in each minute'], ['min', 'Min', 'lowest active parts in each minute']];
@@ -52,6 +54,8 @@ const page = css`
   .detail table { width: 100%; border-collapse: collapse; font-size: 12px; }
   .detail th, .detail td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border-primary); }
   .detail th { color: var(--text-muted); font-weight: 500; }
+  .detail th button.sort { all: unset; cursor: pointer; } .detail th button.sort:hover, .detail th[aria-sort] button.sort { color: var(--text-primary); }
+  .detail th .arrow { margin-left: 3px; opacity: 0; } .detail th button.sort:hover .arrow { opacity: .45; } .detail th[aria-sort] .arrow { opacity: 1; }
   .merges-link { color: #417cdf; font-weight: 600; text-decoration: none; } .merges-link:hover { text-decoration: underline; }
   .pager { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 8px; font-size: 12px; }
   .pager button { padding: 2px 9px; } .pager button:disabled { opacity: .4; cursor: default; }
@@ -120,7 +124,9 @@ export default function PartFlow() {
   const peers = useMemo(() => selectPeers(groups, instances), [groups, instances]);
   const limitsOn = useMemo(() => selectLimitInstances(scope, instances, peers), [scope, instances, peers]);
   // One snapshot of every replica and partition; shard, replica and partition choices project it without reloading.
-  const { flow, snapshot, loading, steps } = usePartFlow(service, groups, logical ? instances : [], peers, limitsOn, window, revision);
+  // Pages render after the first capability probe; metric_log holds the merge pool history.
+  const metricLog = useCapabilityCheck(['metric_log']).available;
+  const { flow, snapshot, loading, steps } = usePartFlow(service, groups, logical ? instances : [], peers, limitsOn, window, revision, metricLog);
   // Active parts and max active parts per partition of every replica and shard, for the scope buttons.
   const load = useMemo(() => snapshot ? snapshotLoad(snapshot, groups) : null, [snapshot, groups]);
   // Partitions of the counted replicas, with their activity in the window.
@@ -152,10 +158,18 @@ export default function PartFlow() {
   const groupParts = useLargestParts(service, instances, minute ? null : selectedGroup, snapshot ? snapshot.end.getTime() : null);
   // Parts of the block's minute, one page at a time; another block or scope starts again at the first page.
   const PAGE_SIZE = 20;
-  const pageKey = `${selectedGroup}-${minute?.startMs}-${instances.map(i => `${i.host}/${i.partition ?? ''}`).join(',')}`;
+  // Sorted on the server across pages; none: failed first, then largest.
+  const [partSort, setPartSort] = useState<{ by: GroupPartSort; descending: boolean } | undefined>(undefined);
+  const sortParts = (by: GroupPartSort) => setPartSort(current => current?.by === by ? { by, descending: !current.descending } : { by, descending: by === 'bytes' || by === 'failed' });
+  const pageKey = `${selectedGroup}-${minute?.startMs}-${instances.map(i => `${i.host}/${i.partition ?? ''}`).join(',')}-${partSort?.by}-${partSort?.descending}`;
   const [paging, setPaging] = useState({ key: pageKey, page: 0 });
   const partsPage = paging.key === pageKey ? paging.page : 0;
-  const groupPartsAt = useGroupPartsAt(service, instances, selectedGroup, minute, partsPage, PAGE_SIZE);
+  const groupPartsAt = useGroupPartsAt(service, instances, selectedGroup, minute, partsPage, PAGE_SIZE, partSort);
+  // Merges with a part of the page as a source, running in the block's minute or later (the merge that replaced it).
+  const pageParts = useMemo(() => (groupPartsAt?.value ?? []).map(row => String(row.name)), [groupPartsAt]);
+  // Pointer over a block table row: its part and position.
+  const [rowHover, setRowHover] = useState<{ part: HoverPart; x: number; y: number } | null>(null);
+  const partMerges = useMergesAt(service, instances, minute && pageParts.length ? minute : null, pageParts, snapshot ? snapshot.end.getTime() : null);
   const focusedGroup = groups.find(group => group.key === scope.group);
 
   const step = (label: string, detail: string, done: boolean, failed = false): LoadStep => ({ label, detail, state: failed ? 'error' : done ? 'done' : 'running', ms: null });
@@ -244,7 +258,13 @@ export default function PartFlow() {
       {selectedGroup !== null && (() => { const merges = groupMerges(flow.data.transitions, selectedGroup); return <section ref={detailRef} className="detail" aria-label={`${GROUPS[selectedGroup]} details`}>
         {selected?.column ? (() => {
           const c = selected.column, g = selectedGroup, at = columnTimeLabel(c), rows = groupPartsAt?.value ?? [];
-          const time = (ms: number) => new Date(ms).toLocaleTimeString();
+          // The merge with the part as a source, in the minute or after it, on a bar spanning the minute and those merges.
+          const minuteMerges = partMerges?.value ?? [], span = mergesAtSummary(minuteMerges, minute!.startMs, minute!.endMs).span;
+          const pct = (ms: number) => ((ms - span.startMs) / Math.max(1, span.endMs - span.startMs)) * 100;
+          const sortTh = (by: GroupPartSort, label: string, title?: string) => <th aria-sort={partSort?.by === by ? (partSort.descending ? 'descending' : 'ascending') : undefined} title={title}>
+            <button type="button" className="sort" onClick={() => sortParts(by)}>{label}<span className="arrow">{partSort?.by === by ? (partSort.descending ? '▾' : '▴') : '▾'}</span></button></th>;
+          // Times of the block's minute day; another day shows its date.
+          const time = (ms: number) => timeOn(ms, c.startMs);
           const from = { from: { path: `${location.pathname}${location.search}`, label: 'Part flow' } };
           // A part name opens the merge that created it on that host; L0 parts come from INSERT, so they have none.
           const partLink = (row: typeof rows[number], part: string) => <Link className="merges-link mono" state={from} title="Open merge"
@@ -256,16 +276,33 @@ export default function PartFlow() {
               <div><b>{groupPartsAt?.value ? countLabel(rows.length ? num(rows[0].total) : 0) : '—'}</b><span title="active at any second of the minute">parts active in the minute</span></div>
               {g === 0 && <div><b>{c.newParts === null ? '—' : countLabel(Math.round(c.newParts))}</b><span>new parts /min</span></div>}
               {c.failedGroups[g] > 0 && <div><b className="err">{countLabel(c.failedGroups[g])}</b><span>failed merges</span></div>}
+              {c.pool && <div><b>{`${c.pool.tasks.toFixed(1)} / ${countLabel(c.pool.size)}`}</b><span title="metric_log BackgroundMergesAndMutationsPoolTask, average; BackgroundMergesAndMutationsPoolSize">{`merge pool tasks${flow.data.pool ? ` · ${flow.data.pool.host}` : ''}`}</span></div>}
             </div>
+            {partMerges?.error && <details className="err"><summary>Merges unavailable</summary>{partMerges.error}</details>}
             {!groupPartsAt ? <p className="muted">Loading parts…</p> : groupPartsAt.error ? <p className="err">{groupPartsAt.error}</p> :
-              <table><thead><tr><th>Part</th><th>Host</th><th>Partition</th><th>Size</th><th>Rows</th><th>Level</th><th>Created</th><th>Removed</th><th>Merge status</th></tr></thead>
-                <tbody>{rows.map(row => <tr key={`${row.host}-${row.name}`}><td className="mono">{num(row.level) > 0 ? partLink(row, String(row.name)) : String(row.name)}</td><td>{String(row.host)}</td><td>{String(row.partition_id)}</td><td>{bytesLabel(num(row.bytes))}</td><td>{countLabel(num(row.rows))}</td><td>{num(row.level)}</td>
+              <table><thead><tr>{sortTh('name', 'Part')}{sortTh('host', 'Host')}{sortTh('partition', 'Partition')}{sortTh('bytes', 'Size')}{sortTh('born', 'Created')}{sortTh('died', 'State', 'system.parts active, or the part_log event that removed the part')}
+                <th title="merge with the part as a source, in the minute or after it; part_log duration_ms, system.merges elapsed; the minute boxed">{`Merge ${clock(span.startMs)} → ${clock(span.endMs)}`}</th><th style={{ textAlign: 'right' }}>Duration</th>{sortTh('failed', 'Merge status', 'failed merges with the part as a source in the minute')}</tr></thead>
+                <tbody>{rows.map(row => {
+                  const m = mergeOfPart(minuteMerges, String(row.host), String(row.name));
+                  const colour = m && m.error && m.error !== 236 ? '#c64c59' : m && m.sizeGroup >= 0 ? COLOURS[m.sizeGroup] : 'var(--text-muted)';
+                  const hoverPart: HoverPart = { name: String(row.name), host: String(row.host), partition: String(row.partition_id), bytes: num(row.bytes), rows: num(row.rows), level: num(row.level),
+                    bornMs: num(row.born_ms), diedMs: row.died_ms === null ? null : num(row.died_ms), mergedInto: String(row.merged_into ?? '') };
+                  return <tr key={`${row.host}-${row.name}`} onMouseMove={event => setRowHover({ part: hoverPart, x: event.clientX, y: event.clientY })} onMouseLeave={() => setRowHover(null)}><td className="mono">{num(row.level) > 0 ? partLink(row, String(row.name)) : String(row.name)}</td><td>{String(row.host)}</td><td>{String(row.partition_id)}</td><td>{bytesLabel(num(row.bytes))}</td>
                   <td>{time(num(row.born_ms))}</td>
-                  <td>{row.died_ms === null ? 'active' : <>{time(num(row.died_ms))}{row.merged_into ? <> → {partLink(row, String(row.merged_into))}</> : null}</>}</td>
-                  {num(row.failed) > 0
-                    ? <td className="err" title={String(row.exception)}>{`failed ×${countLabel(num(row.failed))} · ${num(row.error_code)} ${String(row.error_name)}`}</td>
-                    : <td className="muted" title="no failed merge with this part as a source in the minute">ok</td>}</tr>)}
+                  <td>{row.died_ms === null ? 'active' : row.merged_into ? <>{`merged ${time(num(row.died_ms))} → `}{partLink(row, String(row.merged_into))}</> : `removed ${time(num(row.died_ms))}`}</td>
+                  <td>{m && <div style={{ position: 'relative', width: 200, height: 12, background: 'rgba(127,127,127,.12)', borderRadius: 3 }}>
+                    <i style={{ position: 'absolute', top: 2, height: 8, borderRadius: 2, left: `${pct(m.startMs)}%`, width: `${Math.max(.6, pct(m.endMs) - pct(m.startMs))}%`, background: colour, opacity: m.running ? .6 : 1 }} />
+                    <i style={{ position: 'absolute', top: -3, bottom: -3, left: `${pct(minute!.startMs)}%`, width: `${Math.max(.4, pct(minute!.endMs) - pct(minute!.startMs))}%`, borderLeft: '1px solid var(--text-primary)', borderRight: '1px solid var(--text-primary)' }} />
+                  </div>}</td>
+                  <td style={{ textAlign: 'right' }}>{m ? `${durationLabel(m.endMs - m.startMs)}${m.running ? '+' : ''}` : ''}</td>
+                  {m?.running
+                    ? <td className="muted">{`running · ${Math.round(m.progress * 100)}%`}</td>
+                    : num(row.failed) > 0
+                    ? <td className="err">{`failed ×${countLabel(num(row.failed))} · ${num(row.error_code)} ${String(row.error_name)}`}</td>
+                    : <td className="muted">ok</td>}</tr>; })}
                   {!rows.length && <tr><td colSpan={9} className="muted">No parts in this group in this minute</td></tr>}</tbody></table>}
+            {/* Only while the part is still listed: a reload or page change can remove the row under the pointer without a mouseleave. */}
+            {rowHover && rows.some(row => String(row.host) === rowHover.part.host && String(row.name) === rowHover.part.name) && <PartHover part={rowHover.part} merge={mergeOfPart(minuteMerges, rowHover.part.host, rowHover.part.name)} mergesLoaded={!!partMerges} refMs={c.startMs} x={rowHover.x} y={rowHover.y} />}
             {rows.length > 0 && num(rows[0].total) > PAGE_SIZE && (() => {
               const total = num(rows[0].total), last = Math.ceil(total / PAGE_SIZE) - 1;
               return <div className="pager" aria-label="Parts pages">

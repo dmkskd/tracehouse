@@ -8,6 +8,12 @@ export interface FlowSnapshot {
   parts: Row[] | null;
   queries: Row[] | null;
   metadata: Record<'tables' | 'settings' | 'metrics' | 'merges', Row[]> | null;
+  /** Earliest part_log row per host (host, first_ms); null when not read. */
+  partLogStart?: Row[] | null;
+  /** metric_log per host and minute (host, minute_ms, tasks, size); null when not read. */
+  pool?: Row[] | null;
+  /** Merge pool tasks per host, table, partition_id and minute (part_log, system.merges); null when not read. */
+  poolTasks?: Row[] | null;
   errors: Record<string, string>;
 }
 const zeros = () => GROUPS.map(() => 0);
@@ -256,6 +262,23 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
   const metrics = (host: string, name: string) => num(meta?.metrics.find(r => r.host === host && r.metric === name)?.value);
   const pool = [...peerHosts].sort((a, b) => metrics(b, 'BackgroundMergesAndMutationsPoolTask') - metrics(a, 'BackgroundMergesAndMutationsPoolTask') || a.localeCompare(b))[0] ?? '';
   const partLogAvailable = snapshot.events !== null && snapshot.parts !== null;
+  // The latest first part_log row of the counted hosts; a host without rows has none in the interval (after its last minute).
+  const firstLogged = snapshot.partLogStart && instances.length
+    ? Math.max(...[...new Set(instances.map(i => i.host))].map(host => num(snapshot.partLogStart!.find(r => r.host === host)?.first_ms ?? (minutes[minutes.length - 1] ?? end) + 60000)))
+    : null;
+  // Merge pool: the counted host with the most pool tasks over the interval; its tasks for the scope.
+  const poolRows = (snapshot.pool ?? []).filter(r => instances.some(i => i.host === r.host));
+  const poolLoad = new Map<string, number>();
+  for (const r of poolRows) poolLoad.set(String(r.host), (poolLoad.get(String(r.host)) ?? 0) + num(r.tasks));
+  const poolHost = [...poolLoad].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
+  const poolByMinute = new Map(poolRows.filter(r => r.host === poolHost).map(r => [num(r.minute_ms), r]));
+  const scopeTasks = new Map<number, number>();
+  for (const r of snapshot.poolTasks ?? []) if (r.host === poolHost && match(r)) scopeTasks.set(num(r.minute_ms), (scopeTasks.get(num(r.minute_ms)) ?? 0) + num(r.tasks));
+  const poolInstance = instances.find(i => i.host === poolHost);
+  const mergePool: FlowData['pool'] = snapshot.pool && poolHost && poolInstance ? {
+    host: poolHost, freeToLower: limitOf(meta, poolInstance, 'number_of_free_entries_in_pool_to_lower_max_size_of_merge'),
+    minutes: minutes.map(m => { const r = poolByMinute.get(m); return r ? { size: num(r.size), tasks: num(r.tasks), scope: snapshot.poolTasks ? scopeTasks.get(m) ?? 0 : null } : null; }),
+  } : null;
   return {
     minutes, current: snapshot.parts ? current : null, history: partLogAvailable ? snapshotHistory([...lives.values()].filter(l => !l.row || inPartition(l.row)), minutes) : null,
     rates: partLogAvailable ? rates : null, transitions: partLogAvailable ? [...transitions.values()].sort((a, b) => a.from - b.from || a.to - b.to) : null,
@@ -269,6 +292,8 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
     inserts: snapshot.queries ? minutes.map(minute => (insertsByMinute.get(minute) ?? []).reduce<{ inserts: number; delayed: number; rejected: number }>((s, r) => ({ inserts: s.inserts + (r.status === 'QueryFinish' ? num(r.executions) : 0), delayed: s.delayed + num(r.delayed) * num(r.executions), rejected: s.rejected + num(r.rejected) * num(r.executions) }), { inserts: 0, delayed: 0, rejected: 0 })) : null,
     reads: snapshot.queries ? minutes.map(minute => querySummary(readsByMinute.get(minute) ?? [])) : null,
     readsNow: snapshot.queries && now.length ? querySummary(now) : null, readsPrevious: snapshot.queries && previous.length ? querySummary(previous) : null,
+    partLogStartMs: firstLogged !== null && firstLogged > start ? firstLogged : null,
+    pool: mergePool,
     merging: meta ? { running: meta.merges.filter(peerMatch).length, poolHost: pool, poolTask: metrics(pool, 'BackgroundMergesAndMutationsPoolTask'), poolSize: metrics(pool, 'BackgroundMergesAndMutationsPoolSize') } : null,
     errors: snapshot.errors,
   };

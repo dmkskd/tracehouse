@@ -49,8 +49,20 @@ export interface FlowData {
   /** Active parts per merge level in each size group: levels[group] = [{ level, parts }]. */
   levels: { level: number; parts: number }[][] | null;
   merging: { running: number; poolHost: string; poolTask: number; poolSize: number } | null;
+  /**
+   * Merge pool of one counted host, the one with the most pool tasks over the interval, per minute (null: no metric_log row):
+   * size = BackgroundMergesAndMutationsPoolSize, tasks = average BackgroundMergesAndMutationsPoolTask, scope = average
+   * merges and mutations of the scope (table or partition) running (null without part_log). freeToLower:
+   * number_of_free_entries_in_pool_to_lower_max_size_of_merge; with fewer free entries the max merge size is lowered.
+   */
+  pool?: { host: string; freeToLower: number; minutes: (PoolMinute | null)[] } | null;
+  /** First part_log row of the counted hosts when after the interval start: earlier minutes are unknown. Null when part_log covers the interval. */
+  partLogStartMs?: number | null;
   errors: Record<string, string>;
 }
+/** A merge or mutation running in a minute. sizeGroup -1: failed, no result part. error 236 (ABORTED): cancelled. */
+export interface MinuteMerge { host: string; database: string; table: string; partition: string; part: string; kind: string; reason: string; sources: number; sourceParts: string[]; bytes: number; sizeGroup: number; startMs: number; endMs: number; error: number; errorName: string; exception: string; running: boolean; progress: number }
+export interface PoolMinute { size: number; tasks: number; scope: number | null }
 export interface LoadedFlow { key: string; data: FlowData; start: Date; end: Date }
 export interface LoadStep { label: string; detail: string; state: 'pending' | 'running' | 'done' | 'error'; ms: number | null; startedAt?: number }
 
