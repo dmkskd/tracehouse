@@ -1,17 +1,17 @@
 /**
- * Opens a panel's @query_link / @merge_link / @object_link target on its page, in the same
+ * Opens a panel's @query_link / @merge_link / @object_link / @part_flow_link target on its page, in the same
  * tab, with a back link to this Analytics URL. Closing the opened item returns
  * here (useReturnToOrigin). The drill path is in memory, so it is not restored.
  */
 
 import { useCallback, useMemo } from 'react';
 import { useAppLocation, useNavigate } from '../../hooks/useAppLocation';
-import { objectLinkOn, objectLinkUrlFor, pageLinkUrl, type ParsedDirectives } from './metaLanguage';
+import { objectLinkOn, objectLinkUrlFor, pageLinkUrl, partFlowLinkOn, partFlowLinkUrlFor, type ParsedDirectives } from './metaLanguage';
 
 type LinkKind = 'queryLink' | 'mergeLink';
 
 export function usePageLink(
-  directives: Pick<ParsedDirectives, 'queryLink' | 'mergeLink' | 'objectLinks'> | undefined,
+  directives: Pick<ParsedDirectives, 'queryLink' | 'mergeLink' | 'objectLinks' | 'partFlowLinks'> | undefined,
   rows: Record<string, unknown>[] | undefined,
 ) {
   const navigate = useNavigate();
@@ -44,5 +44,12 @@ export function usePageLink(
     if (link && row) openObject(link.on, row);
   }, [directives, rows, openObject]);
 
-  return useMemo(() => ({ openRow, openLabel, openObject, openObjectLabel }), [openRow, openLabel, openObject, openObjectLabel]);
+  /** @part_flow_link: the clicked column names the table or partition; the same row supplies the rest. */
+  const openPartFlow = useCallback((column: string, row: Record<string, unknown>) => {
+    const link = directives ? partFlowLinkOn(directives, column) : undefined;
+    const url = link ? partFlowLinkUrlFor(link, row) : null;
+    if (url) navigate(url, { state: { from: { path: fromPath, label: 'Analytics' } } });
+  }, [directives, navigate, fromPath]);
+
+  return useMemo(() => ({ openRow, openLabel, openObject, openObjectLabel, openPartFlow }), [openRow, openLabel, openObject, openObjectLabel, openPartFlow]);
 }

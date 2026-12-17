@@ -11,11 +11,14 @@ import {
   chartClickHint,
   pageLinkUrl,
   objectLinkUrlFor,
+  partFlowLinkOn,
+  partFlowLinkUrlFor,
   objectLinkOn,
   type CellStyleRule,
 } from '../metaLanguage';
 import mergeCostQueries from '../queries/mergeCost';
 import mergeQueries from '../queries/merges';
+import partLifecycleQueries from '../queries/partLifecycle';
 import {
   resolveTimeRange,
   resolveDrillParams,
@@ -964,5 +967,41 @@ SELECT db, tbl, user FROM t`;
     expect(objectLinkUrlFor(objectLinkOn(directives, 'tbl')!, { ...row, db: '' })).toBeNull();
     expect(chartClickAction(directives, ['db', 'tbl', 'user'])).toBe('objectLink');
     expect(chartClickHint('objectLink')).toBe('Click to open in the object browser');
+  });
+});
+
+describe('@part_flow_link', () => {
+  const sql = `-- @meta: title='Tables' group='Part Lifecycle'
+-- @part_flow_link: on=table database=database table=table
+-- @part_flow_link: on=partition_id database=database table=table partition=partition_id
+-- @part_flow_link: on=broken database=database
+SELECT database, table, partition_id FROM t`;
+
+  test('a table cell opens the table in Part flow; a partition cell opens that partition; incomplete ones are dropped', () => {
+    const directives = parseDirectives(sql)!;
+    expect(directives.partFlowLinks?.map(link => link.on)).toEqual(['table', 'partition_id']);
+    const row = { database: 'demo', table: 'events', partition_id: '202612' };
+    const url = (column: string, r: Record<string, unknown> = row) => partFlowLinkUrlFor(partFlowLinkOn(directives, column)!, r);
+    const params = (u: string | null) => Object.fromEntries(new URLSearchParams(u!.split('?')[1]));
+    expect(url('table')!.startsWith('/analytics?')).toBe(true);
+    expect(params(url('table'))).toEqual({ tab: 'partflow', pf_table: '["demo","events"]' });
+    expect(params(url('partition_id'))).toEqual({ tab: 'partflow', pf_table: '["demo","events"]', pf_partition: '202612' });
+    expect(url('partition_id', { ...row, partition_id: '' })).toBeNull();
+    expect(url('table', { ...row, database: null })).toBeNull();
+  });
+});
+
+describe('@part_flow_link on the Part Lifecycle by Table panel', { tags: ['analytics'] }, () => {
+  const directives = parseDirectives(partLifecycleQueries.find(q => q.includes("title='Part Lifecycle by Table'"))!)!;
+  const row = { database: 'web', table: 'pageviews_local', max_part_count_partition_id: '202612' };
+  const params = (column: string) => Object.fromEntries(new URLSearchParams(partFlowLinkUrlFor(partFlowLinkOn(directives, column)!, row)!.split('?')[1]));
+
+  test('the table cell opens the table; the partition cell opens that partition', () => {
+    expect(params('table')).toEqual({ tab: 'partflow', pf_table: '["web","pageviews_local"]' });
+    expect(params('max_part_count_partition_id')).toEqual({ tab: 'partflow', pf_table: '["web","pageviews_local"]', pf_partition: '202612' });
+  });
+
+  test('part flow links leave the chart click to the other directives', () => {
+    expect(chartClickAction(directives, Object.keys(row))).toBeNull();
   });
 });

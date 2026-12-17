@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { resolveDeepLink, describeLinkStatus, buildMergeLinkUrl, buildQueryLinkUrl } from '../deep-link-resolution.js';
+import { resolveDeepLink, describeLinkStatus, buildMergeLinkUrl, buildQueryLinkUrl, buildPartFlowLinkUrl } from '../deep-link-resolution.js';
+import { logicalTables } from '../../services/part-flow/topology.js';
 import type { LinkStatus } from '../../services/link-resolver.js';
 
 afterEach(() => {
@@ -72,4 +73,14 @@ it('carries the overview attempt start and replica in merge links', () => {
 it('opens query links on the requested detail tab', () => {
   const params = new URL(buildQueryLinkUrl('q-1', null, 'xray'), 'https://tracehouse.local').searchParams;
   expect(Object.fromEntries(params)).toEqual({ qd_id: 'q-1', qd_tab: 'xray' });
+});
+
+it('opens Part flow on the table Part flow lists under the same key, including names with dots and quotes', () => {
+  const [entry] = logicalTables([{ host: 'h', database: 'my.db', table: "ev'ents.v2", uuid: 'u', engine: 'MergeTree', definition: '' }]);
+  const url = new URL(buildPartFlowLinkUrl('my.db', "ev'ents.v2", "('2026-12', 3)"), 'https://tracehouse.local');
+  expect(url.pathname).toBe('/analytics');
+  expect(url.searchParams.get('tab')).toBe('partflow');
+  expect(url.searchParams.get('pf_table')).toBe(entry.key);
+  expect(url.searchParams.get('pf_partition')).toBe("('2026-12', 3)");
+  expect(new URL(buildPartFlowLinkUrl('a', 'b'), 'https://tracehouse.local').searchParams.has('pf_partition')).toBe(false);
 });

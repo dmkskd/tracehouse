@@ -5,6 +5,8 @@ import { DEFAULT_FLOW_WINDOW, GROUPS, flowColumns, flowWindow, groupMerges, inst
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
 import { useUrlState } from '../../hooks/useUrlState';
+import { useReturnToOrigin } from '../../hooks/useReturnToOrigin';
+import { BackLink } from '../common/BackLink';
 import { defineShareSchema } from '../../share/shareSchema';
 import { useGroupPartsAt, useLargestParts, usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology } from '../../hooks/usePartFlow';
 import { PermissionGate } from '../shared/PermissionGate';
@@ -104,6 +106,8 @@ export default function PartFlow() {
   // The details panel sits below the chart: bring it into view when a block or size group is picked.
   const detailRef = useRef<HTMLElement>(null);
   const location = useLocation();
+  // Opened by a link from a dashboard: the origin, read on mount; Part flow's own URL updates drop it.
+  const { from: cameFrom } = useReturnToOrigin();
 
   const catalog = usePartFlowCatalog(service, cluster);
   // Distributed routing tables resolve to their MergeTree destination; list the MergeTree tables directly.
@@ -201,6 +205,7 @@ export default function PartFlow() {
   return <div className={page}>
     <header className="pf-header">
     <div className="bar head title-row">
+      <BackLink from={cameFrom} />
       {logical ? <><button className="back" onClick={() => openTable(null)}>← All tables</button><h2>{logical.database}.{logical.table}</h2></> : <h2>All tables</h2>}
       <span className="grow" />
     </div>

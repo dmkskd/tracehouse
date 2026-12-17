@@ -23,11 +23,14 @@ const queries: string[] = [
 -- @cell: column=pct_of_throw_limit type=gauge max=100 unit=%
 -- @cell: column=failed_merges type=rag green<1 amber<10
 -- @cell: column=active_parts_change_trend type=sparkline ref=0 color=#f0883e
+-- @part_flow_link: on=table database=database table=table
+-- @part_flow_link: on=max_part_count_partition_id database=database table=table partition=max_part_count_partition_id
 WITH
     (SELECT toUInt64(value) FROM system.merge_tree_settings WHERE name = 'parts_to_delay_insert') AS delay_limit,
     (SELECT toUInt64(value) FROM system.merge_tree_settings WHERE name = 'parts_to_throw_insert') AS throw_limit
 SELECT
-    concat(p.database, '.', p.table) AS table_name,
+    p.database AS database,
+    p.table AS table,
     multiIf(
         p.max_part_count_for_partition >= parts_to_throw_insert * 0.9, 'near_too_many_parts',
         p.max_part_count_for_partition > parts_to_delay_insert, 'inserts_delayed',

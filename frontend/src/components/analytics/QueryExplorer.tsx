@@ -35,6 +35,7 @@ import {
   parseCellStyles, parseRagRules, parseChartDirective, parseDirectives, resolveQueryRef,
   parseSummaryDirectives, type SummaryDirectives, chartClickAction, chartClickHint, type ChartClickAction,
 } from './metaLanguage';
+import { useUserPreferenceStore } from '../../stores/userPreferenceStore';
 import { usePageLink } from './usePageLink';
 import { LinkQueryModal } from './LinkQueryModal';
 import { PartInspector } from '../database/PartInspector';
@@ -517,6 +518,8 @@ export const QueryExplorer: React.FC<QueryExplorerProps> = ({ urlState, onUrlSta
 
   // @query_link / @merge_link: open the clicked query or merge on its page (usePageLink)
   const pageLink = usePageLink(currentQuery?.directives, result?.rows);
+  // @part_flow_link opens the Part flow tab, shown only with experimental features on.
+  const experimentalEnabled = useUserPreferenceStore(s => s.experimentalEnabled);
   const isQueryLinkable = !!(currentQuery?.directives.queryLink?.on) &&
     (!result || result.columns.includes(currentQuery.directives.queryLink.on));
   const isMergeLinkable = !!(currentQuery?.directives.mergeLink?.on) &&
@@ -1195,6 +1198,8 @@ export const QueryExplorer: React.FC<QueryExplorerProps> = ({ urlState, onUrlSta
                 onQueryLinkClick={isQueryLinkable ? row => pageLink.openRow('queryLink', row) : undefined}
                     objectLinkColumns={currentQuery?.directives.objectLinks?.map(link => link.on)}
                     onObjectLinkClick={pageLink.openObject}
+                    partFlowLinkColumns={experimentalEnabled ? currentQuery?.directives.partFlowLinks?.map(link => link.on) : undefined}
+                    onPartFlowLinkClick={pageLink.openPartFlow}
                 enableRowDetails
               />
               </div>

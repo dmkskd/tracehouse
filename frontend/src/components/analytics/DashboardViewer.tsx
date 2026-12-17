@@ -910,6 +910,8 @@ const DashboardPanelCard: React.FC<{
 
   // @query_link / @merge_link: open the clicked query or merge on its page (usePageLink)
   const pageLink = usePageLink(preset?.directives, result?.rows);
+  // @part_flow_link opens the Part flow tab, shown only with experimental features on.
+  const experimentalEnabled = useUserPreferenceStore(s => s.experimentalEnabled);
   const isQueryLinkable = !!(preset?.directives.queryLink?.on) &&
     (!result || result.columns.includes(preset.directives.queryLink.on));
   const isMergeLinkable = !!(preset?.directives.mergeLink?.on) &&
@@ -1180,6 +1182,8 @@ const DashboardPanelCard: React.FC<{
                     onQueryLinkClick={isQueryLinkable ? row => pageLink.openRow('queryLink', row) : undefined}
                     objectLinkColumns={preset?.directives.objectLinks?.map(link => link.on)}
                     onObjectLinkClick={pageLink.openObject}
+                    partFlowLinkColumns={experimentalEnabled ? preset?.directives.partFlowLinks?.map(link => link.on) : undefined}
+                    onPartFlowLinkClick={pageLink.openPartFlow}
                     compact
                     enableRowDetails
                   />

@@ -10,6 +10,7 @@
  *   -- @link:       modal popup navigation between queries
  *   -- @merge_link: click a merge attempt to open it on the Merges page
  *   -- @object_link: click a table, user or role to open it in the object browser (repeatable)
+ *   -- @part_flow_link: click a table or partition_id to open it in Part flow (repeatable)
  *   -- @requires:   minimum ClickHouse version
  *   -- Source:      attribution URL
  */
@@ -18,7 +19,7 @@ import {
   isClickHouseVersionAtLeast,
   parseClickHouseVersion,
 } from '../utils/clickhouse-version.js';
-import { buildMergeLinkUrl, buildMergeRecordLinkUrl, buildQueryLinkUrl } from '../utils/deep-link-resolution.js';
+import { buildMergeLinkUrl, buildMergeRecordLinkUrl, buildPartFlowLinkUrl, buildQueryLinkUrl } from '../utils/deep-link-resolution.js';
 import { objectLinkUrl } from '../services/object-browser/presentation/links.js';
 
 /* ─── types ─── */
@@ -181,6 +182,8 @@ export interface ParsedDirectives {
   mergeLink?: MergeLinkDirective;
   /** @object_link: click a cell to open that table, user or role in the object browser. One per clickable column. */
   objectLinks?: ObjectLinkDirective[];
+  /** @part_flow_link: click a cell to open that table, or one of its partitions, in Part flow. One per clickable column. */
+  partFlowLinks?: PartFlowLinkDirective[];
   /** All cell style rules (rag, gauge, sparkline) from @cell: directives. */
   cellStyles: CellStyleRule[];
   summaries?: SummaryDirectives;
@@ -195,6 +198,15 @@ export interface ParsedDirectives {
  * `kind=table` needs `database` and `table`, and may add `user` (focus shows that user's
  * paths to the table); `kind=user` needs `user`; `kind=role` needs `role`.
  */
+/** `-- @part_flow_link: on=<col> database=<col> table=<col> [partition=<col>]` */
+export interface PartFlowLinkDirective {
+  /** Clickable column (table cell) */
+  on: string;
+  database: string;
+  table: string;
+  partition?: string;
+}
+
 export interface ObjectLinkDirective {
   /** Clickable column (chart group_by / table cell) */
   on: string;
@@ -731,6 +743,14 @@ export function parseDirectives(sql: string): ParsedDirectives | null {
   }
   if (objectLinks.length) result.objectLinks = objectLinks;
 
+  const partFlowLinks: PartFlowLinkDirective[] = [];
+  for (const match of sql.matchAll(/--\s*@part_flow_link:\s*(.+)/gi)) {
+    const field = (name: string) => match[1].match(new RegExp(`\\b${name}=(\\w+)`))?.[1];
+    const on = field('on'), database = field('database'), table = field('table'), partition = field('partition');
+    if (on && database && table) partFlowLinks.push({ on, database, table, ...(partition ? { partition } : {}) });
+  }
+  if (partFlowLinks.length) result.partFlowLinks = partFlowLinks;
+
   const requiresMatch = sql.match(
     /--\s*@requires:\s*clickhouse\s*>=\s*(\d+\.\d+(?:\.\d+)?)/i,
   );
@@ -786,6 +806,25 @@ export function objectLinkUrlFor(link: ObjectLinkDirective, row: Record<string, 
   const role = value(link.role);
   return role ? objectLinkUrl({ kind: 'role', role }) : null;
 }
+
+/**
+ * Part flow URL for the table (and partition, when the directive names one) in `row`, or null
+ * when the row lacks a value. App-relative; the caller maps it to the standalone or Grafana href.
+ */
+export function partFlowLinkUrlFor(link: PartFlowLinkDirective, row: Record<string, unknown>): string | null {
+  const value = (col?: string) => {
+    const v = col ? row[col] : undefined;
+    return v == null || v === '' ? undefined : String(v);
+  };
+  const database = value(link.database), table = value(link.table);
+  if (!database || !table) return null;
+  if (link.partition && !value(link.partition)) return null;
+  return buildPartFlowLinkUrl(database, table, value(link.partition));
+}
+
+/** The @part_flow_link of a clicked column, if any. */
+export const partFlowLinkOn = (directives: Pick<ParsedDirectives, 'partFlowLinks'>, column: string): PartFlowLinkDirective | undefined =>
+  directives.partFlowLinks?.find(link => link.on === column);
 
 /** The @object_link of a clicked column, if any. */
 export const objectLinkOn = (directives: Pick<ParsedDirectives, 'objectLinks'>, column: string): ObjectLinkDirective | undefined =>

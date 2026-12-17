@@ -211,6 +211,12 @@ describe('Preset analytics query smoke tests', { tags: ['analytics'] }, () => {
       sql = resolveDrillParams(sql, {});
       const rows = await ctx.adapter.executeQuery(sql);
       expect(Array.isArray(rows)).toBe(true);
+      // @part_flow_link names result columns: each must be in the panel's result.
+      const linkColumns = (parsed?.directives.partFlowLinks ?? [])
+        .flatMap(link => [link.on, link.database, link.table, link.partition ?? link.on]);
+      if (linkColumns.length && rows.length) {
+        expect(linkColumns.filter(column => !(column in rows[0]))).toEqual([]);
+      }
     });
   }
 });

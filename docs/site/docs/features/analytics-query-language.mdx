@@ -139,6 +139,24 @@ Makes a table column clickable. Clicking a cell value opens a **modal popup** th
 
 The target query receives the clicked value via the standard `{{drill:column | fallback}}` or `{{drill_value:column | fallback}}` placeholders.
 
+### `@part_flow_link` - Open a table in Part flow
+
+Makes a table column clickable. Clicking a cell opens the table from the same row in Part flow, in the same tab. The back button in Part flow returns to the dashboard. With `partition`, Part flow opens on that partition. A panel can have one `@part_flow_link:` line per clickable column.
+
+```sql
+-- @part_flow_link: on=table database=database table=table
+-- @part_flow_link: on=max_part_count_partition_id database=database table=table partition=max_part_count_partition_id
+```
+
+| Parameter   | Required | Description |
+|-------------|----------|-------------|
+| `on`        | Yes      | Column whose cells are clickable |
+| `database`  | Yes      | Column holding the database name |
+| `table`     | Yes      | Column holding the table name |
+| `partition` | No       | Column holding the partition ID |
+
+A cell is not clickable when the row has no database, table, or (with `partition`) partition value. Part flow is experimental, so the links appear only when experimental features are on. Chart clicks and Grafana export do not support this directive.
+
 ### `@cell` - Table cell decoration
 
 Decorates table columns with visual styles. Each `@cell:` line targets one column with one decoration type. Multiple `@cell:` lines can target the same column (e.g. gauge + rag).

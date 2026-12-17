@@ -31,6 +31,16 @@ export function buildQueryLinkUrl(queryId: string, endedAt?: number | null, tab?
 }
 
 /**
+ * Part flow link for a table, optionally scoped to one partition_id. Part flow is the
+ * Analytics tab `partflow`; its table key is JSON [database, table].
+ */
+export function buildPartFlowLinkUrl(database: string, table: string, partition?: string): string {
+  const params = new URLSearchParams({ tab: 'partflow', pf_table: JSON.stringify([database, table]) });
+  if (partition) params.set('pf_partition', partition);
+  return `/analytics?${params.toString()}`;
+}
+
+/**
  * Merges page link for the merge / mutation producing `partName` on
  * `hostname`. Replicas merge the same part name independently, so the host
  * keeps the link on the replica it came from.

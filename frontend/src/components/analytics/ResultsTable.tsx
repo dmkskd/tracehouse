@@ -55,6 +55,9 @@ export interface ResultsTableProps {
   /** @object_link columns: a click opens the object named in the row in the object browser. */
   objectLinkColumns?: string[];
   onObjectLinkClick?: (column: string, row: Record<string, unknown>) => void;
+  /** @part_flow_link columns: a click opens the table or partition named in the row in Part flow. */
+  partFlowLinkColumns?: string[];
+  onPartFlowLinkClick?: (column: string, row: Record<string, unknown>) => void;
   /** Visual density variant */
   compact?: boolean;
   /** Allow clicking a table row to expand all row values */
@@ -89,6 +92,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
   mergeLinkOnColumn, onMergeLinkClick,
   queryLinkOnColumn, onQueryLinkClick,
   objectLinkColumns, onObjectLinkClick,
+  partFlowLinkColumns, onPartFlowLinkClick,
   compact = false,
   enableRowDetails = false,
 }) => {
@@ -279,7 +283,8 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                   const isMergeLink = hasMergeLink && col === mergeLinkOnColumn;
                   const isQueryLink = hasQueryLink && col === queryLinkOnColumn;
                   const isObjectLink = !!onObjectLinkClick && !!objectLinkColumns?.includes(col) && row[col] != null && row[col] !== '';
-                  const isClickable = isLink || isDrill || isPartLink || isMergeLink || isQueryLink || isObjectLink;
+                  const isPartFlowLink = !!onPartFlowLinkClick && !!partFlowLinkColumns?.includes(col) && row[col] != null && row[col] !== '';
+                  const isClickable = isLink || isDrill || isPartLink || isMergeLink || isQueryLink || isObjectLink || isPartFlowLink;
                   const cellValue = formatAnalyticsCell(formatCell(row[col], col), col, row);
                   const ragColor = getRagColor(col, row[col], cellStyles);
                   const numeric = numericCols.has(col);
@@ -338,8 +343,8 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({
                       textAlign: numeric ? 'right' : 'left',
                       fontVariantNumeric: numeric ? 'tabular-nums' : undefined,
                     }}
-                    title={isDrill && drillIntoQuery ? `Drill into: ${drillIntoQuery}` : isPartLink ? 'Open part details' : isMergeLink ? 'Open this merge on the Merges page' : isQueryLink ? 'Open this query on the Queries page' : isObjectLink ? 'Open in the object browser' : enableRowDetails ? 'Open row details' : undefined}
-                    onClick={isLink ? (e) => { e.stopPropagation(); onLinkClick!(col, cellValue); } : isDrill ? (e) => { e.stopPropagation(); onDrillClick!(col, cellValue); } : isPartLink ? (e) => { e.stopPropagation(); onPartLinkClick!(col, cellValue, row); } : isMergeLink ? (e) => { e.stopPropagation(); onMergeLinkClick!(row); } : isQueryLink ? (e) => { e.stopPropagation(); onQueryLinkClick!(row); } : isObjectLink ? (e) => { e.stopPropagation(); onObjectLinkClick!(col, row); } : undefined}
+                    title={isDrill && drillIntoQuery ? `Drill into: ${drillIntoQuery}` : isPartLink ? 'Open part details' : isMergeLink ? 'Open this merge on the Merges page' : isQueryLink ? 'Open this query on the Queries page' : isObjectLink ? 'Open in the object browser' : isPartFlowLink ? 'Open in Part flow' : enableRowDetails ? 'Open row details' : undefined}
+                    onClick={isLink ? (e) => { e.stopPropagation(); onLinkClick!(col, cellValue); } : isDrill ? (e) => { e.stopPropagation(); onDrillClick!(col, cellValue); } : isPartLink ? (e) => { e.stopPropagation(); onPartLinkClick!(col, cellValue, row); } : isMergeLink ? (e) => { e.stopPropagation(); onMergeLinkClick!(row); } : isQueryLink ? (e) => { e.stopPropagation(); onQueryLinkClick!(row); } : isObjectLink ? (e) => { e.stopPropagation(); onObjectLinkClick!(col, row); } : isPartFlowLink ? (e) => { e.stopPropagation(); onPartFlowLinkClick!(col, row); } : undefined}
                     >{renderCell ? renderCell(col, row) : cellValue}</td>
                   );
                 })}
