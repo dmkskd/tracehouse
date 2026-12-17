@@ -63,6 +63,27 @@ For full functionality, the following system tables are queried:
 
 Grants are only one of the two requirements. A feature the connecting user has access to can still be unavailable if the server is older than the version that feature needs. See [ClickHouse Compatibility](../reference/clickhouse-compatibility) for the minimum version of each gated feature.
 
+### `readonly` level
+
+TraceHouse sets query settings on some of its requests, for example `date_time_output_format` and `skip_unavailable_shards`. A user with `readonly = 1` cannot change any setting, so these requests fail with an error such as:
+
+```text
+Code: 164. DB::Exception: Cannot modify 'date_time_output_format' setting in readonly mode. (READONLY)
+```
+
+Give the monitoring user `readonly = 2` instead. It still blocks writes and DDL but allows query settings.
+
+```sql
+CREATE SETTINGS PROFILE monitoring_profile SETTINGS readonly = 2;
+ALTER USER monitoring_user SETTINGS PROFILE monitoring_profile;
+```
+
+To check the level of the connected user, run `SELECT getSetting('readonly')`.
+
+:::note
+With `readonly = 2`, ClickHouse allows `KILL QUERY` regardless of grants, and `REVOKE KILL QUERY` has no effect.
+:::
+
 ### Object browser
 
 For navigation, diagram controls, and interpreting configured access answers, see [Object browser](../features/object-browser.mdx).

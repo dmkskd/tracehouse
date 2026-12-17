@@ -109,8 +109,8 @@ Run `just` to see all available commands, organized by group:
 | Group | Commands |
 |-------|----------|
 | `services` | `start`, `stop`, `restart`, `frontend-start` |
-| `docker` | `docker-start`, `docker-start-full`, `docker-stop` |
-| `k8s` | `k8s-start`, `k8s-stop`, `k8s-status` |
+| `docker` | `docker-start`, `docker-start-full`, `docker-stop`, `docker-resume`, `docker-destroy` |
+| `k8s` | `k8s-start`, `k8s-stop`, `k8s-resume`, `k8s-destroy`, `k8s-status` |
 | `local` | `local-start`, `local-stop` |
 | `data` | `data-tools-tui`, `generate-data`, `run-queries`, `run-mutations`, `run-events`, `drop-data` |
 | `test` | `test`, `test-frontend`, `test-core`, `test-core-integration`, `test-data-utils` |
