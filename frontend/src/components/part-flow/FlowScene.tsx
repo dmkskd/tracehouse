@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type MouseEvent, type ReactNode, type CSSProperties } from 'react';
-import { GROUPS, axisTicks, flowColumns, lastMergeByGroup, limitState, sinceLabel, summarize, windowLabel, zoomRange, type FlowColumn, type LoadedFlow, type PartsValue, type Transition } from '@tracehouse/core';
-import { clock, columnTimeLabel as timeLabel, countLabel, rateLabel as rate } from './format';
+import { GROUPS, axisTicks, flowColumns, groupChanges, lastMergeByGroup, limitState, sinceLabel, summarize, trend, windowGroupChange, windowLabel, zoomRange, type FlowColumn, type LoadedFlow, type PartsValue, type Transition } from '@tracehouse/core';
+import { aheadLabel, clock, columnTimeLabel as timeLabel, countLabel, perHourLabel, rateLabel as rate, signedCount } from './format';
 
 /** Size groups, L0 to ≥10 GiB: one hue each so a block's size group reads without the legend. */
 const COLOURS = ['#e0a33a', '#9fd3b4', '#4fa79a', '#4a7fc1', '#2f4b8f', '#6a4c93'];
@@ -46,6 +46,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
   const [pinnedMs, setPinnedMs] = useState<number | null>(null);
   const selectedGroup = selected?.group ?? null;
   const [limitsOpen, setLimitsOpen] = useState(false);
+  const [directionOpen, setDirectionOpen] = useState(false);
   // Drag to zoom: first and current column; moved once the pointer travels past a click.
   const [drag, setDrag] = useState<{ from: number; to: number; x: number; moved: boolean } | null>(null);
   const dragged = useRef(false);
@@ -60,7 +61,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
   const TITLE = 26;                           // title row above each plot
   const it = 16, iy = it + 12, ih = 64;       // INSERT
   const at = iy + ih + TITLE + 8, ay = at + 14, ah = 240;   // active parts
-  const rt = ay + ah + TITLE + 4, ry = rt + 12, rh = 70;    // NewPart vs MergeParts
+  const rt = ay + ah + TITLE + 4, ry = rt + 12, rh = 80;    // active parts change
   const st = ry + rh + TITLE + 4, sy = st + 12, sh = 50;    // SELECT
   const I0 = iy, END = sy + sh;
   const lane = END + 20;
@@ -87,15 +88,18 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
   // Each row's scale ends on a round tick so its y-axis numbers are round.
   const ceilTick = (v: number) => { const t = axisTicks(Math.max(1, v)); return t[t.length - 1]; };
   const imax = ceilTick(Math.max(...cols.map(c => c.insertQueries ?? 0)));
-  const rmax = ceilTick(Math.max(...cols.map(c => Math.max(c.newParts ?? 0, c.merged ?? 0))));
+  // Active parts change per minute by size group, stacked above (added) and below (removed) zero on a symmetric scale.
+  const changes = groupChanges(cols), windowChange = windowGroupChange(cols);
+  const cmax = ceilTick(Math.max(...changes.flatMap(c => c ? [c.reduce((t, v) => t + Math.max(0, v), 0), -c.reduce((t, v) => t + Math.min(0, v), 0)] : [0])));
+  const minutesInWindow = data.minutes.length;
+  const partitionTrend = data.direction?.partition ? trend(data.direction.partition.parts, data.direction.partition.delta, minutesInWindow, data.direction.partition.delay) : null;
+  const replica = data.direction?.replica ?? null, replicaTrend = replica ? trend(replica.parts, replica.delta, minutesInWindow, replica.maxTotal) : null;
   const smax = ceilTick(Math.max(...cols.map(c => c.p95Parts ?? 0)));
   /** y-axis numbers left of the plot with dashed gridlines; the zero line solid. */
   const axis = (y0: number, h: number, hi: number, ticks: number[] = [0, hi / 2, hi]) => ticks.map(v => { const y = y0 + h - (v / hi) * h; return <g key={v}>
     <line x1={cx} x2={cx + cw} y1={y} y2={y} stroke={LINE} strokeDasharray={v > 0 ? '3 4' : undefined} />
     <T x={cx - 8} y={y + 3.5} size={10} fill={MUTED} anchor="end">{Number.isInteger(v) ? countLabel(v) : v.toFixed(1)}</T>
   </g>; });
-  const line = (values: (number | null)[], y0: number, h: number, hi: number) =>
-    values.map((v, i) => v === null ? null : `${colX(i) + colW / 2},${y0 + h - (v / hi) * h}`).filter(Boolean).join(' ');
 
   const insertHint = `INSERT queries per minute writing to this table (query_log QueryFinish, table level, all replicas of the shards). Each creates one or more new parts, counted in NewPart below. Amber mark: DelayedInserts; red: RejectedInserts. ${s.partsPerInsert === null ? '' : `${s.partsPerInsert.toFixed(1)} new parts per INSERT · `}${countLabel(s.delayed ?? 0)} delayed · ${countLabel(s.rejected ?? 0)} rejected inserts`;
   const pinned = pinnedMs === null ? -1 : cols.findIndex(c => c.startMs === pinnedMs);
@@ -190,16 +194,24 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
       return <g>{scale}{items}</g>;
     })()}
 
-    {/* New parts vs merged parts per minute: merged as a line over a soft area, new dashed on top. */}
-    <LaneTitle x={cx} y={rt} name="NEWPART VS" unit="MERGEPARTS · PARTS/MIN" colour={MERGED} hint={'Dashed amber: new parts per minute (part_log NewPart, and DownloadPart of inserted parts).\nBlue: parts removed by merges per minute (MergeParts: source parts − result parts).'} />
-    <T x={cx + cw} y={rt} size={10.5} anchor="end"><tspan fill={NEW}>- - new</tspan><tspan fill={MERGED}>{'   — merged'}</tspan></T>
-    {data.rates && axis(ry, rh, rmax)}
-    {data.rates && cols.length > 1 && <>
-      <polygon points={`${line(cols.map(c => c.merged ?? 0), ry, rh, rmax)} ${colX(n - 1) + colW / 2},${ry + rh} ${colX(0) + colW / 2},${ry + rh}`} fill={MERGED} opacity={.12} />
-      <polyline points={line(cols.map(c => c.merged), ry, rh, rmax)} fill="none" stroke={MERGED} strokeWidth={1.8} />
-      <polyline points={line(cols.map(c => c.newParts), ry, rh, rmax)} fill="none" stroke={NEW} strokeWidth={1.6} strokeDasharray="4 3" />
-    </>}
-    {!data.rates && <T x={cx + cw / 2} y={ry + rh / 2} anchor="middle" fill={MUTED}>Part log rates unavailable</T>}
+    {/* Active parts change per minute by size group: added above zero, removed below, largest size group nearest zero. */}
+    <LaneTitle x={cx} y={rt} name="ACTIVE PARTS CHANGE" unit="BY SIZE GROUP · PARTS/MIN" colour={TEXT} hint={`Change per minute of each size group's active parts (${value}) since the previous column. Merges move parts between size groups: the stack is NewPart − MergeParts in total, not per size group. NewPart and MergeParts per minute: column hover.`} />
+    {data.history && [cmax, 0, -cmax].map(v => { const y = ry + rh / 2 - (v / cmax) * (rh / 2); return <g key={v}>
+      <line x1={cx} x2={cx + cw} y1={y} y2={y} stroke={LINE} strokeDasharray={v !== 0 ? '3 4' : undefined} />
+      <T x={cx - 8} y={y + 3.5} size={10} fill={MUTED} anchor="end">{v > 0 ? `+${countLabel(v)}` : v < 0 ? `−${countLabel(-v)}` : '0'}</T>
+    </g>; })}
+    {data.history && changes.map((c, i) => {
+      if (!c) return null;
+      let up = 0, down = 0;
+      return <g key={i}>{[5, 4, 3, 2, 1, 0].map(g => {
+        const h = (Math.abs(c[g]) / cmax) * (rh / 2);
+        if (h < .3) return null;
+        const y = c[g] > 0 ? ry + rh / 2 - up - h : ry + rh / 2 + down;
+        if (c[g] > 0) up += h; else down += h;
+        return <rect key={g} x={colX(i) + 1} y={y} width={bw} height={h} fill={COLOURS[g]} />;
+      })}</g>;
+    })}
+    {!data.history && <T x={cx + cw / 2} y={ry + rh / 2} anchor="middle" fill={MUTED}>Active-part history unavailable</T>}
 
     {/* SELECT: parts read per query, p95, as a line over a soft area; gaps where no SELECT ran. */}
     <LaneTitle x={cx} y={st} name="SELECT" unit="PARTS READ · P95" colour={PURPLE} hint={selectHint} />
@@ -236,7 +248,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         event.currentTarget.setPointerCapture(event.pointerId);
         setDrag({ from: p.col, to: p.col, x: event.clientX, moved: false });
       }}
-      onPointerMove={event => {
+      onMouseMove={event => {
         const p = pointAt(event, cx, cw, n);
         if (drag && p && (drag.moved || Math.abs(event.clientX - drag.x) > 4)) { setDrag({ ...drag, to: p.col, moved: true }); setHover(null); return; }
         setHover(p ? { col: p.col, group: groupAt(p.col, p.y) } : null);
@@ -250,7 +262,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         if (range) onZoom?.(range);
       }}
       onPointerCancel={() => setDrag(null)}
-      onPointerLeave={() => { if (!drag) setHover(null); }}
+      onMouseLeave={() => { if (!drag) setHover(null); }}
       onDoubleClick={() => onResetZoom?.()}
       onClick={() => {
         // The click that ends a drag neither pins nor selects.
@@ -259,10 +271,28 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         if (hover) setPinnedMs(pinned === hover.col ? null : cols[hover.col].startMs);
       }} />
 
+    {/* ACTIVE PARTS CHANGE title row, right: each size group's change over the window; hover for the direction toward the insert limits.
+        Above the pointer layer, like the limits chip. */}
+    {windowChange && (() => {
+      const items = [0, 1, 2, 3, 4, 5].filter(g => Math.round(windowChange[g]) !== 0 || (now?.[g] ?? 0) > 0);
+      let x = cx + cw;
+      const placed = items.reverse().map(g => { const label = `${GROUPS[g]} ${signedCount(windowChange[g])}`, w = 14 + textWidth(label, 10.5) + 12; x -= w; return { g, x }; }).reverse();
+      const lead = `in ${window}:`, x0 = x - textWidth(lead, 10.5) - 8;
+      return <g onMouseEnter={() => setDirectionOpen(true)} onMouseLeave={() => setDirectionOpen(false)} style={{ cursor: 'default' }} data-window-change>
+        <rect x={x0 - 6} y={rt - 13} width={cx + cw - x0 + 8} height={18} rx={4} fill={directionOpen ? 'rgba(65,124,223,.14)' : 'transparent'} />
+        <T x={x0} y={rt} size={10.5} fill={MUTED}>{lead}</T>
+        {placed.map(({ g, x: gx }) => <g key={g}>
+          <rect x={gx} y={rt - 8} width={9} height={9} rx={2} fill={COLOURS[g]} />
+          <T x={gx + 14} y={rt} size={10.5}>{`${GROUPS[g]} `}<tspan fontWeight={700} fill={windowChange[g] > 0 ? AMBER : windowChange[g] < 0 ? MERGED : MUTED}>{signedCount(windowChange[g])}</tspan></T>
+        </g>)}
+      </g>;
+    })()}
     {/* Insert limits: a chip at the right of the ACTIVE PARTS title row; hover for both limits on a linear gauge. */}
     {limits && (() => {
       const state = { bad: RED, warn: AMBER, ok: TEAL }[limitState(limits.total, limits.delay)];
-      const w = 192, x = cx + cw - w, y = at - 14;
+      // The chip adds the direction of the largest partition over the window when part_log has it.
+      const arrow = partitionTrend && Math.abs(partitionTrend.perHour) >= .05 ? ` · ${partitionTrend.perHour > 0 ? '↗' : '↘'} ${perHourLabel(partitionTrend.perHour)}` : '';
+      const w = 192 + (arrow ? textWidth(arrow, 10.5) + 4 : 0), x = cx + cw - w, y = at - 14;
       const pw = 300, px = cx + cw - pw, py = y + 26, gx = px + 16, gw = pw - 32, gy = py + 58;
       const lx = (v: number) => gx + Math.min(1, v / limits.throw) * gw;
       const rows = [
@@ -273,7 +303,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
       return <g onMouseEnter={() => setLimitsOpen(true)} onMouseLeave={() => setLimitsOpen(false)} style={{ cursor: 'default' }}>
         <rect x={x} y={y} width={w} height={20} rx={10} fill="var(--bg-secondary)" stroke={LINE} />
         <circle cx={x + 12} cy={y + 10} r={3.5} fill={state} />
-        <T x={x + 21} y={y + 14} size={10.5}><tspan fontWeight={700}>{countLabel(limits.total)}</tspan>{` / ${countLabel(limits.delay)} · largest partition`}</T>
+        <T x={x + 21} y={y + 14} size={10.5}><tspan fontWeight={700}>{countLabel(limits.total)}</tspan>{` / ${countLabel(limits.delay)} · largest partition`}{arrow && <tspan fill={partitionTrend!.perHour > 0 ? AMBER : MUTED} fontWeight={700}>{arrow}</tspan>}</T>
         {limitsOpen && <g>
           <rect x={px} y={py} width={pw} height={142} rx={8} fill="var(--bg-secondary)" stroke={LINE} style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.18))' }} />
           <T x={px + 16} y={py + 20} size={11} weight={700}><title>Limits apply per partition on each replica</title>Per-partition limits</T>
@@ -331,6 +361,35 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
             <T x={bx + w - 12} y={at} size={11} weight={r.bold ? 700 : 600} fill={r.colour ?? TEXT} anchor="end">{r.value}</T>
           </g>;
         })}
+      </g>;
+    })()}
+    {/* Direction over the window, from hovering the size groups' change in the ACTIVE PARTS CHANGE title row. */}
+    {directionOpen && (partitionTrend || replicaTrend) && (() => {
+      type Row = { label: string; value: string; colour: string; sub?: boolean };
+      const rising = (v: number) => v > 0 ? AMBER : v < 0 ? MERGED : MUTED;
+      const ahead = (t: { hoursToLimit: number | null }) => t.hoursToLimit === null ? 'not rising' : `in ${aheadLabel(t.hoursToLimit)}`;
+      const p = data.direction?.partition, rows: Row[] = [
+        ...(p && partitionTrend ? [
+          { label: 'max active parts per partition', value: countLabel(p.parts), colour: TEXT },
+          { label: `change in ${window}`, value: `${signedCount(p.delta)} · ${perHourLabel(partitionTrend.perHour)}`, colour: rising(p.delta), sub: true },
+          ...(p.delay > 0 ? [{ label: `parts_to_delay_insert ${countLabel(p.delay)} at this rate`, value: ahead(partitionTrend), colour: MUTED, sub: true }] : []),
+        ] : []),
+        ...(replica && replicaTrend ? [
+          { label: `active parts · ${replica.host}`, value: countLabel(replica.parts), colour: TEXT },
+          { label: `change in ${window}`, value: `${signedCount(replica.delta)} · ${perHourLabel(replicaTrend.perHour)}`, colour: rising(replica.delta), sub: true },
+          ...(replica.maxTotal > 0 ? [{ label: `max_parts_in_total ${countLabel(replica.maxTotal)} at this rate`, value: ahead(replicaTrend), colour: MUTED, sub: true }] : []),
+        ] : []),
+      ];
+      const pw = 340, px = cx + cw - pw, py = rt + 10, h = 40 + rows.length * 17;
+      return <g pointerEvents="none" data-direction-box>
+        <rect x={px} y={py} width={pw} height={h} rx={8} fill="var(--bg-secondary)" stroke={LINE} style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.15))' }} />
+        <T x={px + 14} y={py + 20} size={11} weight={700}>{`Direction over ${window}`}</T>
+        <T x={px + pw - 14} y={py + 20} size={10} fill={MUTED} anchor="end"><title>{`${flow.start.toLocaleString()} → ${flow.end.toLocaleString()}`}</title>part_log</T>
+        <line x1={px + 14} x2={px + pw - 14} y1={py + 28} y2={py + 28} stroke={LINE} />
+        {rows.map((r, i) => { const y = py + 44 + i * 17; return <g key={i}>
+          <T x={px + (r.sub ? 24 : 14)} y={y} size={10.5} fill={r.sub ? MUTED : TEXT}>{r.label}</T>
+          <T x={px + pw - 14} y={y} size={10.5} weight={600} fill={r.colour} anchor="end">{r.value}</T>
+        </g>; })}
       </g>;
     })()}
     {/* Block hover: one size group in one column. */}

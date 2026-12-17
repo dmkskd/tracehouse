@@ -60,6 +60,10 @@ describe('Part flow snapshot projections', () => {
       { host: 'a', partition: 'p', parts: 1001, delta: 1, newParts: 2, failed: 0, delay: 1000 },
       { host: 'a', partition: 'q', parts: 40, delta: 0, newParts: 0, failed: 1, delay: 1000 },
     ]);
+    // Direction: the largest partition is on b, which a does not count; a holds 1,041 active parts, one more than at the window start.
+    s.metadata!.settings.push({ host: 'a', name: 'max_parts_in_total', value: '100000' });
+    expect(project(s).direction).toEqual({ partition: null, replica: { host: 'a', parts: 1041, delta: 1, maxTotal: 100000 } });
+    expect(project(s, 'b').direction!.partition).toEqual({ parts: 1200, delta: 0, delay: 0 });
     // A partition scope keeps every partition of the counted replica in the picker.
     expect(project(s, 'a', 'q').partitionOptions).toEqual(data.partitionOptions);
     const load = snapshotLoad(s, groups);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, firstConsistentMinute, flowWindow, zoomRange, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
+import { axisTicks, firstConsistentMinute, flowWindow, groupChanges, trend, windowGroupChange, zoomRange, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState } from '../model.js';
 import type { FlowData, StorageGroup } from '../../../types/part-flow.js';
 
 const instance = (host: string, replica?: string) => ({ host, database: 'app', table: 'events', uuid: host, engine: 'ReplicatedMergeTree', cluster: 'c', ...(replica ? { replica } : {}) });
@@ -7,7 +7,7 @@ const groups: StorageGroup[] = [
   { key: 's1', label: 'Shard 1', evidence: '', instances: [instance('a', 'a'), instance('b', 'b')] },
   { key: 's2', label: 'Shard 2', evidence: '', instances: [instance('c', 'c'), instance('d', 'd')] },
 ];
-const empty: FlowData = { minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, partitionOptions: null, levels: null, merging: null, errors: {} };
+const empty: FlowData = { minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, partitionOptions: null, direction: null, levels: null, merging: null, errors: {} };
 
 describe('part flow model', () => {
   it('counts one replica per shard for all shards, and the chosen replica for one shard', () => {
@@ -118,6 +118,22 @@ describe('flowWindow', () => {
     expect(flowWindow('CUSTOM:2026-12-10T00:00:00.000Z,2026-12-16T00:00:00.000Z')).toEqual({ minutes: 1440, endMs: Date.parse('2026-12-16T00:00:00.000Z') });
     expect(flowWindow('CUSTOM:2026-12-16T09:00:00.000Z,2026-12-16T08:00:00.000Z')).toEqual({ minutes: 60 });
     expect(flowWindow(undefined)).toEqual({ minutes: 60 });
+  });
+});
+
+describe('direction', () => {
+  it('turns a change over the window into a rate per hour and the hours to a limit', () => {
+    expect(trend(23, 9, 1440, 1000)).toEqual({ perHour: .375, hoursToLimit: 977 / .375 });
+    expect(trend(23, -4, 60, 1000)).toEqual({ perHour: -4, hoursToLimit: null });
+    expect(trend(23, 9, 1440, 0).hoursToLimit).toBeNull();
+  });
+  it('gives each size group\'s change per minute between columns, and over the window', () => {
+    const at = (m: number) => m * 60_000, g = (l0: number, l1: number) => [l0, l1, 0, 0, 0, 0];
+    // Columns of 2 minutes; the first one before the first consistent minute.
+    const cols = [{ startMs: at(0), endMs: at(1), groups: null }, { startMs: at(2), endMs: at(3), groups: g(10, 4) }, { startMs: at(4), endMs: at(5), groups: g(14, 2) }] as unknown as Parameters<typeof groupChanges>[0];
+    expect(groupChanges(cols)).toEqual([null, null, [2, -1, 0, 0, 0, 0]]);
+    expect(windowGroupChange(cols)).toEqual([4, -2, 0, 0, 0, 0]);
+    expect(windowGroupChange(cols.slice(0, 2))).toBeNull();
   });
 });
 

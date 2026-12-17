@@ -93,7 +93,7 @@ export function snapshotMetadataQuery(instances: PartFlowScope[]) {
   // Preserve separate rows for every physical table and host; apply limits and pool selection locally.
   const sections = [
     ['tables', `SELECT hostName() AS host, database, name AS table, engine_full FROM ${from('tables')} WHERE ${hosts} AND (${tables})`],
-    ['settings', `SELECT hostName() AS host, name, value FROM ${from('merge_tree_settings')} WHERE ${hosts} AND name IN ('parts_to_delay_insert', 'parts_to_throw_insert')`],
+    ['settings', `SELECT hostName() AS host, name, value FROM ${from('merge_tree_settings')} WHERE ${hosts} AND name IN ('parts_to_delay_insert', 'parts_to_throw_insert', 'max_parts_in_total')`],
     ['metrics', `SELECT hostName() AS host, metric, value FROM ${from('metrics')} WHERE ${hosts} AND metric IN ('BackgroundMergesAndMutationsPoolTask', 'BackgroundMergesAndMutationsPoolSize')`],
     ['merges', `SELECT hostName() AS host, database, table, partition_id FROM ${from('merges')} WHERE ${where}`],
   ];

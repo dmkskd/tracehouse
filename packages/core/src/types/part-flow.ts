@@ -41,6 +41,11 @@ export interface FlowData {
   partitions: Limits[] | null;
   /** Every partition of the counted replicas, by active parts; Δ, NewPart and failed merges need part_log. */
   partitionOptions: PartitionOption[] | null;
+  /**
+   * Active parts change over the window (part_log, parts created minus parts removed): the largest partition of `limits`,
+   * when it is on a counted replica; the counted replica with the most active parts, against max_parts_in_total.
+   */
+  direction: { partition: { parts: number; delta: number; delay: number } | null; replica: { host: string; parts: number; delta: number; maxTotal: number } | null } | null;
   /** Active parts per merge level in each size group: levels[group] = [{ level, parts }]. */
   levels: { level: number; parts: number }[][] | null;
   merging: { running: number; poolHost: string; poolTask: number; poolSize: number } | null;

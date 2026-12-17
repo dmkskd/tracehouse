@@ -31,7 +31,7 @@ export function limitsMatchHistory(instances: FlowInstance[], partition: string 
   return instances.length === 1 && !!partition && limits?.host === instances[0].host;
 }
 
-export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, partitionOptions: null, levels: null, merging: null, errors });
+export const emptyFlow = (errors: Record<string, string>): FlowData => ({ minutes: [], history: null, current: null, rates: null, inserts: null, reads: null, readsNow: null, readsPrevious: null, transitions: null, limits: null, partitions: null, partitionOptions: null, direction: null, levels: null, merging: null, errors });
 
 /**
  * Index of the first minute from which the reconstruction is consistent. A negative count means parts left without a
@@ -181,6 +181,30 @@ export function zoomRange(cols: FlowColumn[], from: number, to: number): string 
   const a = Math.max(0, Math.min(from, to)), b = Math.min(cols.length - 1, Math.max(from, to));
   if (b < a || (a === 0 && b === cols.length - 1)) return null;
   return `CUSTOM:${new Date(cols[a].startMs).toISOString()},${new Date(cols[b].endMs + 60_000).toISOString()}`;
+}
+
+/** A change over `minutes` per hour, and the hours until `limit` at that rate: null when not rising or without a limit. */
+export function trend(parts: number, delta: number, minutes: number, limit: number) {
+  const perHour = minutes > 0 ? (delta / minutes) * 60 : 0;
+  return { perHour, hoursToLimit: perHour > 0 && limit > parts ? (limit - parts) / perHour : null };
+}
+
+/** Change per minute of each size group's active parts since the previous column; null for the first column and next to unknown ones. */
+export function groupChanges(cols: FlowColumn[]): (number[] | null)[] {
+  return cols.map((c, i) => {
+    const previous = cols[i - 1]?.groups, groups = c.groups;
+    if (!previous || !groups) return null;
+    const minutes = (c.endMs - c.startMs) / 60_000 + 1;
+    return groups.map((v, g) => (v - previous[g]) / minutes);
+  });
+}
+
+/** Change of each size group's active parts from the first known column to the last; null without two known columns. */
+export function windowGroupChange(cols: FlowColumn[]): number[] | null {
+  const known = cols.filter(c => c.groups !== null);
+  if (known.length < 2) return null;
+  const first = known[0].groups!, last = known[known.length - 1].groups!;
+  return last.map((v, g) => v - first[g]);
 }
 
 export type PartitionSort = 'parts' | 'delta' | 'newParts';

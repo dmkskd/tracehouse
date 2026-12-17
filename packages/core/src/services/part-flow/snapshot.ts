@@ -233,6 +233,16 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
   }
   const partitionOptions = [...byPartition.values()].sort((a, b) => b.parts - a.parts || a.partition.localeCompare(b.partition));
   const limits = [...partitions.values()].sort((a, b) => b.total - a.total || a.partition.localeCompare(b.partition)).slice(0, 5);
+  // Change over the window toward the insert limits: the largest partition, when on a counted replica, and the counted replica
+  // with the most active parts, against max_parts_in_total (per table on each replica).
+  const largest = limits[0], largestStat = largest ? stats.get(id(largest.host, largest.partition)) : undefined;
+  const perHost = new Map<string, { host: string; parts: number; delta: number }>();
+  for (const item of stats.values()) {
+    const host = perHost.get(item.host) ?? { host: item.host, parts: 0, delta: 0 };
+    host.parts += item.parts; host.delta += item.delta; perHost.set(item.host, host);
+  }
+  const replica = [...perHost.values()].sort((a, b) => b.parts - a.parts || a.host.localeCompare(b.host))[0];
+  const replicaInstance = replica ? instances.find(i => i.host === replica.host) : undefined;
   const peerHosts = new Set(peers.flat().map(i => i.host));
   const queries = (snapshot.queries ?? []).filter(r => peerHosts.has(String(r.host)));
   const selects = queries.filter(r => r.kind === 'Select'), inserts = queries.filter(r => r.kind === 'Insert');
@@ -252,6 +262,10 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
     levels: snapshot.parts ? levels.map(v => [...v].sort(([a], [b]) => a - b).map(([level, parts]) => ({ level, parts }))) : null,
     limits: snapshot.parts && meta ? limits[0] ?? null : null, partitions: snapshot.parts && meta ? limits : null,
     partitionOptions: snapshot.parts ? partitionOptions : null,
+    direction: partLogAvailable && meta ? {
+      partition: largest && largestStat ? { parts: largest.total, delta: largestStat.delta, delay: largest.delay } : null,
+      replica: replica && replicaInstance ? { ...replica, maxTotal: limitOf(meta, replicaInstance, 'max_parts_in_total') } : null,
+    } : null,
     inserts: snapshot.queries ? minutes.map(minute => (insertsByMinute.get(minute) ?? []).reduce<{ inserts: number; delayed: number; rejected: number }>((s, r) => ({ inserts: s.inserts + (r.status === 'QueryFinish' ? num(r.executions) : 0), delayed: s.delayed + num(r.delayed) * num(r.executions), rejected: s.rejected + num(r.rejected) * num(r.executions) }), { inserts: 0, delayed: 0, rejected: 0 })) : null,
     reads: snapshot.queries ? minutes.map(minute => querySummary(readsByMinute.get(minute) ?? [])) : null,
     readsNow: snapshot.queries && now.length ? querySummary(now) : null, readsPrevious: snapshot.queries && previous.length ? querySummary(previous) : null,
