@@ -15,7 +15,8 @@ interface Props { flow: LoadedFlow; value: PartsValue; selected: BlockSelection 
   /** A drag across columns: their custom range. */ onZoom?: (range: string) => void; /** Double-click on the chart. */ onResetZoom?: () => void }
 
 function T({ x, y, children, size = 12, weight = 400, fill = TEXT, anchor = 'start', style }: { x: number; y: number; children: ReactNode; size?: number; weight?: number; fill?: string; anchor?: 'start' | 'middle' | 'end'; style?: CSSProperties }) {
-  return <text x={x} y={y} fontSize={size} fontWeight={weight} fill={fill} textAnchor={anchor} style={style}>{children}</text>;
+  // Fill as a style too: the light theme's `svg text` rule overrides the fill attribute.
+  return <text x={x} y={y} fontSize={size} fontWeight={weight} fill={fill} textAnchor={anchor} style={{ fill, ...style }}>{children}</text>;
 }
 /** Column index and SVG y under the pointer, from screen to SVG coordinates. */
 function pointAt(event: MouseEvent<SVGRectElement>, x: number, w: number, n: number) {
@@ -325,17 +326,18 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     {/* Hover: one line across every row; beside it a box with the column's values, numbers right-aligned. */}
     {hovered && shown !== null && !dragging && (() => {
       const hx = colX(shown) + colW / 2, groups = hovered.groups;
-      type Row = { label: string; value: string; chip?: string; colour?: string; bold?: boolean } | 'rule';
+      // split: a square half one colour, half the other (net = new parts − merged parts).
+      type Row = { label: string; value: string; chip?: string; split?: [string, string]; colour?: string; bold?: boolean; sub?: boolean } | 'rule';
       const net = hovered.newParts !== null && hovered.merged !== null ? hovered.newParts - hovered.merged : null;
       const rows: Row[] = [
         ...(groups ? [0, 1, 2, 3, 4, 5].filter(g => groups[g] > 0).map(g => ({ label: GROUPS[g], value: countLabel(groups[g]), chip: COLOURS[g] })) : [{ label: 'active parts unknown', value: '' }]),
         'rule',
         { label: 'new parts /min', value: signedRate(hovered.newParts, '+'), chip: NEW },
         { label: 'merged parts /min', value: signedRate(hovered.merged, '−'), chip: MERGED },
-        ...(net !== null ? [{ label: 'net /min', value: signedRate(Math.abs(net), net >= 0 ? '+' : '−'), bold: true }] : []),
-        ...(hovered.failed ? [{ label: 'failed merges', value: countLabel(hovered.failed), colour: RED, bold: true },
-          ...hovered.failedGroups.flatMap((count, g) => count > 0 ? [{ label: `  ${GROUPS[g]}`, value: countLabel(count), colour: RED }] : []),
-          ...(hovered.failed > hovered.failedGroups.reduce((a, b) => a + b, 0) ? [{ label: '  size unknown', value: countLabel(hovered.failed - hovered.failedGroups.reduce((a, b) => a + b, 0)), colour: RED }] : []),
+        ...(net !== null ? [{ label: 'net /min', value: signedRate(Math.abs(net), net >= 0 ? '+' : '−'), split: [NEW, MERGED] as [string, string], bold: true }] : []),
+        ...(hovered.failed ? [{ label: 'failed merges', value: countLabel(hovered.failed), chip: RED, colour: RED, bold: true },
+          ...hovered.failedGroups.flatMap((count, g) => count > 0 ? [{ label: GROUPS[g], value: countLabel(count), colour: RED, sub: true }] : []),
+          ...(hovered.failed > hovered.failedGroups.reduce((a, b) => a + b, 0) ? [{ label: 'size unknown', value: countLabel(hovered.failed - hovered.failedGroups.reduce((a, b) => a + b, 0)), colour: RED, sub: true }] : []),
         ] : []),
         ...(hovered.rejected ? [{ label: 'RejectedInserts', value: countLabel(hovered.rejected), colour: RED }] : hovered.delayed ? [{ label: 'DelayedInserts', value: countLabel(hovered.delayed), colour: AMBER }] : []),
         'rule',
@@ -357,7 +359,9 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
           const at = y; y += lineH;
           return <g key={i}>
             {r.chip && <rect x={bx + 12} y={at - 8} width={8} height={8} rx={2} fill={r.chip} />}
-            <T x={bx + (r.chip ? 26 : 12)} y={at} size={11} weight={r.bold ? 700 : 400} fill={r.colour ?? MUTED}>{r.label}</T>
+            {r.split && <><rect x={bx + 12} y={at - 8} width={4} height={8} rx={1} fill={r.split[0]} /><rect x={bx + 16} y={at - 8} width={4} height={8} rx={1} fill={r.split[1]} /></>}
+            {/* Every label starts after the square slot, with or without a square, so the labels line up; size groups of failed merges indent under it. */}
+            <T x={bx + (r.sub ? 38 : 26)} y={at} size={11} weight={r.bold ? 700 : 400} fill={r.colour ?? MUTED}>{r.label}</T>
             <T x={bx + w - 12} y={at} size={11} weight={r.bold ? 700 : 600} fill={r.colour ?? TEXT} anchor="end">{r.value}</T>
           </g>;
         })}
