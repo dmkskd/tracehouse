@@ -302,6 +302,15 @@ export function mergeOfPart(merges: MinuteMerge[], host: string, part: string): 
   return merges.filter(m => m.host === host && m.sourceParts.includes(part)).sort((a, b) => b.startMs - a.startMs)[0] ?? null;
 }
 
+/**
+ * Outcome of the merge shown for a part: running, failed (error), cancelled (236 ABORTED) or ok. Without one, failed
+ * when merges with the part as a source failed in the minute (`failedInMinute`), else none.
+ */
+export function mergeStatus(merge: MinuteMerge | null, failedInMinute: number): 'running' | 'failed' | 'cancelled' | 'ok' | 'none' {
+  if (merge) return merge.running ? 'running' : merge.error === 236 ? 'cancelled' : merge.error ? 'failed' : 'ok';
+  return failedInMinute > 0 ? 'failed' : 'none';
+}
+
 /** Merges in [startMs, endMs): running at any point of it, failed ending in it (cancelled, 236, excluded), the longest duration (running: so far). */
 export function mergesAtSummary(merges: MinuteMerge[], startMs: number, endMs: number) {
   return {

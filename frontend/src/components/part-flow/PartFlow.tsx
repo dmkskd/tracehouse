@@ -18,6 +18,7 @@ import { FlowLoading } from './FlowLoading';
 import { PartitionPicker } from './PartitionPicker';
 import { PartHover, type HoverPart } from './PartHover';
 import { WindowPicker } from './WindowPicker';
+import { MergeStatusCell } from './MergeStatusCell';
 import { bytesLabel, clock, columnTimeLabel, countLabel, durationLabel, timeOn } from './format';
 import { mergeDetailUrl, mergesUrl } from './links';
 
@@ -281,7 +282,7 @@ export default function PartFlow() {
             {partMerges?.error && <details className="err"><summary>Merges unavailable</summary>{partMerges.error}</details>}
             {!groupPartsAt ? <p className="muted">Loading parts…</p> : groupPartsAt.error ? <p className="err">{groupPartsAt.error}</p> :
               <table><thead><tr>{sortTh('name', 'Part')}{sortTh('host', 'Host')}{sortTh('partition', 'Partition')}{sortTh('bytes', 'Size')}{sortTh('born', 'Created')}{sortTh('died', 'State', 'system.parts active, or the part_log event that removed the part')}
-                <th title="merge with the part as a source, in the minute or after it; part_log duration_ms, system.merges elapsed; the minute boxed">{`Merge ${clock(span.startMs)} → ${clock(span.endMs)}`}</th><th style={{ textAlign: 'right' }}>Duration</th>{sortTh('failed', 'Merge status', 'failed merges with the part as a source in the minute')}</tr></thead>
+                <th title="merge with the part as a source, in the minute or after it; part_log duration_ms, system.merges elapsed; the minute boxed">{`Merge ${clock(span.startMs)} → ${clock(span.endMs)}`}</th><th style={{ textAlign: 'right' }}>Duration</th>{sortTh('failed', 'Merge status', 'merge in the bar: running, failed, cancelled or ok; sorted by failed merges with the part as a source in the minute')}</tr></thead>
                 <tbody>{rows.map(row => {
                   const m = mergeOfPart(minuteMerges, String(row.host), String(row.name));
                   const colour = m && m.error && m.error !== 236 ? '#c64c59' : m && m.sizeGroup >= 0 ? COLOURS[m.sizeGroup] : 'var(--text-muted)';
@@ -295,11 +296,7 @@ export default function PartFlow() {
                     <i style={{ position: 'absolute', top: -3, bottom: -3, left: `${pct(minute!.startMs)}%`, width: `${Math.max(.4, pct(minute!.endMs) - pct(minute!.startMs))}%`, borderLeft: '1px solid var(--text-primary)', borderRight: '1px solid var(--text-primary)' }} />
                   </div>}</td>
                   <td style={{ textAlign: 'right' }}>{m ? `${durationLabel(m.endMs - m.startMs)}${m.running ? '+' : ''}` : ''}</td>
-                  {m?.running
-                    ? <td className="muted">{`running · ${Math.round(m.progress * 100)}%`}</td>
-                    : num(row.failed) > 0
-                    ? <td className="err">{`failed ×${countLabel(num(row.failed))} · ${num(row.error_code)} ${String(row.error_name)}`}</td>
-                    : <td className="muted">ok</td>}</tr>; })}
+                  <MergeStatusCell merge={m} failedInMinute={num(row.failed)} errorCode={num(row.error_code)} errorName={String(row.error_name)} /></tr>; })}
                   {!rows.length && <tr><td colSpan={9} className="muted">No parts in this group in this minute</td></tr>}</tbody></table>}
             {/* Only while the part is still listed: a reload or page change can remove the row under the pointer without a mouseleave. */}
             {rowHover && rows.some(row => String(row.host) === rowHover.part.host && String(row.name) === rowHover.part.name) && <PartHover part={rowHover.part} merge={mergeOfPart(minuteMerges, rowHover.part.host, rowHover.part.name)} mergesLoaded={!!partMerges} refMs={c.startMs} x={rowHover.x} y={rowHover.y} />}

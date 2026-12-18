@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { axisTicks, firstConsistentMinute, flowWindow, filterPartitions, groupChanges, sortPartitions, trend, windowGroupChange, zoomRange, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState, mapMergesAt, mergeOfPart, mergesAtSummary } from '../model.js';
+import { axisTicks, firstConsistentMinute, flowWindow, filterPartitions, groupChanges, sortPartitions, trend, windowGroupChange, zoomRange, limitsMatchHistory, selectLimitInstances, flowColumns, groupMerges, limitState, sharedHostPrefix, minuteBuckets, mapTables, selectInstances, selectPeers, sinceLabel, stageStates, summarize, tableState, mapMergesAt, mergeOfPart, mergesAtSummary, mergeStatus } from '../model.js';
 import type { FlowData, StorageGroup } from '../../../types/part-flow.js';
 
 const instance = (host: string, replica?: string) => ({ host, database: 'app', table: 'events', uuid: host, engine: 'ReplicatedMergeTree', cluster: 'c', ...(replica ? { replica } : {}) });
@@ -182,6 +182,11 @@ describe('zoomRange', () => {
     expect(mergeOfPart(merges, 'a', 'p_1_1_0')?.part).toBe('p_4_6_1');
     expect(mergeOfPart(merges, 'a', 'p_1_3_1')?.part).toBe('p_1_3_1');
     expect(mergeOfPart(merges, 'b', 'p_1_1_0')).toBeNull();
+    // Status of the merge shown, failed in the minute without one.
+    expect([merges[0], merges[1], merges[2], merges[3]].map(m => mergeStatus(m, 0))).toEqual(['ok', 'failed', 'cancelled', 'running']);
+    expect(mergeStatus(merges[0], 2)).toBe('ok');
+    expect(mergeStatus(null, 2)).toBe('failed');
+    expect(mergeStatus(null, 0)).toBe('none');
     expect(mergesAtSummary([], 60_000, 120_000)).toEqual({ running: 0, failed: 0, longestMs: null, span: { startMs: 60_000, endMs: 120_000 } });
   });
 });
