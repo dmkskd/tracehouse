@@ -103,7 +103,10 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
 
   // Each row's scale ends on a round tick so its y-axis numbers are round.
   const ceilTick = (v: number) => { const t = axisTicks(Math.max(1, v)); return t[t.length - 1]; };
-  const imax = ceilTick(Math.max(...cols.map(c => c.insertQueries ?? 0)));
+  // With a partition selected, the first lane shows new parts in it (part_log has partition_id; query_log does not).
+  const firstLane = (c: FlowColumn) => partition ? c.newParts : c.insertQueries;
+  const firstLaneData = partition ? data.rates : data.inserts;
+  const imax = ceilTick(Math.max(...cols.map(c => firstLane(c) ?? 0)));
   const windowChange = windowGroupChange(cols);
   // Merge attempts per column, stacked by size group of the largest source part: successful, then that group's failed.
   const sumOf = (values: number[]) => values.reduce((a, b) => a + b, 0);
@@ -129,6 +132,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     <T x={cx - 8} y={y + 3.5} size={10} fill={MUTED} anchor="end">{Number.isInteger(v) ? countLabel(v) : v.toFixed(1)}</T>
   </g>; });
 
+  const newPartsHint = 'New parts per minute in the selected partition on the counted replicas: part_log NewPart and DownloadPart (fetched from another replica), rows > 0. INSERT queries per minute are table level (query_log has no partition_id): column hover.';
   const insertHint = `INSERT queries per minute writing to this table (query_log QueryFinish, table level, all replicas of the shards). Each creates one or more new parts, counted in NewPart below. Amber mark: DelayedInserts; red: RejectedInserts. ${s.partsPerInsert === null ? '' : `${s.partsPerInsert.toFixed(1)} new parts per INSERT · `}${countLabel(s.delayed ?? 0)} delayed · ${countLabel(s.rejected ?? 0)} rejected inserts`;
   const pinned = pinnedMs === null ? -1 : cols.findIndex(c => c.startMs === pinnedMs);
   // A pinned column holds the column tooltip; a block under the pointer still shows its own.
@@ -156,14 +160,15 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     <defs>{[['blue', BLUE], ['teal', TEAL], ['purple', PURPLE], ['red', RED]].map(([name, colour]) =>
       <marker key={name} id={`${id}-${name}`} viewBox="0 0 10 10" refX={8} refY={5} markerWidth={10} markerHeight={10} markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill={colour} /></marker>)}    </defs>
 
-    {/* INSERT queries per minute; DelayedInserts / RejectedInserts marked at the foot of the bar. */}
-    <LaneTitle x={cx} y={it} name="INSERT" unit="QUERIES/MIN" colour={NEW} hint={insertHint} />
-    {data.inserts && axis(iy, ih, imax)}
-    {cols.map((c, i) => <g key={i}>
-      {c.insertQueries !== null && c.insertQueries > 0 && <rect x={colX(i) + 1} y={iy + ih - (c.insertQueries / imax) * ih} width={bw} height={(c.insertQueries / imax) * ih} rx={1.5} fill={NEW} opacity={.8} />}
-      {(c.rejected > 0 || c.delayed > 0) && <rect x={colX(i) + 1} y={iy + ih - 5} width={bw} height={4} fill={c.rejected > 0 ? RED : AMBER}><title>{c.rejected > 0 ? `${countLabel(c.rejected)} RejectedInserts` : `${countLabel(c.delayed)} DelayedInserts`}</title></rect>}
-    </g>)}
-    {!data.inserts && <T x={cx + cw / 2} y={iy + ih / 2} anchor="middle" fill={MUTED}>INSERT queries unavailable</T>}
+    {/* INSERT queries per minute (table level), or with a partition selected NewPart and DownloadPart in it per minute.
+        DelayedInserts / RejectedInserts (table level) marked at the foot of the INSERT bar. */}
+    <LaneTitle x={cx} y={it} name={partition ? 'NEW PARTS' : 'INSERT'} unit={partition ? 'PER MIN · SELECTED PARTITION' : 'QUERIES/MIN'} colour={NEW} hint={partition ? newPartsHint : insertHint} />
+    {firstLaneData && axis(iy, ih, imax)}
+    {cols.map((c, i) => { const v = firstLane(c); return <g key={i} data-first-lane={v ?? undefined}>
+      {v !== null && v > 0 && <rect x={colX(i) + 1} y={iy + ih - (v / imax) * ih} width={bw} height={(v / imax) * ih} rx={1.5} fill={NEW} opacity={.8} />}
+      {!partition && (c.rejected > 0 || c.delayed > 0) && <rect x={colX(i) + 1} y={iy + ih - 5} width={bw} height={4} fill={c.rejected > 0 ? RED : AMBER}><title>{c.rejected > 0 ? `${countLabel(c.rejected)} RejectedInserts` : `${countLabel(c.delayed)} DelayedInserts`}</title></rect>}
+    </g>; })}
+    {!firstLaneData && <T x={cx + cw / 2} y={iy + ih / 2} anchor="middle" fill={MUTED}>{partition ? 'New parts unavailable (part_log)' : 'INSERT queries unavailable'}</T>}
 
     {/* Active parts as blocks: one column per bucket, largest size group at the bottom, L0 on top. */}
     <LaneTitle x={cx} y={at} name="ACTIVE PARTS" unit="BY SIZE GROUP" colour={TEXT} hint={`${scopeHint}. Per minute from part_log, avg (time-weighted), max or min: each part counted from its creation to its merge or drop; parts active now from system.parts. Parts with no merge or drop in part_log that are no longer active are left out.`} />
@@ -374,7 +379,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
       const net = hovered.newParts !== null && hovered.merged !== null ? hovered.newParts - hovered.merged : null;
       const rows: Row[] = [
         // Lane order: INSERT first, with DelayedInserts and RejectedInserts under it.
-        { label: 'INSERT queries /min', value: rate(hovered.insertQueries), chip: NEW },
+        { label: partition ? 'INSERT queries /min · table' : 'INSERT queries /min', value: rate(hovered.insertQueries), chip: NEW },
         ...(hovered.delayed ? [{ label: 'DelayedInserts', value: countLabel(hovered.delayed), colour: AMBER, sub: true }] : []),
         ...(hovered.rejected ? [{ label: 'RejectedInserts', value: countLabel(hovered.rejected), colour: RED, sub: true }] : []),
         'rule',

@@ -52,6 +52,21 @@ describe('Part flow failure and limit rendering', () => {
     expect(container.querySelector('[data-merge-legend]')?.textContent).not.toContain('10–100 MiB');
   });
 
+  it('shows new parts of the selected partition in the first lane, and table-level INSERT queries without one', () => {
+    const flow = fixture();
+    flow.data.rates = flow.data.rates!.map((r, i) => ({ ...r, newParts: i < 30 ? 3 : 0 }));
+    flow.data.inserts = flow.data.minutes.map(() => ({ inserts: 5, delayed: 0, rejected: 0 }));
+    const props = { flow, value: 'avg' as const, selected: null, onSelect: () => {}, scopeHint: 'test' };
+    const { container, rerender } = render(<FlowScene {...props} partition="p" />);
+    const lane = () => [...container.querySelectorAll('[data-first-lane]')].map(g => Number(g.getAttribute('data-first-lane')));
+    expect(container.textContent).toContain('NEW PARTS PER MIN · SELECTED PARTITION');
+    expect(lane().slice(0, 2)).toEqual([3, 3]);
+    expect(lane().slice(-2)).toEqual([0, 0]);
+    rerender(<FlowScene {...props} />);
+    expect(container.textContent).toContain('INSERT QUERIES/MIN');
+    expect(new Set(lane())).toEqual(new Set([5]));
+  });
+
   it('draws a partition threshold only when the selected server and partition match the history', () => {
     const props = { flow: fixture(), value: 'avg' as const, selected: null, onSelect: () => {}, partition: 'p', scopeHint: 'test' };
     const { container, rerender } = render(<FlowScene {...props} limitAppliesToHistory={false} />);
