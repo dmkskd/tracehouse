@@ -62,7 +62,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
   const TITLE = 26;                           // title row above each plot
   const it = 16, iy = it + 12, ih = 64;       // INSERT
   const at = iy + ih + TITLE + 8, ay = at + 14, ah = 240;   // active parts
-  const rt = ay + ah + TITLE + 4, ry = rt + 12, rh = 80;    // active parts change
+  const rt = ay + ah + TITLE + 4, ry = rt + 42, rh = 80;    // active parts change, with axis legends
   const st = ry + rh + TITLE + 4, sy = st + 12, sh = 50;    // SELECT
   const I0 = iy, END = sy + sh;
   const lane = END + 20;
@@ -208,6 +208,27 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
 
     {/* Active parts change per minute by size group: added above zero, removed below, largest size group nearest zero. */}
     <LaneTitle x={cx} y={rt} name="ACTIVE PARTS CHANGE" unit="BY SIZE GROUP · PARTS/MIN" colour={TEXT} hint={`Change per minute of each size group's active parts (${value}) since the previous column. Merges move parts between size groups: the stack is NewPart − MergeParts in total, not per size group. NewPart and MergeParts per minute: column hover.${pool ? `\n\nBehind the bars, right axis: merge pool of ${pool.host} (metric_log BackgroundMergesAndMutationsPoolTask, average per minute, of BackgroundMergesAndMutationsPoolSize). Blue: merges and mutations of ${scopeName} (part_log duration_ms, system.merges elapsed). Dashed: max merge size lowered above ${countLabel(pool.lowerAt)} tasks (number_of_free_entries_in_pool_to_lower_max_size_of_merge).` : ''}`} />
+    <T x={cx} y={rt + 16} size={10} fill={MUTED}>Left axis: active parts change/min · + increase · − decrease</T>
+    {pool && <g data-change-axis-legend>
+      <T x={cx + cw} y={rt + 16} size={10} fill={MUTED} anchor="end">{`Right axis: concurrent merge/mutation tasks · capacity ${countLabel(pool.max)}`}</T>
+      {(() => {
+        const items = [
+          { label: scopeName, colour: BLUE, opacity: .22 },
+          { label: partition ? 'Other tables / partitions' : 'Other tables', colour: POOL_OTHER, opacity: .4 },
+          ...(pool.lowerAt > 0 ? [{ label: `Reduce max merge size above ${countLabel(pool.lowerAt)} tasks`, colour: AMBER, opacity: .7 }] : []),
+        ];
+        let x = cx + cw - items.reduce((w, item) => w + 20 + textWidth(item.label, 10) + 16, 0);
+        return items.map((item, i) => {
+          const gx = x;
+          x += 20 + textWidth(item.label, 10) + 16;
+          return <g key={item.label}>
+            {i === 2 ? <line x1={gx} x2={gx + 14} y1={rt + 27} y2={rt + 27} stroke={item.colour} strokeDasharray="4 3" opacity={item.opacity} />
+              : <rect x={gx} y={rt + 23} width={14} height={8} fill={item.colour} opacity={item.opacity} />}
+            <T x={gx + 20} y={rt + 31} size={10} fill={MUTED}>{item.label}</T>
+          </g>;
+        });
+      })()}
+    </g>}
     {/* Merge pool behind the change bars, on its own scale (0 to pool size, right axis): tasks of the scope, of other tables, and the
         tasks above which the max merge size is lowered. */}
     {pool && <g pointerEvents="none" data-merge-pool>
