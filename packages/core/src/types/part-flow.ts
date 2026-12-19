@@ -24,10 +24,18 @@ export interface FlowScope { group: 'all' | string; replica: string | null; part
 export type PartsValue = 'avg' | 'max' | 'min';
 export interface Transition { from: number; to: number; merges: number; failed: number; errorName: string; exception: string; firstFailedMs: number | null; lastMergeMs: number | null }
 export interface Limits { host: string; partition: string; total: number; groups: number[]; delay: number; throw: number }
+/** Physical parts on counted replicas, and merge events in that same scope. Times are milliseconds. */
+export interface MergeActivity {
+  parts: { key: string; group: number; bornMs: number; diedMs: number | null; count: number }[];
+  failures: { timeMs: number; sources: string[]; groups: number[] }[];
+  successes: { timeMs: number; groups: number[] }[];
+}
 export interface FlowData {
   minutes: number[];
   /** Active parts per minute and size group: history.avg[minute][group]; max / min at the second the total peaked / bottomed. */
   history: Record<PartsValue, number[][]> | null;
+  /** Source identities allow per-column retry deduplication and failure outlines on the active-part scale. */
+  mergeActivity?: MergeActivity | null;
   current: { parts: number; bytes: number }[] | null;
   /** Per minute. failedGroups[g]: failed merges whose largest source part is in size group g. */
   rates: { newParts: number; downloaded: number; removed: number; failed: number; failedGroups: number[]; insertedParts: number; dropped: number; merges: number; mergedParts: number }[] | null;

@@ -139,6 +139,47 @@ function poolColumn(minutes: (PoolMinute | null)[]): PoolMinute | null {
   return { size: Math.max(...rows.map(m => m.size)), tasks: avg(m => m.tasks), scope: rows.some(m => m.scope === null) ? null : avg(m => m.scope!) };
 }
 
+/** Distinct parts and attempts share the counted-host scope. Outlines use the same time weighting/extremum as the bar. */
+function summarizeMergeActivityForInterval(data: FlowData, startMs: number, endMs: number, value: PartsValue) {
+  const activity = data.mergeActivity;
+  if (!activity) return null;
+  const zeros = () => GROUPS.map(() => 0);
+  const failures = activity.failures.filter(f => f.timeMs >= startMs && f.timeMs < endMs);
+  const involved = new Set(failures.flatMap(f => f.sources));
+  const active = zeros(), affected = zeros(), weighted = zeros(), running = zeros(), runningAffected = zeros();
+  const changes = new Map<number, { total: number[]; affected: number[] }>();
+  const change = (time: number, g: number, n: number, bad: boolean) => {
+    const c = changes.get(time) ?? { total: zeros(), affected: zeros() };
+    c.total[g] += n; if (bad) c.affected[g] += n; changes.set(time, c);
+  };
+  for (const p of activity.parts) {
+    const died = p.diedMs ?? Infinity;
+    if (p.bornMs >= endMs || died < startMs) continue;
+    const bad = involved.has(p.key), g = p.group;
+    active[g] += p.count; if (bad) affected[g] += p.count;
+    if (bad) weighted[g] += p.count * Math.max(0, Math.min(endMs, died) - Math.max(startMs, p.bornMs)) / (endMs - startMs);
+    if (value === 'avg') continue;
+    // Match snapshotHistory's pre-boundary state and simultaneous changes, including ties.
+    if (p.bornMs < startMs) { running[g] += p.count; if (bad) runningAffected[g] += p.count; }
+    else change(p.bornMs, g, p.count, bad);
+    if (died < endMs) change(died, g, -p.count, bad);
+  }
+  let extremum = running.reduce((a, b) => a + b, 0), atExtremum = [...runningAffected];
+  if (value !== 'avg') for (const [, c] of [...changes].sort(([a], [b]) => a - b)) {
+    for (let g = 0; g < GROUPS.length; g++) { running[g] += c.total[g]; runningAffected[g] += c.affected[g]; }
+    const total = running.reduce((a, b) => a + b, 0);
+    if (value === 'max' ? total > extremum : total < extremum) { extremum = total; atExtremum = [...runningAffected]; }
+  }
+  return {
+    active, affected, affectedValues: value === 'avg' ? weighted : atExtremum,
+    failedAttempts: GROUPS.map((_, g) => failures.filter(f => f.groups.includes(g)).length),
+    lastSuccessfulMs: GROUPS.map((_, g) => {
+      const times = activity.successes.filter(s => s.timeMs < endMs && s.groups.includes(g)).map(s => s.timeMs);
+      return times.length ? Math.max(...times) : null;
+    }),
+  };
+}
+
 export function flowColumns(data: FlowData, columns: number, value: PartsValue = 'avg') {
   const from = knownFrom(data).minute, logged = firstLoggedMinute(data);
   const total = (groups: number[]) => groups.reduce((a, b) => a + b, 0);
@@ -148,6 +189,7 @@ export function flowColumns(data: FlowData, columns: number, value: PartsValue =
     const sum = <T,>(rows: T[], pick: (row: T) => number) => rows.reduce((t, row) => t + pick(row), 0);
     return {
       startMs: data.minutes[a], endMs: data.minutes[b - 1],
+      merge: summarizeMergeActivityForInterval(data, data.minutes[a], data.minutes[b - 1] + 60000, value),
       groups: !data.history || a < from ? null
         : value === 'avg' ? GROUPS.map((_, g) => sum(data.history!.avg.slice(a, b), minute => minute[g]) / span)
         : data.history[value].slice(a, b).reduce((best, minute) => (value === 'max' ? total(minute) > total(best) : total(minute) < total(best)) ? minute : best),

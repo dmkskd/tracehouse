@@ -21,6 +21,60 @@ const project = (s: FlowSnapshot, host = 'a', partition?: string) => {
 };
 
 describe('Part flow snapshot projections', () => {
+  it('deduplicates failed source parts across retries and minutes, excluding peer replicas and other partitions', () => {
+    const names = Array.from({ length: 6 }, (_, i) => `p_${i + 1}_${i + 1}_1`);
+    const held = names.map(name => part('a', name, { level: 1, size_group: 3, bytes: 200 * 1024 ** 2 }));
+    const failed = (host: string, minute: number, src = names.slice(0, 2), partition = 'p') => event(host, `${partition}_1_6_2`, minute, {
+      kind: 'MergeParts', partition_id: partition, error: 241, merged_from: src,
+    });
+    const data = project(snapshot([
+      ...Array.from({ length: 10 }, (_, i) => failed('a', 3 + i * .15)),
+      failed('b', 3, names.slice(2, 4)), failed('a', 3, ['q_1_1_1', 'q_2_2_1'], 'q'),
+      event('a', 'p_1_6_2', 4, { kind: 'MergeParts', error: 236, merged_from: names }),
+    ], held), 'a', 'p');
+    expect(data.mergeActivity!.failures).toHaveLength(10);
+    for (const value of ['avg', 'max', 'min'] as const) {
+      const c = flowColumns(data, 2, value)[0];
+      expect(c.groups![3]).toBe(6);
+      expect(c.merge!.active[3]).toBe(6);
+      expect(c.merge!.affected[3]).toBe(2);
+      expect(c.merge!.affectedValues[3]).toBe(2);
+      expect(c.merge!.failedAttempts[3]).toBe(10);
+    }
+  });
+
+  it('finds the last success involving each source group before the hovered interval ends, including pre-window history', () => {
+    const small = 'p_1_1_1', large = 'p_2_2_1';
+    const merge = (minute: number) => event('a', `p_1_2_${minute + 10}`, minute, { kind: 'MergeParts', merged_from: [small, large], bytes: 300 * 1024 ** 2 });
+    const data = project(snapshot([
+      event('a', small, -10, { bytes: 20 * 1024 ** 2 }), event('a', large, -10, { bytes: 200 * 1024 ** 2 }),
+      merge(-2), merge(2), merge(8),
+      { ...merge(4), host: 'b' }, { ...merge(4), partition_id: 'q' },
+    ]), 'a', 'p');
+    const cols = flowColumns(data, 10);
+    expect(cols[0].merge!.lastSuccessfulMs[2]).toBe(time(-2));
+    expect(cols[0].merge!.lastSuccessfulMs[3]).toBe(time(-2));
+    expect(cols[1].merge!.lastSuccessfulMs[2]).toBe(time(2));
+    expect(cols[4].merge!.lastSuccessfulMs[3]).toBe(time(2));
+    expect(cols[8].merge!.lastSuccessfulMs[3]).toBe(time(8));
+    expect(cols[4].merge!.lastSuccessfulMs[0]).toBeNull();
+  });
+
+  it('weights the affected subset by its active lifetime and uses the bar extremum for max/min', () => {
+    const old = 'p_1_1_0', young = 'p_2_2_0';
+    const data = project(snapshot([
+      event('a', young, 1.5),
+      event('a', 'p_1_2_1', 1.75, { kind: 'MergeParts', error: 241, merged_from: [young] }),
+    ], [part('a', old), part('a', young, { modified_ms: time(1.5) })]));
+    const avg = flowColumns(data, 10, 'avg')[0];
+    expect(avg.groups![0]).toBe(1.5);
+    expect(avg.merge!.active[0]).toBe(2);
+    expect(avg.merge!.affected[0]).toBe(1);
+    expect(avg.merge!.affectedValues[0]).toBe(.5);
+    expect(flowColumns(data, 10, 'max')[0].merge!.affectedValues[0]).toBe(1);
+    expect(flowColumns(data, 10, 'min')[0].merge!.affectedValues[0]).toBe(0);
+  });
+
   it('leaves the minutes before the first part_log row unknown, and rates cover the logged minutes only', () => {
     const s = { ...snapshot([event('a', 'p_2_2_0', 6)], [counted('a', 'p', 3), part('a', 'p_2_2_0', { modified_ms: time(6) })]), partLogStart: [{ host: 'a', first_ms: time(4) }] };
     const data = project(s);

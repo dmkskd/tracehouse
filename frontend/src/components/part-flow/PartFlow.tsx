@@ -250,7 +250,7 @@ export default function PartFlow() {
     {logical && flow && <>
       {Object.entries(flow.data.errors).map(([name, error]) => <details key={name} className="err"><summary>{name} unavailable</summary>{error}</details>)}
       <div className="canvas">
-        <div className="scope-summary" aria-label="Chart scope" title={`Counted: ${hosts}\nInsert limits: per partition, every replica of the shards${scope.replica ? ' (selected replica only)' : ''}\nFailed merges, INSERT, SELECT: every replica of the shards`}>
+        <div className="scope-summary" aria-label="Chart scope" title={`Counted: ${hosts}\nFailure outlines and block details: counted replicas\nInsert limits: per partition, every replica of the shards${scope.replica ? ' (selected replica only)' : ''}\nColumn failed-attempt totals, INSERT, SELECT: every replica of the shards`}>
           {scopeItems.map(([key, text, mono]) => <span key={key}><span className="k">{key}</span><span className={mono ? 'mono' : undefined}>{text}</span></span>)}
           {unzoom && <button type="button" className="reset-zoom" title="Esc or double-click the chart" onClick={resetZoom}>Reset zoom<kbd>Esc</kbd></button>}
         </div>
@@ -274,15 +274,20 @@ export default function PartFlow() {
             <h3>{`${GROUPS[g]} · ${at}`}</h3>
             <div className="strip" style={{ marginTop: 0, border: 'none', padding: '0 0 10px' }} aria-label={`${GROUPS[g]} at ${at}`}>
               <div><b>{c.groups ? countLabel(c.groups[g]) : '—'}</b><span>{`${value} active parts`}</span></div>
-              <div><b>{groupPartsAt?.value ? countLabel(rows.length ? num(rows[0].total) : 0) : '—'}</b><span title="active at any second of the minute">parts active in the minute</span></div>
+              <div><b>{c.merge ? countLabel(c.merge.active[g]) : groupPartsAt?.value ? countLabel(rows.length ? num(rows[0].total) : 0) : '—'}</b><span title="Distinct physical parts active at any point in the selected interval, on the counted replicas">distinct parts active in interval</span></div>
               {g === 0 && <div><b>{c.newParts === null ? '—' : countLabel(Math.round(c.newParts))}</b><span>new parts /min</span></div>}
-              {c.failedGroups[g] > 0 && <div><b className="err">{countLabel(c.failedGroups[g])}</b><span>failed merges</span></div>}
+              {c.merge && <>
+                <div><b className={c.merge.affected[g] ? 'err' : undefined}>{`${countLabel(c.merge.affected[g])} / ${countLabel(c.merge.active[g])}`}</b><span>involved in failed merges</span></div>
+                <div><b className={c.merge.failedAttempts[g] ? 'err' : undefined}>{countLabel(c.merge.failedAttempts[g])}</b><span>failed attempts involving this group</span></div>
+                <div><b>{c.merge.lastSuccessfulMs[g] === null ? 'Not observed' : `${durationLabel(c.endMs + 60000 - c.merge.lastSuccessfulMs[g]!)} before interval end`}</b><span title="Successful MergeParts with source parts in this size group, on the counted replicas and selected partition; absence means none observed in loaded history">last successful merge from this group</span></div>
+              </>}
               {c.pool && <div><b>{`${c.pool.tasks.toFixed(1)} / ${countLabel(c.pool.size)}`}</b><span title="metric_log BackgroundMergesAndMutationsPoolTask, average; BackgroundMergesAndMutationsPoolSize">{`merge pool tasks${flow.data.pool ? ` · ${flow.data.pool.host}` : ''}`}</span></div>}
             </div>
             {partMerges?.error && <details className="err"><summary>Merges unavailable</summary>{partMerges.error}</details>}
             {!groupPartsAt ? <p className="muted">Loading parts…</p> : groupPartsAt.error ? <p className="err">{groupPartsAt.error}</p> :
               <table><thead><tr>{sortTh('name', 'Part')}{sortTh('host', 'Host')}{sortTh('partition', 'Partition')}{sortTh('bytes', 'Size')}{sortTh('born', 'Created')}{sortTh('died', 'State', 'system.parts active, or the part_log event that removed the part')}
-                <th title="merge with the part as a source, in the minute or after it; part_log duration_ms, system.merges elapsed; the minute boxed">{`Merge ${clock(span.startMs)} → ${clock(span.endMs)}`}</th><th style={{ textAlign: 'right' }}>Duration</th>{sortTh('failed', 'Merge status', 'merge in the bar: running, failed, cancelled or ok; sorted by failed merges with the part as a source in the minute')}</tr></thead>
+                {sortTh('failed', 'Failed attempts in interval', 'Attempts during the selected interval with this part as a source; retries count separately')}
+                <th title="Latest merge with the part as a source, which may occur after the selected interval; the selected interval is boxed">{`Merge ${clock(span.startMs)} → ${clock(span.endMs)}`}</th><th style={{ textAlign: 'right' }}>Duration</th><th title="Outcome of the displayed merge; it may be after the selected interval">Latest merge outcome</th></tr></thead>
                 <tbody>{rows.map(row => {
                   const m = mergeOfPart(minuteMerges, String(row.host), String(row.name));
                   const colour = m && m.error && m.error !== 236 ? '#c64c59' : m && m.sizeGroup >= 0 ? COLOURS[m.sizeGroup] : 'var(--text-muted)';
@@ -291,13 +296,14 @@ export default function PartFlow() {
                   return <tr key={`${row.host}-${row.name}`} onMouseMove={event => setRowHover({ part: hoverPart, x: event.clientX, y: event.clientY })} onMouseLeave={() => setRowHover(null)}><td className="mono">{num(row.level) > 0 ? partLink(row, String(row.name)) : String(row.name)}</td><td>{String(row.host)}</td><td>{String(row.partition_id)}</td><td>{bytesLabel(num(row.bytes))}</td>
                   <td>{time(num(row.born_ms))}</td>
                   <td>{row.died_ms === null ? 'active' : row.merged_into ? <>{`merged ${time(num(row.died_ms))} → `}{partLink(row, String(row.merged_into))}</> : `removed ${time(num(row.died_ms))}`}</td>
+                  <td className={num(row.failed) > 0 ? 'err' : undefined} style={{ textAlign: 'right' }}>{countLabel(num(row.failed))}</td>
                   <td>{m && <div style={{ position: 'relative', width: 200, height: 12, background: 'rgba(127,127,127,.12)', borderRadius: 3 }}>
                     <i style={{ position: 'absolute', top: 2, height: 8, borderRadius: 2, left: `${pct(m.startMs)}%`, width: `${Math.max(.6, pct(m.endMs) - pct(m.startMs))}%`, background: colour, opacity: m.running ? .6 : 1 }} />
                     <i style={{ position: 'absolute', top: -3, bottom: -3, left: `${pct(minute!.startMs)}%`, width: `${Math.max(.4, pct(minute!.endMs) - pct(minute!.startMs))}%`, borderLeft: '1px solid var(--text-primary)', borderRight: '1px solid var(--text-primary)' }} />
                   </div>}</td>
                   <td style={{ textAlign: 'right' }}>{m ? `${durationLabel(m.endMs - m.startMs)}${m.running ? '+' : ''}` : ''}</td>
                   <MergeStatusCell merge={m} failedInMinute={num(row.failed)} errorCode={num(row.error_code)} errorName={String(row.error_name)} /></tr>; })}
-                  {!rows.length && <tr><td colSpan={9} className="muted">No parts in this group in this minute</td></tr>}</tbody></table>}
+                  {!rows.length && <tr><td colSpan={10} className="muted">No parts in this group in this interval</td></tr>}</tbody></table>}
             {/* Only while the part is still listed: a reload or page change can remove the row under the pointer without a mouseleave. */}
             {rowHover && rows.some(row => String(row.host) === rowHover.part.host && String(row.name) === rowHover.part.name) && <PartHover part={rowHover.part} merge={mergeOfPart(minuteMerges, rowHover.part.host, rowHover.part.name)} mergesLoaded={!!partMerges} refMs={c.startMs} x={rowHover.x} y={rowHover.y} />}
             {rows.length > 0 && num(rows[0].total) > PAGE_SIZE && (() => {

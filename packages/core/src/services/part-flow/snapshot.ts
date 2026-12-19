@@ -279,7 +279,25 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
     host: poolHost, freeToLower: limitOf(meta, poolInstance, 'number_of_free_entries_in_pool_to_lower_max_size_of_merge'),
     minutes: minutes.map(m => { const r = poolByMinute.get(m); return r ? { size: num(r.size), tasks: num(r.tasks), scope: snapshot.poolTasks ? scopeTasks.get(m) ?? 0 : null } : null; }),
   } : null;
+  // Failure attribution uses physical source identities on the counted replicas, not peer-replica attempt totals.
+  // Anonymous system.parts count rows cannot be failed sources: snapshotPartsQuery retains those by name.
+  const mergeActivity: FlowData['mergeActivity'] = partLogAvailable ? {
+    parts: [...lives].filter(([, p]) => p.grp >= 0 && (p.alive || p.died !== undefined) && (!p.row || inPartition(p.row))).map(([key, p]) => ({
+      key, group: p.grp, bornMs: (p.born ?? 0) * 1000, diedMs: p.died === undefined ? null : p.died * 1000, count: p.n ?? 1,
+    })),
+    failures: [], successes: [],
+  } : null;
+  if (mergeActivity) for (const e of events) {
+    const timeMs = num(e.time_ms);
+    if (!match(e) || e.kind !== 'MergeParts' || !sources(e).length || timeMs > end) continue;
+    const sourceGroups = [...new Set(sources(e).map(src => sourceGroup(e, src)).filter(g => g >= 0))];
+    if (num(e.error) === 0 && timeMs > start - 86400000) mergeActivity.successes.push({ timeMs, groups: sourceGroups });
+    else if (num(e.error) !== 0 && num(e.error) !== 236 && timeMs > start) mergeActivity.failures.push({
+      timeMs, sources: sources(e).map(src => id(e.host, e.database, e.table, src)), groups: sourceGroups,
+    });
+  }
   return {
+    mergeActivity,
     minutes, current: snapshot.parts ? current : null, history: partLogAvailable ? snapshotHistory([...lives.values()].filter(l => !l.row || inPartition(l.row)), minutes) : null,
     rates: partLogAvailable ? rates : null, transitions: partLogAvailable ? [...transitions.values()].sort((a, b) => a.from - b.from || a.to - b.to) : null,
     levels: snapshot.parts ? levels.map(v => [...v].sort(([a], [b]) => a - b).map(([level, parts]) => ({ level, parts }))) : null,
