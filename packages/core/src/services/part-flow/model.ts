@@ -139,6 +139,18 @@ function poolColumn(minutes: (PoolMinute | null)[]): PoolMinute | null {
   return { size: Math.max(...rows.map(m => m.size)), tasks: avg(m => m.tasks), scope: rows.some(m => m.scope === null) ? null : avg(m => m.scope!) };
 }
 
+/** Merge attempts ending in [startMs, endMs) per size group of the largest source part; unknown: a source size unknown. */
+export function attemptsByLargestSource(activity: NonNullable<FlowData['mergeActivity']>, startMs: number, endMs: number) {
+  const count = (list: { timeMs: number; largest: number }[]) => {
+    const groups = GROUPS.map(() => 0);
+    let unknown = 0;
+    for (const a of list) if (a.timeMs >= startMs && a.timeMs < endMs) { if (a.largest >= 0) groups[a.largest]++; else unknown++; }
+    return { groups, unknown };
+  };
+  const successful = count(activity.successes), failed = count(activity.failures);
+  return { successful: successful.groups, failed: failed.groups, unknownSuccessful: successful.unknown, unknownFailed: failed.unknown };
+}
+
 /** Distinct parts and attempts share the counted-host scope. Outlines use the same time weighting/extremum as the bar. */
 function summarizeMergeActivityForInterval(data: FlowData, startMs: number, endMs: number, value: PartsValue) {
   const activity = data.mergeActivity;
@@ -173,6 +185,8 @@ function summarizeMergeActivityForInterval(data: FlowData, startMs: number, endM
   return {
     active, affected, affectedValues: value === 'avg' ? weighted : atExtremum,
     failedAttempts: GROUPS.map((_, g) => failures.filter(f => f.groups.includes(g)).length),
+    // Each attempt once, in the size group of its largest source part; -1 (a source size unknown) counted apart.
+    attempts: attemptsByLargestSource(activity, startMs, endMs),
     lastSuccessfulMs: GROUPS.map((_, g) => {
       const times = activity.successes.filter(s => s.timeMs < endMs && s.groups.includes(g)).map(s => s.timeMs);
       return times.length ? Math.max(...times) : null;

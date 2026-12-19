@@ -27,8 +27,9 @@ export interface Limits { host: string; partition: string; total: number; groups
 /** Physical parts on counted replicas, and merge events in that same scope. Times are milliseconds. */
 export interface MergeActivity {
   parts: { key: string; group: number; bornMs: number; diedMs: number | null; count: number }[];
-  failures: { timeMs: number; sources: string[]; groups: number[] }[];
-  successes: { timeMs: number; groups: number[] }[];
+  /** groups: size groups of the source parts; largest: size group of the largest source part (bytes), -1 when a source size is unknown. */
+  failures: { timeMs: number; sources: string[]; groups: number[]; largest: number }[];
+  successes: { timeMs: number; groups: number[]; largest: number }[];
 }
 export interface FlowData {
   minutes: number[];

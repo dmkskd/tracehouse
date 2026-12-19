@@ -60,6 +60,22 @@ describe('Part flow snapshot projections', () => {
     expect(cols[4].merge!.lastSuccessfulMs[0]).toBeNull();
   });
 
+  it('counts each merge attempt once, in the size group of its largest source part', () => {
+    const small = 'p_1_1_1', large = 'p_2_2_1';
+    const merge = (minute: number, extra: Row = {}) => event('a', `p_1_2_${minute + 10}`, minute, { kind: 'MergeParts', merged_from: [small, large], bytes: 300 * 1024 ** 2, ...extra });
+    const data = project(snapshot([
+      event('a', small, -10, { bytes: 20 * 1024 ** 2 }), event('a', large, -10, { bytes: 200 * 1024 ** 2 }),
+      merge(1), merge(1.5, { error: 241 }), merge(1.6, { error: 241 }), merge(1.7, { error: 236 }),
+      merge(1.8, { error: 241, merged_from: [small, 'p_9_9_1'] }),
+      { ...merge(1.9, { error: 241 }), host: 'b' },
+    ]), 'a', 'p');
+    const { attempts } = flowColumns(data, 5)[0].merge!;
+    expect(attempts.successful).toEqual([0, 0, 0, 1, 0, 0]);
+    expect(attempts.failed).toEqual([0, 0, 0, 2, 0, 0]);
+    expect(attempts.unknownFailed).toBe(1);
+    expect(attempts.unknownSuccessful).toBe(0);
+  });
+
   it('weights the affected subset by its active lifetime and uses the bar extremum for max/min', () => {
     const old = 'p_1_1_0', young = 'p_2_2_0';
     const data = project(snapshot([

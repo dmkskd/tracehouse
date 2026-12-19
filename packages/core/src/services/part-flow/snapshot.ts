@@ -159,18 +159,23 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
     }
     return item;
   };
+  /** Size group of a merge's largest source part (bytes); -1 when any source size is unknown. */
+  const largestSourceGroup = (e: Row) => {
+    let from = 0, maxBytes = -1;
+    for (const src of sources(e)) {
+      const g = sourceGroup(e, src), bytes = sizes.get(shardKey(e, src)) ?? 0;
+      if (g < 0) return -1;
+      if (bytes > maxBytes) { maxBytes = bytes; from = g; }
+    }
+    return from;
+  };
   const transitions = new Map<string, Transition>(), seenMerges = new Set<string>(), seenFailures = new Set<string>();
   const transition = (e: Row, failed: boolean) => {
     if (!sources(e).length) return;
     // Same grouping as the SQL: shard, second, result part, error (duplicates on replicas collapse).
     const key = id(shardKey(e), e.time_ms, e.error), seen = failed ? seenFailures : seenMerges;
     if (seen.has(key)) return; seen.add(key);
-    let from = 0, maxBytes = -1;
-    for (const src of sources(e)) {
-      const g = sourceGroup(e, src), bytes = sizes.get(shardKey(e, src)) ?? 0;
-      if (g < 0) { from = -1; break; }
-      if (bytes > maxBytes) { maxBytes = bytes; from = g; }
-    }
+    const from = largestSourceGroup(e);
     const to = failed ? -1 : group(level(e.name, e.partition_id), num(e.bytes));
     const tkey = id(from, to), t = transitions.get(tkey) ?? { from, to, merges: 0, failed: 0, errorName: 'OK', exception: '', firstFailedMs: null, lastMergeMs: null };
     if (failed) {
@@ -291,9 +296,10 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
     const timeMs = num(e.time_ms);
     if (!match(e) || e.kind !== 'MergeParts' || !sources(e).length || timeMs > end) continue;
     const sourceGroups = [...new Set(sources(e).map(src => sourceGroup(e, src)).filter(g => g >= 0))];
-    if (num(e.error) === 0 && timeMs > start - 86400000) mergeActivity.successes.push({ timeMs, groups: sourceGroups });
+    const largest = largestSourceGroup(e);
+    if (num(e.error) === 0 && timeMs > start - 86400000) mergeActivity.successes.push({ timeMs, groups: sourceGroups, largest });
     else if (num(e.error) !== 0 && num(e.error) !== 236 && timeMs > start) mergeActivity.failures.push({
-      timeMs, sources: sources(e).map(src => id(e.host, e.database, e.table, src)), groups: sourceGroups,
+      timeMs, sources: sources(e).map(src => id(e.host, e.database, e.table, src)), groups: sourceGroups, largest,
     });
   }
   return {

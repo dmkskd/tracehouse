@@ -277,8 +277,8 @@ export default function PartFlow() {
               <div><b>{c.merge ? countLabel(c.merge.active[g]) : groupPartsAt?.value ? countLabel(rows.length ? num(rows[0].total) : 0) : '—'}</b><span title="Distinct physical parts active at any point in the selected interval, on the counted replicas">distinct parts active in interval</span></div>
               {g === 0 && <div><b>{c.newParts === null ? '—' : countLabel(Math.round(c.newParts))}</b><span>new parts /min</span></div>}
               {c.merge && <>
-                <div><b className={c.merge.affected[g] ? 'err' : undefined}>{`${countLabel(c.merge.affected[g])} / ${countLabel(c.merge.active[g])}`}</b><span>involved in failed merges</span></div>
-                <div><b className={c.merge.failedAttempts[g] ? 'err' : undefined}>{countLabel(c.merge.failedAttempts[g])}</b><span>failed attempts involving this group</span></div>
+                <div><b className={c.merge.affected[g] ? 'err' : undefined}>{`${countLabel(c.merge.affected[g])} / ${countLabel(c.merge.active[g])}`}</b><span>source parts in failed merges</span></div>
+                <div><b className={c.merge.failedAttempts[g] ? 'err' : undefined}>{countLabel(c.merge.failedAttempts[g])}</b><span>failed merge attempts with sources in this group</span></div>
                 <div><b>{c.merge.lastSuccessfulMs[g] === null ? 'Not observed' : `${durationLabel(c.endMs + 60000 - c.merge.lastSuccessfulMs[g]!)} before interval end`}</b><span title="Successful MergeParts with source parts in this size group, on the counted replicas and selected partition; absence means none observed in loaded history">last successful merge from this group</span></div>
               </>}
               {c.pool && <div><b>{`${c.pool.tasks.toFixed(1)} / ${countLabel(c.pool.size)}`}</b><span title="metric_log BackgroundMergesAndMutationsPoolTask, average; BackgroundMergesAndMutationsPoolSize">{`merge pool tasks${flow.data.pool ? ` · ${flow.data.pool.host}` : ''}`}</span></div>}

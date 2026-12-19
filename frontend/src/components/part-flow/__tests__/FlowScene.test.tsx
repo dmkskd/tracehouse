@@ -14,15 +14,13 @@ function fixture(): LoadedFlow {
 }
 
 describe('Part flow failure and limit rendering', () => {
-  it('explains each change-lane axis tick on hover or focus without a static axis legend', () => {
+  it('explains each merge pool axis tick on hover or focus without a static axis legend', () => {
     const flow = fixture();
     flow.data.pool = { host: 'server-a', freeToLower: 8, minutes: flow.data.minutes.map(() => ({ size: 32, tasks: 4, scope: 1 })) };
     const { container } = render(<FlowScene flow={flow} value="avg" selected={null} onSelect={() => {}} scopeHint="test" />);
     expect(container.textContent).not.toContain('Left axis:');
-    expect(container.textContent).not.toContain('Right axis:');
     for (const [tick, text] of [
-      ['left-+1', '+1: increase in active parts'], ['left-−1', '−1: decrease in active parts'], ['left-0', '0: no change in active parts'],
-      ['right-32', '32 concurrent task slots'], ['right-24', 'ClickHouse reduces the maximum merge size.'], ['right-0', 'Background bars · minute average'],
+      ['left-32', '32 concurrent task slots'], ['left-24', 'ClickHouse reduces the maximum merge size.'], ['left-0', 'Blue: this table · gray: other pool tasks'],
     ]) {
       const target = container.querySelector(`[data-change-axis-tick="${tick}"]`)!;
       fireEvent.mouseEnter(target);
@@ -30,30 +28,28 @@ describe('Part flow failure and limit rendering', () => {
       fireEvent.mouseLeave(target);
       expect(container.querySelector('[data-change-axis-tooltip]')).toBeNull();
     }
-    const capacity = container.querySelector('[data-change-axis-tick="right-32"]')!;
+    const capacity = container.querySelector('[data-change-axis-tick="left-32"]')!;
     fireEvent.focus(capacity);
     expect(container.querySelector('[data-change-axis-tooltip]')?.textContent).toContain('Merge / mutation pool capacity');
     fireEvent.blur(capacity);
     expect(container.querySelector('[data-change-axis-tooltip]')).toBeNull();
+    expect(container.querySelector('[data-merge-pool]')?.textContent).toContain('Other pool tasks');
   });
 
-  it('outlines distinct affected parts, preserving size-group fill and ignoring repeated attempts for height', () => {
-    const flow = fixture();
-    const start = flow.data.minutes[0], sources = Array.from({ length: 10 }, (_, i) => `part-${i}`);
+  it('stacks merge attempts per size group of the largest source part, each group\'s failed attempts above its successful ones', () => {
+    const flow = fixture(), start = flow.data.minutes[0];
     flow.data.mergeActivity = {
-      parts: [...sources.map(key => ({ key, group: 2, bornMs: start - 60000, diedMs: null, count: 1 })),
-        { key: 'remaining', group: 2, bornMs: start - 60000, diedMs: null, count: 113 }],
-      failures: [0, 1].flatMap(minute => Array.from({ length: minute ? 100 : 1 }, () => ({ timeMs: start + minute * 60000 + 1000, sources, groups: [2] }))),
-      successes: [],
+      parts: [],
+      successes: [{ timeMs: start + 1000, groups: [0], largest: 0 }, { timeMs: start + 2000, groups: [2, 3], largest: 3 }],
+      failures: Array.from({ length: 3 }, () => ({ timeMs: start + 3000, sources: ['a', 'b'], groups: [2, 3], largest: 3 })),
     };
     const { container } = render(<FlowScene flow={flow} value="avg" selected={null} onSelect={() => {}} scopeHint="test" />);
-    const overlays = container.querySelectorAll('[data-affected-parts]');
-    expect(overlays).toHaveLength(2);
-    expect(overlays[0].getAttribute('data-affected-parts')).toBe('10');
-    expect(overlays[0].getAttribute('height')).toBe(overlays[1].getAttribute('height'));
-    expect(overlays[0].getAttribute('fill')).toBe('none');
-    expect(overlays[0].getAttribute('stroke')).toBe('#c64c59');
-    expect(container.querySelector('[data-failed-blocks]')).toBeNull();
+    const column = container.querySelector('[data-merge-attempts]')!;
+    expect(column.getAttribute('data-merge-attempts')).toBe('2/3');
+    // Bottom to top: 100 MiB–1 GiB successful, its failed attempts, then L0 successful.
+    expect([...column.querySelectorAll('rect')].map(r => r.getAttribute('fill'))).toEqual(['#4a7fc1', '#c64c59', '#e0a33a']);
+    expect(container.querySelector('[data-merge-legend]')?.textContent).toContain('100 MiB–1 GiB');
+    expect(container.querySelector('[data-merge-legend]')?.textContent).not.toContain('10–100 MiB');
   });
 
   it('draws a partition threshold only when the selected server and partition match the history', () => {
@@ -103,14 +99,14 @@ describe('Part flow pointer', () => {
     const flow = fixture(), start = flow.data.minutes[0];
     flow.data.mergeActivity = {
       parts: [{ key: 'part', group: 3, bornMs: start - 60000, diedMs: null, count: 1 }],
-      failures: Array.from({ length: 10 }, () => ({ timeMs: start + 10 * 60000 + 1000, sources: ['part'], groups: [3] })),
-      successes: [{ timeMs: start + 5 * 60000, groups: [3] }, { timeMs: start + 20 * 60000, groups: [3] }],
+      failures: Array.from({ length: 10 }, () => ({ timeMs: start + 10 * 60000 + 1000, sources: ['part'], groups: [3], largest: 3 })),
+      successes: [{ timeMs: start + 5 * 60000, groups: [3], largest: 3 }, { timeMs: start + 20 * 60000, groups: [3], largest: 3 }],
     };
     const { container } = render(<FlowScene flow={flow} value="avg" selected={null} onSelect={() => {}} scopeHint="test" />);
     fireEvent.mouseMove(container.querySelector('[data-pointer-layer]')!, { clientX: x, clientY: 375 });
     const tooltip = container.querySelector('[data-block-tooltip]')!;
-    expect(tooltip.textContent).toContain('Involved in failed merges1 / 1');
-    expect(tooltip.textContent).toContain('Failed attempts involving this group10');
+    expect(tooltip.textContent).toContain('Source parts in failed merges1 / 1');
+    expect(tooltip.textContent).toContain('Failed merge attempts with sources in this group10');
     expect(tooltip.textContent).toContain('Last successful merge from this group');
     expect(tooltip.textContent).toContain('6m before interval end');
   });
