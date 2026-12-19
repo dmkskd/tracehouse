@@ -59,7 +59,6 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
   const [pinnedMs, setPinnedMs] = useState<number | null>(null);
   const selectedGroup = selected?.group ?? null;
   const [limitsOpen, setLimitsOpen] = useState(false);
-  const [directionOpen, setDirectionOpen] = useState(false);
   const [axisHint, setAxisHint] = useState<AxisHint | null>(null);
   // Drag to zoom: first and current column; moved once the pointer travels past a click.
   const [drag, setDrag] = useState<{ from: number; to: number; x: number; moved: boolean } | null>(null);
@@ -76,7 +75,6 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
   const TITLE = 26;                           // title row above each plot
   const it = 16, iy = it + 12, ih = 64;       // INSERT
   const at = iy + ih + TITLE + 8, ay = at + 14, ah = 240;   // active parts
-  const wy = ay + ah + 15;                                  // active parts change over the window, under the plot
   const rt = ay + ah + TITLE + 4, ry = rt + 12, rh = 80;    // merge attempts
   const pt = ry + rh + TITLE + 4, py = pt + 12, ph = 50;    // merge pool
   const st = py + ph + TITLE + 4, sy = st + 12, sh = 50;    // SELECT
@@ -197,25 +195,26 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
       <line x1={cx} x2={cx + cw} y1={blockY(v)} y2={blockY(v)} stroke={colour} strokeDasharray="5 4" strokeWidth={1.5} />
       <T x={cx + 4} y={blockY(v) - 5} size={10} fill={colour}>{`${name} ${countLabel(v)}`}</T>
     </g>)}
-    {/* Title row, inline: block scale, then per size group colour, name, active parts now and time since its last successful
-        merge (red when its merges failed). Click a group for details. */}
+    {/* Title row, inline: block scale, then per size group colour, name, active parts now, change over the window and time since
+        its last successful merge (red when its merges failed). Click a group for details. */}
     {(() => {
       let x = cx + textWidth('ACTIVE PARTS BY SIZE GROUP', 10.5) + 36;
       const scale = <g key="scale"><rect x={x} y={at - 8} width={14} height={Math.min(blockH - 1, 7)} rx={2} fill="#9ca3af" />
         <T x={x + 19} y={at} size={10.5} fill={MUTED}>{`= ${countLabel(k)} part${k === 1 ? '' : 's'}`}</T></g>;
       x += 19 + textWidth(`= ${countLabel(k)} parts`, 10.5) + 22;
-      const items = now ? [0, 1, 2, 3, 4, 5].filter(g => now[g] > 0).map(g => {
+      const items = now ? [0, 1, 2, 3, 4, 5].filter(g => now[g] > 0 || Math.round(windowChange?.[g] ?? 0) !== 0).map(g => {
         const bad = failedFrom[g] > 0, last = lastMerge[g];
         const ago = g === 0 ? '' : sinceLabel(last, endMs, window);
         const sel = selectedGroup === g, activate = () => onSelect(sel && !selected?.column ? null : { group: g, column: null });
-        const x0 = x, label = `${GROUPS[g]} ${countLabel(now[g])}${ago ? ` · ${ago}` : ''}`, w = 14 + textWidth(label, 10.5) + 8;
+        const change = windowChange && Math.round(windowChange[g]) !== 0 ? signedCount(windowChange[g]) : '';
+        const x0 = x, label = `${GROUPS[g]} ${countLabel(now[g])}${change ? ` ${change}` : ''}${ago ? ` · ${ago}` : ''}`, w = 14 + textWidth(label, 10.5) + 8;
         x += w + 10;
         return <g key={g} role="button" tabIndex={0} aria-pressed={sel} aria-label={`${GROUPS[g]}: ${sel ? 'close' : 'open'} details`} style={{ cursor: 'pointer' }}
           onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }}>
-          <title>{`${GROUPS[g]}: ${countLabel(now[g])} active parts${g > 0 ? ` · ${last === null ? 'no successful merge from this group observed in loaded history' : `last successful merge from this group ${clock(last)}`}` : ''}${bad ? ` · ${countLabel(failedFrom[g])} failed merge attempts with sources in this group` : ''} · counted replicas · click for details`}</title>
+          <title>{`${GROUPS[g]}: ${countLabel(now[g])} active parts${change ? ` · ${change} over ${window}` : ''}${g > 0 ? ` · ${last === null ? 'no successful merge from this group observed in loaded history' : `last successful merge from this group ${clock(last)}`}` : ''}${bad ? ` · ${countLabel(failedFrom[g])} failed merge attempts with sources in this group` : ''} · counted replicas · click for details`}</title>
           <rect x={x0 - 4} y={at - 12} width={w + 4} height={17} rx={4} fill={sel ? 'rgba(65,124,223,.14)' : 'transparent'} />
           <rect x={x0} y={at - 8} width={9} height={9} rx={2} fill={COLOURS[g]} />
-          <T x={x0 + 14} y={at} size={10.5} fill={bad ? RED : TEXT}>{`${GROUPS[g]} `}<tspan fontWeight={700}>{countLabel(now[g])}</tspan>{ago && <tspan fill={bad ? RED : MUTED} fontWeight={bad ? 700 : 400}>{` · ${ago}`}</tspan>}</T>
+          <T x={x0 + 14} y={at} size={10.5} fill={bad ? RED : TEXT}>{`${GROUPS[g]} `}<tspan fontWeight={700}>{countLabel(now[g])}</tspan>{change && <tspan fontWeight={700} fill={windowChange![g] > 0 ? AMBER : MERGED}>{` ${change}`}<title>{`Change in active parts over ${window}`}</title></tspan>}{ago && <tspan fill={bad ? RED : MUTED} fontWeight={bad ? 700 : 400}>{` · ${ago}`}</tspan>}</T>
         </g>;
       }) : [];
       return <g>{scale}{items}</g>;
@@ -330,23 +329,8 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         if (hover) setPinnedMs(pinned === hover.col ? null : cols[hover.col].startMs);
       }} />
 
-    {/* Under the ACTIVE PARTS plot, right: each size group's change over the window; hover for the direction toward the insert limits.
-        Above the pointer layer, like the limits chip. */}
-    {windowChange && (() => {
-      const items = [0, 1, 2, 3, 4, 5].filter(g => Math.round(windowChange[g]) !== 0 || (now?.[g] ?? 0) > 0);
-      let x = cx + cw;
-      const placed = items.reverse().map(g => { const label = `${GROUPS[g]} ${signedCount(windowChange[g])}`, w = 14 + textWidth(label, 10.5) + 12; x -= w; return { g, x }; }).reverse();
-      const lead = `in ${window}:`, x0 = x - textWidth(lead, 10.5) - 8;
-      return <g onMouseEnter={() => setDirectionOpen(true)} onMouseLeave={() => setDirectionOpen(false)} style={{ cursor: 'default' }} data-window-change>
-        <rect x={x0 - 6} y={wy - 13} width={cx + cw - x0 + 8} height={18} rx={4} fill={directionOpen ? 'rgba(65,124,223,.14)' : 'transparent'} />
-        <T x={x0} y={wy} size={10.5} fill={MUTED}>{lead}</T>
-        {placed.map(({ g, x: gx }) => <g key={g}>
-          <rect x={gx} y={wy - 8} width={9} height={9} rx={2} fill={COLOURS[g]} />
-          <T x={gx + 14} y={wy} size={10.5}>{`${GROUPS[g]} `}<tspan fontWeight={700} fill={windowChange[g] > 0 ? AMBER : windowChange[g] < 0 ? MERGED : MUTED}>{signedCount(windowChange[g])}</tspan></T>
-        </g>)}
-      </g>;
-    })()}
-    {/* Insert limits: a chip at the right of the ACTIVE PARTS title row; hover for both limits on a linear gauge. */}
+    {/* Insert limits: a chip at the right of the ACTIVE PARTS title row; hover for both limits on a linear gauge, and below it the
+        direction over the window toward the limits. */}
     {limits && (() => {
       const state = { bad: RED, warn: AMBER, ok: TEAL }[limitState(limits.total, limits.delay)];
       const partitionLabel = partition ? 'selected partition' : 'largest partition';
@@ -432,17 +416,17 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
           if (r === 'rule') { y += 12; return <line key={i} x1={bx + 12} x2={bx + w - 12} y1={y - 18} y2={y - 18} stroke={LINE} strokeDasharray="2 3" />; }
           const at = y; y += lineH;
           return <g key={i}>
-            {r.chip && <rect x={bx + (r.sub ? 26 : 12)} y={at - 8} width={8} height={8} rx={2} fill={r.chip} />}
+            {r.chip && <rect x={bx + 12} y={at - 8} width={8} height={8} rx={2} fill={r.chip} />}
             {r.split && <><rect x={bx + 12} y={at - 8} width={4} height={8} rx={1} fill={r.split[0]} /><rect x={bx + 16} y={at - 8} width={4} height={8} rx={1} fill={r.split[1]} /></>}
             {/* Every label starts after the square slot, with or without a square, so the labels line up; size groups of failed merges indent under it. */}
-            <T x={bx + (r.sub ? (r.chip ? 40 : 38) : 26)} y={at} size={11} weight={r.bold ? 700 : 400} fill={r.colour ?? MUTED}>{r.label}</T>
+            <T x={bx + (r.sub && !r.chip ? 38 : 26)} y={at} size={11} weight={r.bold ? 700 : 400} fill={r.colour ?? MUTED}>{r.label}</T>
             <T x={bx + w - 12} y={at} size={11} weight={r.bold ? 700 : 600} fill={r.colour ?? TEXT} anchor="end">{r.value}</T>
           </g>;
         })}
       </g>;
     })()}
-    {/* Direction over the window, from hovering the size groups' change under the ACTIVE PARTS plot. */}
-    {directionOpen && (partitionTrend || replicaTrend) && (() => {
+    {/* Direction over the window, under the limits box, from hovering the limits chip. */}
+    {limitsOpen && (partitionTrend || replicaTrend) && (() => {
       type Row = { label: string; value: string; colour: string; sub?: boolean };
       const rising = (v: number) => v > 0 ? AMBER : v < 0 ? MERGED : MUTED;
       const ahead = (t: { hoursToLimit: number | null }) => t.hoursToLimit === null ? 'not rising' : `in ${aheadLabel(t.hoursToLimit)}`;
@@ -458,7 +442,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
           ...(replica.maxTotal > 0 ? [{ label: `max_parts_in_total ${countLabel(replica.maxTotal)} at this rate`, value: ahead(replicaTrend), colour: MUTED, sub: true }] : []),
         ] : []),
       ];
-      const pw = 340, px = cx + cw - pw, by = wy + 10, h = 40 + rows.length * 17;
+      const pw = 340, px = cx + cw - pw, by = at - 14 + 26 + 142 + 8, h = 40 + rows.length * 17;
       return <g pointerEvents="none" data-direction-box>
         <rect x={px} y={by} width={pw} height={h} rx={8} fill="var(--bg-secondary)" stroke={LINE} style={{ filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.15))' }} />
         <T x={px + 14} y={by + 20} size={11} weight={700}>{`Direction over ${window}`}</T>
