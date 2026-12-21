@@ -11,6 +11,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { TIME_RANGE_OPTIONS } from './time-range-options';
 import { RangeSlider } from '../shared/RangeSlider';
+import { compactSegmentsStyle, segmentsStyle } from './segments.styles';
 import {
   createCustomTimeRange,
   customTimeRangeToLocalInputs,
@@ -29,6 +30,12 @@ interface Props {
   onZoomOut?: () => void;
   /** Where the active custom range is written: beside the presets, or under them so the picker keeps its width. */
   customRangeLabel?: 'inline' | 'below';
+  /** boxed: its own bordered box (filter bars). inline: plain segments inside a toolbar box, styled as the toolbar's other segments. */
+  variant?: 'boxed' | 'inline';
+  /** Inline variant only: compact segments for one-row toolbars. */
+  compact?: boolean;
+  /** Longest custom range the caller can load, in minutes; a longer one cannot be applied. */
+  maxSpanMinutes?: number;
 }
 
 const SLIDER_ZOOMS = [
@@ -59,7 +66,11 @@ export const TimeRangePicker: React.FC<Props> = ({
   popoverAlign = 'right',
   onZoomOut,
   customRangeLabel = 'inline',
+  variant = 'boxed',
+  compact = false,
+  maxSpanMinutes,
 }) => {
+  const inline = variant === 'inline';
   const effectivePresets = presets ?? TIME_RANGE_OPTIONS.map(o => ({ label: o.label, interval: o.interval! }));
   const [showCustom, setShowCustom] = useState(false);
   const [customStart, setCustomStart] = useState('');
@@ -114,7 +125,13 @@ export const TimeRangePicker: React.FC<Props> = ({
     }
   };
 
+  const spanMinutes = customStart && customEnd ? (new Date(customEnd).getTime() - new Date(customStart).getTime()) / 60000 : 0;
+  const tooLong = maxSpanMinutes !== undefined && spanMinutes > maxSpanMinutes;
+  const canApply = !!customStart && !!customEnd && !tooLong;
+  const maxSpanLabel = maxSpanMinutes === undefined ? '' : maxSpanMinutes % 1440 === 0 ? `${maxSpanMinutes / 1440} d` : maxSpanMinutes % 60 === 0 ? `${maxSpanMinutes / 60} h` : `${maxSpanMinutes} min`;
+
   const handleCustomApply = () => {
+    if (!canApply) return;
     const canonical = createCustomTimeRange(customStart, customEnd);
     if (canonical) {
       onChange(canonical);
@@ -123,7 +140,7 @@ export const TimeRangePicker: React.FC<Props> = ({
   };
 
   /* ── Tab-style button (matches .tab / .tab.active from index.css) ── */
-  const btnStyle = (active: boolean): React.CSSProperties => ({
+  const tabStyle = (active: boolean): React.CSSProperties => ({
     padding: '3px 10px',
     fontSize: 10,
     fontWeight: 600,
@@ -136,21 +153,23 @@ export const TimeRangePicker: React.FC<Props> = ({
     boxShadow: active ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
     transition: 'all 0.15s ease',
   });
+  // Inline presets take the toolbar segment style.
+  const btnStyle = (active: boolean): React.CSSProperties | undefined => inline ? undefined : tabStyle(active);
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, position: 'relative' }}>
-      <div style={{
+      <div className={inline ? `${segmentsStyle} ${compact ? compactSegmentsStyle : ''}` : undefined} style={inline ? undefined : {
         display: 'flex', gap: 2, padding: 3, borderRadius: 8,
         background: 'var(--bg-secondary)', border: '1px solid var(--border-primary)',
       }}>
         {effectivePresets.map(opt => (
-          <button key={opt.label} onClick={() => handlePreset(opt.interval)}
+          <button key={opt.label} type="button" aria-pressed={isPresetActive(opt.interval)} onClick={() => handlePreset(opt.interval)}
             style={btnStyle(isPresetActive(opt.interval))}
             title={`Set time range to ${opt.interval}`}>
             {opt.label}
           </button>
         ))}
-        <button onClick={handleCustomToggle}
+        <button type="button" aria-pressed={isCustomActive || showCustom} onClick={handleCustomToggle}
           style={btnStyle(isCustomActive || showCustom)}
           title="Pick a custom date range">
           Custom
@@ -225,18 +244,24 @@ export const TimeRangePicker: React.FC<Props> = ({
                 style={inputStyle}
               />
             </label>
-            <button onClick={handleCustomApply} disabled={!customStart || !customEnd}
+            <button onClick={handleCustomApply} disabled={!canApply}
+              title={tooLong ? `At most ${maxSpanLabel}` : undefined}
               style={{
                 height: 29, padding: '4px 14px', fontSize: 10, fontWeight: 600, borderRadius: 5, border: 'none',
-                cursor: customStart && customEnd ? 'pointer' : 'not-allowed',
-                background: customStart && customEnd ? 'var(--bg-primary)' : 'transparent',
-                color: customStart && customEnd ? 'var(--text-primary)' : 'var(--text-muted)',
-                boxShadow: customStart && customEnd ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
+                cursor: canApply ? 'pointer' : 'not-allowed',
+                background: canApply ? 'var(--bg-primary)' : 'transparent',
+                color: canApply ? 'var(--text-primary)' : 'var(--text-muted)',
+                boxShadow: canApply ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
                 transition: 'all 0.15s ease', whiteSpace: 'nowrap',
               }}>
               Apply
             </button>
           </div>
+          {maxSpanMinutes !== undefined && (
+            <div role={tooLong ? 'alert' : undefined} style={{ fontSize: 10, color: tooLong ? 'var(--color-error, #c64c59)' : 'var(--text-muted)' }}>
+              At most {maxSpanLabel}
+            </div>
+          )}
           {/* Zoom level buttons */}
           <div style={{
             display: 'flex', gap: 2, padding: 2, borderRadius: 6,
@@ -244,7 +269,7 @@ export const TimeRangePicker: React.FC<Props> = ({
           }}>
             {SLIDER_ZOOMS.map(z => (
               <button key={z.label} onClick={() => setSliderZoomMs(z.ms)}
-                style={btnStyle(sliderZoomMs === z.ms)}>
+                style={tabStyle(sliderZoomMs === z.ms)}>
                 {z.label}
               </button>
             ))}

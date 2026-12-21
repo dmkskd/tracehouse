@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { controlsStyle } from '../TimeTravelControls.styles';
-import { segmentsStyle } from '../TimeTravelSegments.styles';
+import { segmentsStyle } from '../../common/segments.styles';
 
 const style = css`
   position: relative; flex-shrink: 0;

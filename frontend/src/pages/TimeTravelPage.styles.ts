@@ -90,15 +90,6 @@ export const headerStyle = css`
   color: var(--text-muted);
   font-size: 10px;
 }
-& .tt-range-controls .tt-range-edit {
-  height: 26px;
-  padding: 0 6px;
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 13px;
-  cursor: pointer;
-}
 & .tt-live-dot {
   display: inline-block;
   width: 6px;

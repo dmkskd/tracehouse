@@ -9,7 +9,7 @@ import { TimelineNavigator } from '../../shared/TimelineNavigator';
 import { METRIC_CONFIG, type MetricMode } from '../timeline-constants';
 import { TimeTravelServerSelector } from '../TimeTravelServerSelector';
 import { TimelineEventOverlay } from '../TimelineEventOverlay';
-import { segmentsStyle } from '../TimeTravelSegments.styles';
+import { segmentsStyle } from '../../common/segments.styles';
 import { controlsStyle } from '../TimeTravelControls.styles';
 import { InfoPopover } from '../../common/InfoPopover';
 import { ZeroResourceActivity } from './ZeroResourceActivity';

@@ -1,13 +1,11 @@
 import { useId, useMemo, useRef, useState, type MouseEvent, type ReactNode, type CSSProperties } from 'react';
 import { GROUPS, axisTicks, flowColumns, knownFrom, loggedMinutes, limitState, sinceLabel, summarize, trend, windowGroupChange, windowLabel, zoomRange, type FlowColumn, type LoadedFlow, type PartsValue } from '@tracehouse/core';
+import { COLOURS, FAILED, UNKNOWN } from './palette';
+import { laneHeights } from './layout';
+import { useWidth } from './useFitHeight';
 import { aheadLabel, clock, columnTimeLabel as timeLabel, countLabel, durationLabel, perHourLabel, rateLabel as rate, signedCount } from './format';
 
-/** Size groups, L0 to ≥10 GiB: one hue each so a block's size group reads without the legend. */
-export const COLOURS = ['#e0a33a', '#9fd3b4', '#4fa79a', '#4a7fc1', '#2f4b8f', '#6a4c93'];
-/** Failed merge attempts per size group: shades of red, light (L0) to dark (≥10 GiB). */
-const FAILED = ['#f4b4bb', '#ea8f99', '#dc6876', '#c64c59', '#9a3340', '#6a1d27'];
-/** Merge attempts whose largest source part has an unknown size. */
-const UNKNOWN = '#c3c8d2';
+const VIEW_WIDTH = 1256;
 const POOL_OTHER = '#9aa3b5', BLUE = '#417cdf', TEAL = '#278d81', PURPLE = '#8454ce', RED = '#c64c59', AMBER = '#a87525', NEW = '#d08f2a', MERGED = '#3d6ca8';
 const MUTED = 'var(--text-muted)', TEXT = 'var(--text-primary)', LINE = 'var(--border-primary)';
 /** Rate with a sign; zero has none. */
@@ -16,7 +14,8 @@ const signedRate = (value: number | null, sign: '+' | '−') => value === null |
 /** A size group picked from the legend (column null) or one block: the group in one column. */
 export interface BlockSelection { group: number; column: FlowColumn | null }
 interface Props { flow: LoadedFlow; value: PartsValue; selected: BlockSelection | null; onSelect: (selection: BlockSelection | null) => void; partition?: string | null; scopeHint: string; limitAppliesToHistory?: boolean;
-  /** A drag across columns: their custom range. */ onZoom?: (range: string) => void; /** Double-click on the chart. */ onResetZoom?: () => void }
+  /** A drag across columns: their custom range. */ onZoom?: (range: string) => void; /** Double-click on the chart. */ onResetZoom?: () => void;
+  /** Height in px the chart fits into: the active-parts lane takes what the other lanes leave. Unset: the default lane height. */ fitHeight?: number | null }
 
 function T({ x, y, children, size = 12, weight = 400, fill = TEXT, anchor = 'start', style }: { x: number; y: number; children: ReactNode; size?: number; weight?: number; fill?: string; anchor?: 'start' | 'middle' | 'end'; style?: CSSProperties }) {
   // Fill as a style too: the light theme's `svg text` rule overrides the fill attribute.
@@ -52,7 +51,7 @@ function AxisTick({ x, y, label, fill = MUTED, side, lines, onShow, onHide }: { 
   </g>;
 }
 
-export function FlowScene({ flow, value, selected, onSelect, partition, scopeHint, limitAppliesToHistory = false, onZoom, onResetZoom }: Props) {
+export function FlowScene({ flow, value, selected, onSelect, partition, scopeHint, limitAppliesToHistory = false, onZoom, onResetZoom, fitHeight = null }: Props) {
   const id = useId().replace(/:/g, '');
   // Pointer column, and the size group when it is over a block; null group: the space above the stack.
   const [hover, setHover] = useState<{ col: number; group: number | null } | null>(null);
@@ -68,16 +67,21 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
   const s = summarize(data);
   const limits = data.limits;
   // One white card, Time Travel style: five lanes on one time axis, a title row above each, y-axis numbers left of the plot.
+  const svgRef = useRef<SVGSVGElement>(null);
+  const width = useWidth(svgRef);
   const cx = 64, cw = 1160;
   const cols = useMemo(() => flowColumns(data, 90, value), [data, value]);
   const n = Math.max(1, cols.length), colW = cw / n, bw = Math.max(2, colW - 2);
   const colX = (i: number) => cx + i * colW;
   const TITLE = 26;                           // title row above each plot
-  const it = 16, iy = it + 12, ih = 64;       // INSERT
-  const at = iy + ih + TITLE + 8, ay = at + 14, ah = 240;   // active parts
-  const rt = ay + ah + TITLE + 4, ry = rt + 12, rh = 80;    // merge attempts
-  const pt = ry + rh + TITLE + 4, py = pt + 12, ph = 50;    // merge pool
-  const st = py + ph + TITLE + 4, sy = st + 12, sh = 50;    // SELECT
+  // Plot heights fitted to fitHeight; the rest is titles, gaps and the time axis: 16 + 12 + (TITLE + 8 + 14) + 3 × (TITLE + 4 + 12) + 20 + 14.
+  const lanes = laneHeights(fitHeight, width, VIEW_WIDTH, 16 + 12 + TITLE + 8 + 14 + 3 * (TITLE + 4 + 12) + 20 + 14);
+  const ih = lanes.insert, ah = lanes.active, rh = lanes.attempts, ph = lanes.pool, sh = lanes.select;
+  const it = 16, iy = it + 12;                // INSERT
+  const at = iy + ih + TITLE + 8, ay = at + 14; // active parts
+  const rt = ay + ah + TITLE + 4, ry = rt + 12;    // merge attempts
+  const pt = ry + rh + TITLE + 4, py = pt + 12;    // merge pool
+  const st = py + ph + TITLE + 4, sy = st + 12;    // SELECT
   const I0 = iy, END = sy + sh;
   const lane = END + 20;
   const height = lane + 14;
@@ -156,7 +160,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     partition ? 'Table level: query_log has no partition_id.' : '',
   ].filter(Boolean).join('\n');
 
-  return <svg viewBox={`0 0 1256 ${height}`} role="img" aria-label="Inserts add parts, merges remove them, SELECT reads them" style={{ display: 'block', width: '100%', minWidth: 1100 }}>
+  return <svg ref={svgRef} viewBox={`0 0 ${VIEW_WIDTH} ${height}`} role="img" aria-label="Inserts add parts, merges remove them, SELECT reads them" style={{ display: 'block', width: '100%', minWidth: 1100 }}>
     <defs>{[['blue', BLUE], ['teal', TEAL], ['purple', PURPLE], ['red', RED]].map(([name, colour]) =>
       <marker key={name} id={`${id}-${name}`} viewBox="0 0 10 10" refX={8} refY={5} markerWidth={10} markerHeight={10} markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill={colour} /></marker>)}    </defs>
 

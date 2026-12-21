@@ -30,3 +30,9 @@ export const segmentsStyle = css`
 }
 & button:disabled { opacity: 0.4; cursor: not-allowed; }
 `;
+
+/** Compact segments for one-row toolbars: 22 px buttons in a 28 px group, as the shared time range control. */
+export const compactSegmentsStyle = css`
+& { min-height: 22px; }
+& button { min-height: 22px; height: 22px; font-size: 11.5px; }
+`;

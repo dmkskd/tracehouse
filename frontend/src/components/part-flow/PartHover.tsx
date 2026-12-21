@@ -1,7 +1,7 @@
 import { css } from '@emotion/css';
 import type { MinuteMerge } from '@tracehouse/core';
 import { createTracehousePortal } from '../../providers/TracehousePortal';
-import { COLOURS } from './FlowScene';
+import { COLOURS } from './palette';
 import { bytesLabel, countLabel, durationLabel, timeOn } from './format';
 
 /** A part of the block table, as the hover shows it. */

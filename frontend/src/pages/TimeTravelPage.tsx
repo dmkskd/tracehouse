@@ -46,7 +46,8 @@ import type {
   OperationSelectionKey,
 } from '@tracehouse/core';
 import { TimelineNavigator } from '../components/shared/TimelineNavigator';
-import { RangeSlider } from '../components/shared/RangeSlider';
+import { TimeRangePicker } from '../components/common/TimeRangePicker';
+import { createCustomTimeRange, customTimeRangeToLocalInputs } from '../utils/customTimeRange';
 import { QueryDetailModal } from '../components/query/modal/QueryDetailModal';
 import { MergeDetailModal, MutationDetailModal } from '../components/merge/MergeDetailModal';
 import { useQueryDeepLink } from '../hooks/useQueryDeepLink';
@@ -158,34 +159,14 @@ function toLocalDatetimeStr(d: Date | number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** Short label of a custom range for the range selector, e.g. 11/22 13:00 — 11/22 14:00. */
-function formatCustomRange(startIso: string, endIso: string): string {
-  const fmt = (iso: string) => {
-    const d = new Date(iso);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  };
-  return `${fmt(startIso)} — ${fmt(endIso)}`;
-}
-
-// Time range presets: each means "show last N hours in scrub bar, ending at now"
+// Overview presets: each means "show the last `hoursAgo` hours in the scrub bar, ending now"; `interval` is the
+// shared TimeRangePicker's format.
 const TIME_RANGES = [
-  { label: '1h', hoursAgo: 1 },
-  { label: '3h', hoursAgo: 3 },
-  { label: '6h', hoursAgo: 6 },
-  { label: '12h', hoursAgo: 12 },
-  { label: '1d', hoursAgo: 24 },
-];
-
-// Quick-set range durations for the Custom popover
-const CUSTOM_RANGE_PRESETS = [
-  { label: '1h', ms: 3600000 },
-  { label: '3h', ms: 3 * 3600000 },
-  { label: '6h', ms: 6 * 3600000 },
-  { label: '12h', ms: 12 * 3600000 },
-  { label: '1d', ms: 86400000 },
-  { label: '2d', ms: 2 * 86400000 },
-  { label: '7d', ms: 7 * 86400000 },
+  { label: '1h', hoursAgo: 1, interval: '1 HOUR' },
+  { label: '3h', hoursAgo: 3, interval: '3 HOUR' },
+  { label: '6h', hoursAgo: 6, interval: '6 HOUR' },
+  { label: '12h', hoursAgo: 12, interval: '12 HOUR' },
+  { label: '1d', hoursAgo: 24, interval: '1 DAY' },
 ];
 
 /** State listed here must survive copying and reopening a Time Travel URL. */
@@ -1191,35 +1172,19 @@ export const TimeTravelPage: React.FC = () => {
       setWindowSec(WINDOW_SIZES[WINDOW_SIZES.length - 1].sec);
     }
   }, [navigatorHours]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [showCustomPopover, setShowCustomPopover] = useState(false);
-  const [sliderZoomMs, setSliderZoomMs] = useState(CUSTOM_RANGE_PRESETS[0].ms); // slider track width
-  const customPopoverRef = useRef<HTMLDivElement>(null);
-
-  // Close custom popover on click-outside or Escape
-  useEffect(() => {
-    if (!showCustomPopover) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowCustomPopover(false); };
-    const onClick = (e: MouseEvent) => {
-      if (customPopoverRef.current && !customPopoverRef.current.contains(e.target as Node)) setShowCustomPopover(false);
-    };
-    document.addEventListener('keydown', onKey);
-    document.addEventListener('mousedown', onClick);
-    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onClick); };
-  }, [showCustomPopover]);
-
   // Escape resets the chart zoom. Listening on window runs after document-level handlers,
   // so anything that already used the key (event selection, popovers, dialogs) wins.
   useEffect(() => {
     if (zoomRange === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || showCustomPopover) return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (document.querySelector('[role="dialog"]')) return;
       if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select')) return;
       setZoomRange(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zoomRange, showCustomPopover]);
+  }, [zoomRange]);
 
   if (!services || !isConnected) {
     return (
@@ -1257,39 +1222,25 @@ export const TimeTravelPage: React.FC = () => {
     );
   };
 
-  const handleTimeRangeChange = (rangeLabel: string) => {
-    // "Last" presets are always anchored to now.
-    enterLiveMode(rangeLabel);
-    setShowCustomPopover(false);
-  };
-
-  const handleCustomToggle = () => {
-    if (showCustomPopover) {
-      setShowCustomPopover(false);
-    } else {
-      setShowCustomPopover(true);
-      // Pre-fill from/to based on current preset or previous custom range
-      if (!customStartTime || !customEndTime) {
-        const presetRange = TIME_RANGES.find(r => r.label === selectedTimeRange);
-        const rangeMs = (presetRange?.hoursAgo ?? 1) * 3600000;
-        const now = new Date();
-        setCustomEndTime(toLocalDatetimeStr(now));
-        setCustomStartTime(toLocalDatetimeStr(new Date(now.getTime() - rangeMs)));
-        // Match slider zoom to current selection
-        const zoom = CUSTOM_RANGE_PRESETS.find(z => z.ms >= rangeMs) ?? CUSTOM_RANGE_PRESETS[CUSTOM_RANGE_PRESETS.length - 1];
-        setSliderZoomMs(zoom.ms);
-      }
+  // Overview span in the shared picker's format: a preset interval, or CUSTOM:<start>,<end>.
+  const overviewRange = selectedTimeRange === 'Custom'
+    ? (customStartTime && customEndTime ? createCustomTimeRange(customStartTime, customEndTime) : null)
+    : TIME_RANGES.find(p => p.label === selectedTimeRange)?.interval ?? null;
+  const handleOverviewRange = (range: string | null) => {
+    const custom = customTimeRangeToLocalInputs(range);
+    if (custom) {
+      // A custom range is historical: the viewport ends at the range end.
+      setCustomStartTime(custom.start);
+      setCustomEndTime(custom.end);
+      setSelectedTimeRange('Custom');
+      setIsLive(false);
+      setViewportEndTime(custom.end);
+      clearDragPosition();
+      return;
     }
-  };
-
-  const handleCustomApply = () => {
-    if (!customStartTime || !customEndTime) return;
-    setSelectedTimeRange('Custom');
-    setIsLive(false);
-    // Position viewport at the end of the custom range
-    setViewportEndTime(customEndTime);
-    clearDragPosition();
-    setShowCustomPopover(false);
+    // "Last" presets are always anchored to now.
+    const preset = TIME_RANGES.find(p => p.interval === range);
+    if (preset) enterLiveMode(preset.label);
   };
 
   // What the zoomed bands are drawn from, shown when hovering the zoom range
@@ -1441,69 +1392,10 @@ export const TimeTravelPage: React.FC = () => {
           )}
           {/* Time range, chart window, operations, refresh */}
           <div className="tt-range-controls">
-            {/* Overview span: presets and a custom range in one control */}
-            <div className="tracehouse-compact-select-control tt-range-item" style={{ position:'relative' }}>
+            {/* Overview span: the shared time range control, as on Merges, Queries and Events */}
+            <div className="tracehouse-compact-select-control tt-range-item" title="Time span of the overview strip under the chart">
               <span className="tracehouse-compact-select-label">Overview</span>
-              <select className="tracehouse-compact-native-select" value={selectedTimeRange} title="Time span of the overview strip under the chart"
-                onChange={e => e.target.value === 'Custom' ? handleCustomToggle() : handleTimeRangeChange(e.target.value)} style={{ minWidth:90 }}>
-                {TIME_RANGES.map(r => <option key={r.label} value={r.label}>Last {r.label}</option>)}
-                <option value="Custom">{selectedTimeRange === 'Custom' && customStartTime && customEndTime ? formatCustomRange(customStartTime, customEndTime) : 'Custom…'}</option>
-              </select>
-              {selectedTimeRange === 'Custom' && !showCustomPopover && (
-                <button type="button" className="tt-range-edit" onClick={handleCustomToggle} aria-label="Edit custom range" title="Edit custom range">✎</button>
-              )}
-              {/* Custom range popover — drops below the tab bar */}
-              {showCustomPopover && (
-                <div ref={customPopoverRef} style={{
-                  position:'absolute', top:'calc(100% + 6px)', left:0, zIndex:100,
-                  background:'var(--bg-secondary)', border:'1px solid var(--border-primary)',
-                  borderRadius:8, padding:'10px 12px', boxShadow:'0 4px 16px rgba(0,0,0,0.25)',
-                  display:'flex', flexDirection:'column', gap:8, width:480,
-                }}>
-                  {/* From / To / Apply row */}
-                  <div style={{ display:'flex', alignItems:'center', gap:6 }}>
-                    <label style={{ fontSize:9, fontWeight:600, color:'var(--text-muted)' }}>From</label>
-                    <input type="datetime-local" value={customStartTime || ''} onChange={e => setCustomStartTime(e.target.value)}
-                      style={{ flex:1, padding:'4px 8px', fontSize:11, borderRadius:4, border:'1px solid var(--border-primary)', background:'var(--bg-card)', color:'var(--text-primary)', fontFamily:"'Share Tech Mono',monospace" }} />
-                    <label style={{ fontSize:9, fontWeight:600, color:'var(--text-muted)' }}>To</label>
-                    <input type="datetime-local" value={customEndTime || ''} onChange={e => setCustomEndTime(e.target.value)}
-                      style={{ flex:1, padding:'4px 8px', fontSize:11, borderRadius:4, border:'1px solid var(--border-primary)', background:'var(--bg-card)', color:'var(--text-primary)', fontFamily:"'Share Tech Mono',monospace" }} />
-                    <button onClick={handleCustomApply} disabled={!customStartTime || !customEndTime}
-                      style={{
-                        padding:'4px 12px', fontSize:10, fontWeight:600, borderRadius:5, border:'none',
-                        cursor: customStartTime && customEndTime ? 'pointer' : 'not-allowed',
-                        background: customStartTime && customEndTime ? 'rgba(88,166,255,0.9)' : 'transparent',
-                        color: customStartTime && customEndTime ? '#fff' : 'var(--text-muted)',
-                        transition:'all 0.15s ease', whiteSpace:'nowrap',
-                      }}>
-                      Apply
-                    </button>
-                  </div>
-                  {/* Slider zoom presets — controls track width, not selection */}
-                  <div style={{ display:'flex', gap:2, padding:2, borderRadius:6, background:'var(--bg-card)', alignSelf:'center' }}>
-                    {CUSTOM_RANGE_PRESETS.map(p => (
-                      <button key={p.label} onClick={() => setSliderZoomMs(p.ms)}
-                        style={{
-                          padding:'3px 10px', fontSize:10, fontWeight:600, border:'none', borderRadius:5, cursor:'pointer',
-                          fontFamily:"'Share Tech Mono',monospace",
-                          background: sliderZoomMs === p.ms ? 'var(--bg-primary)' : 'transparent',
-                          color: sliderZoomMs === p.ms ? 'var(--text-primary)' : 'var(--text-muted)',
-                          boxShadow: sliderZoomMs === p.ms ? '0 1px 3px rgba(0,0,0,0.1)' : 'none',
-                          transition:'all 0.15s ease',
-                        }}>
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                  {/* Scrubber slider — track spans sliderZoomMs ending at now, handles set From/To */}
-                  <RangeSlider
-                    rangeStartMs={Date.now() - sliderZoomMs} rangeEndMs={Date.now()}
-                    start={customStartTime || ''} end={customEndTime || ''}
-                    onStartChange={setCustomStartTime} onEndChange={setCustomEndTime}
-                    accentRgb="88, 166, 255"
-                  />
-                </div>
-              )}
+              <TimeRangePicker value={overviewRange} onChange={handleOverviewRange} presets={TIME_RANGES} popoverAlign="left" customRangeLabel="below" variant="inline" />
             </div>
             <span className="tt-range-divider" aria-hidden="true" />
 

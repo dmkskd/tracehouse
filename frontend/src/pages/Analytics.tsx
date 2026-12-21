@@ -29,9 +29,7 @@ import type { Query } from '../components/analytics/types';
 import type { TableOrderingKeyEfficiency, PatternSurfaceRow, QuerySeries, ResourceLanesData } from '@tracehouse/core';
 import { resolveCustomTimeRange } from '../utils/customTimeRange';
 
-const PartFlow = React.lazy(() => import('../components/part-flow/PartFlow'));
-
-type AnalyticsTab = 'tables' | 'misc' | 'dashboards' | 'surfaces' | 'partflow';
+type AnalyticsTab = 'tables' | 'misc' | 'dashboards' | 'surfaces';
 type SurfaceSubTab = 'resource' | 'pattern';
 
 const LOOKBACK_OPTIONS = [
@@ -52,12 +50,12 @@ export const Analytics: React.FC = () => {
   const navigate = useNavigate();
   // Capture 'from' on mount before useAnalyticsUrlState strips unknown params.
   // HashRouter puts search params inside the hash, so parse from window.location.hash.
-  const [fromPage] = useState(() => {
+  const [initialParams] = useState(() => {
     const hash = window.location.hash;
     const qIdx = hash.indexOf('?');
-    if (qIdx === -1) return null;
-    return new URLSearchParams(hash.slice(qIdx)).get('from');
+    return new URLSearchParams(qIdx === -1 ? '' : hash.slice(qIdx));
   });
+  const fromPage = initialParams.get('from');
   const fromObsMap = fromPage === 'obsmap';
   const fromMerges = fromPage === 'merges';
   const fromQueries = fromPage === 'queries';
@@ -69,12 +67,16 @@ export const Analytics: React.FC = () => {
     urlState.tab === 'misc' ? 'misc' :
     urlState.tab === 'tables' ? 'tables' :
     urlState.tab === 'surfaces' ? 'surfaces' :
-    urlState.tab === 'partflow' ? 'partflow' :
     'dashboards'
   );
   const setActiveTab = useCallback((tab: AnalyticsTab) => updateUrl({ tab, fromDashboard: undefined }, { push: true }), [updateUrl]);
   // Re-clicking the active Dashboards tab returns an open dashboard to the list.
   const [dashboardListRequest, setDashboardListRequest] = useState(0);
+
+  // Part flow moved to the Merges page: links to the former Analytics tab open it there, with their pf_ parameters.
+  useEffect(() => {
+    if (initialParams.get('tab') === 'partflow') navigate(`/merges?${initialParams.toString()}`, { replace: true });
+  }, [initialParams, navigate]);
 
   // Preserve links created before Events became a top-level page.
   useEffect(() => {
@@ -157,7 +159,7 @@ export const Analytics: React.FC = () => {
 
   // Return to dashboards when an experimental tab is disabled.
   useEffect(() => {
-    if (!experimentalEnabled && (activeTab === 'surfaces' || activeTab === 'partflow')) setActiveTab('dashboards');
+    if (!experimentalEnabled && activeTab === 'surfaces') setActiveTab('dashboards');
   }, [experimentalEnabled, activeTab, setActiveTab]);
 
   const fromDashboardName = useMemo(() => {
@@ -516,18 +518,6 @@ export const Analytics: React.FC = () => {
             </button>
             <button onClick={() => setActiveTab('misc')} style={tabStyle(activeTab === 'misc')}>Queries</button>
             {experimentalEnabled && (
-              <button onClick={() => setActiveTab('partflow')} style={{ ...tabStyle(activeTab === 'partflow'), position: 'relative' }}>
-                Part flow
-                <span style={{
-                  position: 'absolute', top: -4, right: -2,
-                  fontSize: 7, fontWeight: 700, color: '#f0883e',
-                  background: 'var(--bg-secondary)', border: '1px solid rgba(240,136,62,0.3)',
-                  borderRadius: 3, padding: '0 3px', lineHeight: '12px',
-                  textTransform: 'uppercase', letterSpacing: '0.3px',
-                }}>exp</span>
-              </button>
-            )}
-            {experimentalEnabled && (
               <button onClick={() => setActiveTab('surfaces')} style={{ ...tabStyle(activeTab === 'surfaces'), position: 'relative' }}>
                 Surfaces
                 <span style={{
@@ -756,12 +746,6 @@ export const Analytics: React.FC = () => {
             )}
           </div>
         </>
-      )}
-
-      {experimentalEnabled && activeTab === 'partflow' && (
-        <React.Suspense fallback={<div style={{ padding: 24 }}>Loading part flow…</div>}>
-          <PartFlow />
-        </React.Suspense>
       )}
 
       {/* ─── Dashboards tab content ─── */}

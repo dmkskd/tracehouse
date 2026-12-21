@@ -8,6 +8,7 @@
  */
 
 import type { LinkStatus } from '../services/link-resolver.js';
+import { DEFAULT_FLOW_WINDOW } from '../services/part-flow/model.js';
 
 export interface ResolveDeepLinkOptions<T> {
   fetch: () => Promise<T | null>;
@@ -30,14 +31,27 @@ export function buildQueryLinkUrl(queryId: string, endedAt?: number | null, tab?
   return `/queries?${params.toString()}`;
 }
 
-/**
- * Part flow link for a table, optionally scoped to one partition_id. Part flow is the
- * Analytics tab `partflow`; its table key is JSON [database, table].
- */
-export function buildPartFlowLinkUrl(database: string, table: string, partition?: string): string {
-  const params = new URLSearchParams({ tab: 'partflow', pf_table: JSON.stringify([database, table]) });
-  if (partition) params.set('pf_partition', partition);
-  return `/analytics?${params.toString()}`;
+/** Part flow coordinates in a Merges URL. Without a table, the All tables list. */
+export interface PartFlowLink {
+  database?: string;
+  table?: string;
+  /** Storage group key (pf_shard) and instanceKey (pf_replica) of the counted replica. */
+  shard?: string;
+  replica?: string;
+  partition?: string;
+  /** Part flow time range; left out when it is the default. */
+  range?: string;
+}
+
+/** Merges URL opening the Part flow tab at `link`. */
+export function buildPartFlowLinkUrl(link: PartFlowLink = {}): string {
+  const params = new URLSearchParams({ tab: 'partflow' });
+  if (link.database !== undefined && link.table !== undefined) params.set('pf_table', JSON.stringify([link.database, link.table]));
+  if (link.shard) params.set('pf_shard', link.shard);
+  if (link.replica) params.set('pf_replica', link.replica);
+  if (link.partition) params.set('pf_partition', link.partition);
+  if (link.range && link.range !== DEFAULT_FLOW_WINDOW) params.set('pf_range', link.range);
+  return `/merges?${params.toString()}`;
 }
 
 /**

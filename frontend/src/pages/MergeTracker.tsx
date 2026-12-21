@@ -8,9 +8,12 @@
 
 import React from 'react';
 import { MergeTrackerView } from '../components/merge/MergeTracker';
+import { useLinkArrival } from '../hooks/useReturnToOrigin';
 
 export const MergeTracker: React.FC = () => {
-  return <MergeTrackerView />;
+  // A link from Part flow (a Merges tab) to a merge or the Merges list opens a fresh view, as a link from another page does.
+  const visit = useLinkArrival();
+  return <MergeTrackerView key={visit} />;
 };
 
 export default MergeTracker;

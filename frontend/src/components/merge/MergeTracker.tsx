@@ -4,7 +4,8 @@ import { css } from '@emotion/css';
  * MergeTracker - Dark theme merge tracking view
  */
 
-import React, { useEffect, useCallback, useState, useRef, useMemo } from 'react';
+import React, { Suspense, useEffect, useCallback, useState, useRef, useMemo } from 'react';
+import { MergesLanding } from '../part-flow/MergesLanding';
 import { useConnectionStore } from '../../stores/connectionStore';
 import {
   useMergeStore,
@@ -80,6 +81,11 @@ const mutationRowClass = css`
   }
 `;
 
+const PartFlow = React.lazy(() => import('../part-flow/PartFlow'));
+
+/** Merges filter time range when the URL has none; the Part flow landing follows it. */
+const DEFAULT_TIME_RANGE = '1 HOUR';
+
 /** State listed here must survive copying and reopening a Merge Tracker URL. */
 export const MERGE_TRACKER_SHARE_SCHEMA = defineShareSchema({
   tab: { type: 'string', default: 'merges' },
@@ -87,7 +93,7 @@ export const MERGE_TRACKER_SHARE_SCHEMA = defineShareSchema({
   table: { type: 'string[]' },
   category: { type: 'string[]' },
   algorithm: { type: 'string[]' },
-  timeRange: { type: 'string', default: '1 HOUR' },
+  timeRange: { type: 'string', default: DEFAULT_TIME_RANGE },
   tableContains: { type: 'string' },
   minDurMs: { type: 'number' },
   maxDurMs: { type: 'number' },
@@ -1634,6 +1640,8 @@ export const MergeTrackerView: React.FC = () => {
   const refreshConfig = useRefreshConfig();
   const { refreshRateSeconds } = useRefreshSettingsStore();
   const manualRefreshTick = useGlobalLastUpdatedStore(s => s.manualRefreshTick);
+  // Reloads the Part flow landing with the Merges refresh button.
+  const [landingRevision, setLandingRevision] = useState(0);
   const {
     activeMerges, mergeHistory, mutations, mutationHistory, poolMetrics, selectedMerge, historyFilter, historySort,
     statistics, isLoadingMerges, isLoadingHistory, isLoadingMutations, isLoadingMutationHistory, isLoadingPoolMetrics,
@@ -1647,8 +1655,8 @@ export const MergeTrackerView: React.FC = () => {
   // URL-synced state for shareable links
   const { state: urlState, update: updateUrl, searchParams } = useUrlState(MERGE_TRACKER_SHARE_SCHEMA);
   const requestedTab = urlState.tab || 'merges';
-  const activeTab: MergeTab = requestedTab === 'health'
-    ? 'health'
+  const activeTab: MergeTab = requestedTab === 'health' || requestedTab === 'partflow'
+    ? requestedTab
     : requestedTab === 'mutations' || requestedTab === 'mutationHistory'
       ? 'mutations'
       : 'merges';
@@ -1860,7 +1868,7 @@ export const MergeTrackerView: React.FC = () => {
   }, [setHistoryFilter, updateUrl]);
   const { hideReplicaMerges, setHideReplicaMerges, experimentalEnabled } = useUserPreferenceStore();
   useEffect(() => {
-    if (!experimentalEnabled && activeTab === 'health') {
+    if (!experimentalEnabled && (activeTab === 'health' || activeTab === 'partflow')) {
       updateUrl({ tab: 'merges' });
     }
   }, [activeTab, experimentalEnabled, updateUrl]);
@@ -1979,7 +1987,7 @@ export const MergeTrackerView: React.FC = () => {
     // in the first hydration, so they never sit next to the page's own state.
     const linkTime = readLinkTime(searchParams);
     const timeRange = linkTime ? linkTimeToCustomRange(linkTime) : urlState.timeRange;
-    if (timeRange && timeRange !== '1 HOUR') patch.timeRange = timeRange;
+    if (timeRange && timeRange !== DEFAULT_TIME_RANGE) patch.timeRange = timeRange;
     if (hasLinkTimeParams(searchParams)) updateUrl({ timeRange }, { remove: LINK_TIME_PARAMS });
     patch.tableContains = urlState.tableContains;
     patch.minDurationMs = urlState.minDurMs;
@@ -2509,6 +2517,15 @@ export const MergeTrackerView: React.FC = () => {
           </button>
           {experimentalEnabled && (
             <button
+              className={`page-tab ${activeTab === 'partflow' ? 'active' : ''}`}
+              onClick={() => setActiveTab('partflow')}
+            >
+              Part flow
+              <span className="page-tab-exp">exp</span>
+            </button>
+          )}
+          {experimentalEnabled && (
+            <button
               className={`page-tab ${activeTab === 'health' ? 'active' : ''}`}
               onClick={() => setActiveTab('health')}
             >
@@ -2526,7 +2543,10 @@ export const MergeTrackerView: React.FC = () => {
         </div>
       )}
 
-      {/* Main Content */}
+      {/* Main Content: Part flow brings its own toolbar and scroll area. */}
+      {activeTab === 'partflow' ? (
+        <Suspense fallback={null}><PartFlow /></Suspense>
+      ) : (
       <div
         style={{
           flex: 1,
@@ -2544,6 +2564,10 @@ export const MergeTrackerView: React.FC = () => {
           height: isHealthTab ? '100%' : undefined,
         }}
       >
+          {activeTab === 'merges' && experimentalEnabled && (
+            <MergesLanding timeRange={activityFilter.timeRange ?? DEFAULT_TIME_RANGE} revision={landingRevision + manualRefreshTick} />
+          )}
+
           {/* Filter Bar */}
           {!isHealthTab && (
             <div style={{ paddingTop: 12 }}>
@@ -2573,7 +2597,7 @@ export const MergeTrackerView: React.FC = () => {
                 hideReplicaMerges={activeTab === 'merges' ? hideReplicaMerges : undefined}
                 onHideReplicaMergesChange={activeTab === 'merges' ? setHideReplicaMerges : undefined}
                 onRefresh={activeTab === 'merges'
-                  ? () => { fetchActiveMerges(false); fetchMergeHistory(true); }
+                  ? () => { fetchActiveMerges(false); fetchMergeHistory(true); setLandingRevision(r => r + 1); }
                   : () => { fetchMutations(false); fetchMutationHistory(true); }}
                 isLoading={activeTab === 'merges'
                   ? isLoadingMerges || isLoadingHistory
@@ -2749,6 +2773,7 @@ export const MergeTrackerView: React.FC = () => {
         </div>
       </div>
       </div>
+      )}
 
       {/* Full merge detail modal */}
       <MergeDetailModalFromRecord record={mergeDetailRecord} onClose={closeMergeDetailRecord} />

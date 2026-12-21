@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FLOW_READS, flowKey, pendingSteps, projectSnapshot,
+  FLOW_READS, flowKey, landingFlow, landingScope, landingTables, pendingSteps, projectSnapshot, type LandingScope, type LandingSeries,
   type FlowInstance, type FlowSnapshot, type GroupPartSort, type MinuteMerge, type FlowWindow, type LoadStep, type LoadedFlow, type LogicalTable, type PartFlowCatalog, type PartFlowRow,
   type PartFlowService, type PartFlowTopology, type StorageGroup, type TableRow,
 } from '@tracehouse/core';
@@ -39,6 +39,32 @@ export function usePartFlowTopology(service: PartFlowService | undefined, logica
 export function usePartFlowTables(service: PartFlowService | undefined, cluster: string | undefined, window: FlowWindow, revision: number) {
   return useLoaded<{ rows: TableRow[]; start: Date; end: Date }>(service ? JSON.stringify([cluster ?? '', window, revision]) : null,
     () => service!.loadTables(cluster, window));
+}
+
+/** A Merges landing row: the table, its Part flow scope (null when Part flow resolves it separately) and its mini-chart columns. */
+export interface LandingRow { row: TableRow; scope: LandingScope | null; series: LandingSeries | null; error: string | null }
+
+/**
+ * The Merges landing: the tables of the window, then, for the first LANDING_TABLES with part activity, active parts and
+ * merge attempts of the busiest partition on its replica. `rows` is null while the tables load; `series` null while a row loads.
+ */
+/** The Merges landing rows; a new `revision` reloads the tables and their charts. */
+export function usePartFlowLanding(service: PartFlowService | undefined, cluster: string | undefined, window: FlowWindow, revision = 0) {
+  const catalog = usePartFlowCatalog(service, cluster);
+  const tables = usePartFlowTables(service, cluster, window, revision);
+  const rows = useMemo(() => tables?.value && catalog?.value
+    ? landingTables(tables.value.rows).map(row => ({ row, scope: landingScope(row, catalog.value!, cluster) }))
+    : null, [tables, catalog, cluster]);
+  // The tables' interval, so each row covers the same minutes.
+  const endMs = tables?.value?.end.getTime() ?? null;
+  const flows = useLoaded<{ series: LandingSeries | null; error: string | null }[]>(service && rows && endMs !== null
+    ? JSON.stringify([cluster ?? '', window, endMs, rows.map(({ row }) => [row.database, row.table, row.host, row.partition])]) : null,
+    () => Promise.all(rows!.map(({ row, scope }) => !scope ? Promise.resolve({ series: null, error: null })
+      : service!.loadInstanceFlow(scope.groups, scope.instance, row.partition, { minutes: window.minutes, endMs: endMs! }).then(
+        flow => landingFlow(flow.data),
+        error => ({ series: null, error: message(error) })))));
+  const landing = useMemo<LandingRow[] | null>(() => rows ? rows.map((item, i) => ({ ...item, series: flows?.value?.[i]?.series ?? null, error: flows?.error ?? flows?.value?.[i]?.error ?? null })) : null, [rows, flows]);
+  return { rows: landing, loadingRows: !!rows && !flows, error: catalog?.error ?? tables?.error ?? null };
 }
 
 /** One page of the parts of one size group active in a time window; a null window loads nothing. */

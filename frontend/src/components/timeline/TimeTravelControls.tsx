@@ -1,5 +1,5 @@
 import { TimeTravelServerSelector } from './TimeTravelServerSelector';
-import { segmentsStyle } from './TimeTravelSegments.styles';
+import { segmentsStyle } from '../common/segments.styles';
 import { controlsStyle } from './TimeTravelControls.styles';
 
 interface Props {

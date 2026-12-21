@@ -45,3 +45,18 @@ describe.sequential('TimeRangePicker UTC contract', () => {
     expect(screen.getByLabelText('To')).toHaveValue('2026-07-27T15:05');
   });
 });
+
+describe('TimeRangePicker maximum span', () => {
+  it('applies a custom range up to maxSpanMinutes and refuses a longer one', () => {
+    const onChange = vi.fn();
+    render(<TimeRangePicker value="1 HOUR" onChange={onChange} maxSpanMinutes={1440} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-07-25T10:00' } });
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-07-27T10:00' } });
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('At most 1 d');
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-07-26T10:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+});

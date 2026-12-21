@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useState } from 'react';
 import { css } from '@emotion/css';
 import { filterPartitions, sinceLabel, sortPartitions, windowLabel, type PartitionFilter, type PartitionOption, type PartitionSort } from '@tracehouse/core';
-import { serverSelectorStyle } from '../timeline/TimeTravelServerSelector.styles';
-import { segmentsStyle } from '../timeline/TimeTravelSegments.styles';
-import { LoadBar } from './TablesOverview';
+import { compactDropdownStyle, dropdownStyle } from '../common/dropdown.styles';
+import { segmentsStyle } from '../common/segments.styles';
+import { useDropdown } from '../common/useDropdown';
+import { LoadBar } from './LoadBars';
 import { countLabel, rateLabel } from './format';
 
 /** Column headers, each sorts the list; a second click reverses it. `range`: the chart's time range, as 1h or 19m. */
@@ -16,7 +17,7 @@ const columns = (range: string): [PartitionSort, string, string, boolean][] => [
   ['failed', 'Failed', `failed merges in the last ${range}: MergeParts with an error other than ABORTED`, true],
 ];
 const panel = css`
-  & .tt-server-panel { width: min(620px, calc(100vw - 48px)); }
+  & .dd-panel { width: min(620px, calc(100vw - 48px)); }
   & .pp-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.6fr) 0.6fr 0.9fr 0.9fr 0.7fr; align-items: center; gap: 10px; padding: 6px; font-size: 12px; }
   & .pp-head { color: var(--text-muted); font-size: 11px; padding-top: 8px; }
   & .pp-option { cursor: pointer; } & .pp-option:hover, & .pp-option:focus-visible { background: var(--bg-tertiary); }
@@ -38,24 +39,14 @@ const panel = css`
 const signed = (value: number) => value > 0 ? `+${countLabel(value)}` : value < 0 ? `−${countLabel(-value)}` : '0';
 
 /** Single-choice partition_id picker: each partition on the counted replica holding the most active parts of it. */
-export function PartitionPicker({ options, value, minutes, endMs, onChange }: { options: PartitionOption[]; value: string | null; minutes: number; endMs: number | null; onChange: (partition: string | null) => void }) {
-  const [open, setOpen] = useState(false);
+export function PartitionPicker({ options, value, minutes, endMs, onChange, compact }: { options: PartitionOption[]; value: string | null; minutes: number; endMs: number | null; onChange: (partition: string | null) => void; compact?: boolean }) {
+  const { open, setOpen, rootRef, triggerRef, searchRef, panelId, onKeyDown } = useDropdown();
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<PartitionSort>('parts');
   const [descending, setDescending] = useState(true);
   const [filter, setFilter] = useState<PartitionFilter>({});
   // A new column sorts in its natural order (partition_id ascending, the rest highest or latest first); the same column again reverses it.
   const sortBy = (key: PartitionSort) => { setDescending(key === sort ? !descending : key !== 'partition'); setSort(key); };
-  const rootRef = useRef<HTMLDivElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const panelId = useId();
-  useEffect(() => {
-    if (!open) return;
-    searchRef.current?.focus();
-    const close = (event: PointerEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false); };
-    document.addEventListener('pointerdown', close, true);
-    return () => document.removeEventListener('pointerdown', close, true);
-  }, [open]);
   const pick = (partition: string | null) => { onChange(partition); setOpen(false); };
   const searched = options.filter(option => option.partition.toLowerCase().includes(search.toLowerCase()));
   const matching = sortPartitions(filterPartitions(searched, filter, endMs), sort, descending);
@@ -68,13 +59,13 @@ export function PartitionPicker({ options, value, minutes, endMs, onChange }: { 
   // NewPart in the last 5m, 15m, 1h shorter than the range, and the whole range.
   const spans = [...[5, 15, 60].filter(m => m < minutes), minutes];
   const top = Math.max(1, ...options.map(option => Math.max(option.parts, option.delay)));
-  return <div className={`${serverSelectorStyle} ${panel}`} ref={rootRef} onKeyDown={event => { if (event.key === 'Escape') setOpen(false); }}>
-    <div className="tt-server-dropdown">
-      <button type="button" className="tt-server-trigger" aria-expanded={open} aria-controls={panelId} onClick={() => { setSearch(''); setOpen(!open); }}>
-        <span className="tt-server-summary">{value === null ? 'All partitions' : `partition_id ${value}`}</span><span aria-hidden="true">▾</span>
+  return <div className={`${dropdownStyle} ${compact ? compactDropdownStyle : ''} ${panel}`} ref={rootRef} onKeyDown={onKeyDown}>
+    <div className="dd-dropdown">
+      <button type="button" ref={triggerRef} className="dd-trigger" aria-expanded={open} aria-controls={panelId} onClick={() => { setSearch(''); setOpen(!open); }}>
+        <span className="dd-summary">{value === null ? 'All partitions' : `partition_id ${value}`}</span><span aria-hidden="true">▾</span>
       </button>
-      {open && <div id={panelId} className="tt-server-panel">
-        <input ref={searchRef} className="tt-server-search" type="search" aria-label="Search partitions" placeholder="Search partition_id…" value={search} onChange={event => setSearch(event.target.value)} />
+      {open && <div id={panelId} className="dd-panel">
+        <input ref={searchRef} className="dd-search" type="search" aria-label="Search partitions" placeholder="Search partition_id…" value={search} onChange={event => setSearch(event.target.value)} />
         <div className="pp-filter" role="group" aria-label="Filter partitions">
           <span>NewPart in the last</span>
           <div className={`${segmentsStyle} pp-segments`}>
@@ -84,7 +75,7 @@ export function PartitionPicker({ options, value, minutes, endMs, onChange }: { 
             {chip('failed merges', !!filter.failed, { failed: true }, count({ failed: true }), `partitions with failed merges in the last ${range}`)}
           </div>
         </div>
-        <button type="button" className="tt-server-all" aria-pressed={value === null} onClick={() => pick(null)}>All partitions ({countLabel(options.length)}){matching.length < options.length ? ` · ${countLabel(matching.length)} shown` : ''}</button>
+        <button type="button" className="dd-all" aria-pressed={value === null} onClick={() => pick(null)}>All partitions ({countLabel(options.length)}){matching.length < options.length ? ` · ${countLabel(matching.length)} shown` : ''}</button>
         <div className="pp-row pp-head" role="row">
           {columns(range).map(([key, label, hint, numeric]) => <button key={key} type="button" className={numeric ? 'pp-num' : undefined} title={`${hint ? `${hint} · ` : ''}click to sort`}
             aria-sort={sort === key ? (descending ? 'descending' : 'ascending') : undefined} onClick={() => sortBy(key)}>
@@ -92,7 +83,7 @@ export function PartitionPicker({ options, value, minutes, endMs, onChange }: { 
             {label}<span className="pp-arrow" aria-hidden="true">{sort === key ? (descending ? '▾' : '▴') : '↕'}</span>
           </button>)}
         </div>
-        <div className="tt-server-options">
+        <div className="dd-options">
           {matching.map(option => <div key={option.partition} className="pp-row pp-option" style={{ fontWeight: option.partition === value ? 600 : undefined }}
             role="button" tabIndex={0} title={option.host ? `${option.host} · parts_to_delay_insert ${countLabel(option.delay)}` : undefined}
             onClick={() => pick(option.partition)} onKeyDown={event => { if (event.key === 'Enter') pick(option.partition); }}>
@@ -104,7 +95,7 @@ export function PartitionPicker({ options, value, minutes, endMs, onChange }: { 
               {endMs === null ? '—' : sinceLabel(option.lastNewPartMs, endMs, range)}</span>
             <span className={`pp-num${option.failed ? '' : ' pp-muted'}`} style={{ color: option.failed ? '#c64c59' : undefined }}>{countLabel(option.failed)}</span>
           </div>)}
-          {!matching.length && <div className="tt-server-empty">No matching partitions</div>}
+          {!matching.length && <div className="dd-empty">No matching partitions</div>}
         </div>
       </div>}
     </div>

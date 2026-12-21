@@ -819,7 +819,7 @@ export function partFlowLinkUrlFor(link: PartFlowLinkDirective, row: Record<stri
   const database = value(link.database), table = value(link.table);
   if (!database || !table) return null;
   if (link.partition && !value(link.partition)) return null;
-  return buildPartFlowLinkUrl(database, table, value(link.partition));
+  return buildPartFlowLinkUrl({ database, table, partition: value(link.partition) });
 }
 
 /** The @part_flow_link of a clicked column, if any. */

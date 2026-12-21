@@ -33,7 +33,7 @@ import {
   type ErrorCodeSuggestion,
 } from '../common/errorCodeFilterModel';
 
-export type MergeTab = 'merges' | 'mutations' | 'health';
+export type MergeTab = 'merges' | 'mutations' | 'health' | 'partflow';
 export type MergeQuickFilter = 'running' | 'recent' | 'failed' | 'slow';
 
 /* ------------------------------------------------------------------ */

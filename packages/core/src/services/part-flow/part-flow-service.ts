@@ -1,9 +1,9 @@
 import type { IClickHouseAdapter } from '../../adapters/types.js';
 import { groupPartsAtQuery, largestPartsQuery, mergesAtQuery, type GroupPartSort, serverNowQuery, tablesQuery } from '../../queries/part-flow-queries.js';
 import { snapshotEventsQuery, snapshotMetadataQuery, snapshotPartLogStartQuery, snapshotPartsQuery, snapshotPoolQuery, snapshotPoolTasksQuery, snapshotQueriesQuery } from '../../queries/part-flow-snapshot-queries.js';
-import type { FlowInstance, FlowWindow, LoadStep, MinuteMerge, LogicalTable, PartFlowCatalog, PartFlowRow as Row, PartFlowScope, PartFlowTopology, TableRow } from '../../types/part-flow.js';
+import type { FlowData, FlowInstance, FlowWindow, LoadStep, MinuteMerge, LogicalTable, PartFlowCatalog, PartFlowRow as Row, PartFlowScope, PartFlowTopology, StorageGroup, TableRow } from '../../types/part-flow.js';
 import { mapMergesAt, mapTables, num } from './model.js';
-import type { FlowSnapshot } from './snapshot.js';
+import { projectSnapshot, type FlowSnapshot } from './snapshot.js';
 import { loadCatalog, resolveTopology } from './topology.js';
 
 type Sql = Parameters<IClickHouseAdapter['executeQuery']>[0];
@@ -45,8 +45,11 @@ export class PartFlowService {
     return { start: new Date(end.getTime() - window.minutes * 60000), end };
   }
 
-  /** Load every replica and partition once. Scope projections never call the adapter. Without metric_log the merge pool is not read. */
-  async loadSnapshot(instances: PartFlowScope[], window: FlowWindow, onStep: (label: string, state: LoadStep['state'], ms?: number) => void = () => {}, options: { metricLog?: boolean } = {}): Promise<FlowSnapshot> {
+  /**
+   * Load every replica and partition once. Scope projections never call the adapter. Without metric_log the merge pool is
+   * not read. partsOnly: part_log and system.parts only (active parts and merge attempts); no INSERT, SELECT, limits or pool.
+   */
+  async loadSnapshot(instances: PartFlowScope[], window: FlowWindow, onStep: (label: string, state: LoadStep['state'], ms?: number) => void = () => {}, options: { metricLog?: boolean; partsOnly?: boolean } = {}): Promise<FlowSnapshot> {
     const errors: Record<string, string> = {};
     const read = async (names: string[], sql: Sql): Promise<Row[] | null> => {
       const began = performance.now();
@@ -68,14 +71,15 @@ export class PartFlowService {
       onStep('Server time', 'error', performance.now() - began);
       return { start: new Date(), end: new Date(), events: null, parts: null, queries: null, metadata: null, errors: { 'Server time': message(error) } };
     }
-    const metricLog = options.metricLog ?? true;
+    const partsOnly = options.partsOnly ?? false, metricLog = !partsOnly && (options.metricLog ?? true);
     // Without metric_log the lane is left out: the steps end at once, with no error on the page.
     if (!metricLog) ['Merge pool', 'Merge pool tasks'].forEach(name => onStep(name, 'done', 0));
+    if (partsOnly) ['Inserts', 'SELECT per minute', 'SELECT, previous interval', 'Limits', 'Merge state'].forEach(name => onStep(name, 'done', 0));
     const [events, parts, queries, metadataRows, partLogStart, pool, poolTasks] = await Promise.all([
       read(['Active parts history', 'Part log rates', 'Merges between groups'], snapshotEventsQuery(instances, start, end)),
       read(['Active parts', 'Levels'], snapshotPartsQuery(instances, start, end)),
-      read(['Inserts', 'SELECT per minute', 'SELECT, previous interval'], snapshotQueriesQuery(instances, start, end)),
-      read(['Limits', 'Merge state'], snapshotMetadataQuery(instances)),
+      partsOnly ? null : read(['Inserts', 'SELECT per minute', 'SELECT, previous interval'], snapshotQueriesQuery(instances, start, end)),
+      partsOnly ? null : read(['Limits', 'Merge state'], snapshotMetadataQuery(instances)),
       read(['Part log start'], snapshotPartLogStartQuery(instances, start)),
       metricLog ? read(['Merge pool'], snapshotPoolQuery(instances, start, end)) : null,
       metricLog ? read(['Merge pool tasks'], snapshotPoolTasksQuery(instances, start, end)) : null,
@@ -83,6 +87,16 @@ export class PartFlowService {
     const metadata: FlowSnapshot['metadata'] = metadataRows ? { tables: [], settings: [], metrics: [], merges: [] } : null;
     if (metadata) for (const row of metadataRows!) metadata[String(row.section) as keyof typeof metadata].push(JSON.parse(String(row.row)) as Row);
     return { start, end, events, parts, queries, metadata, partLogStart, pool, poolTasks, errors };
+  }
+
+  /**
+   * Active parts and merge attempts of one replica of a table, in one partition: part_log and system.parts of that host
+   * only, projected as Part flow projects the same replica and partition.
+   */
+  async loadInstanceFlow(groups: StorageGroup[], instance: PartFlowScope, partition: string, window: FlowWindow): Promise<{ start: Date; end: Date; data: FlowData }> {
+    const snapshot = await this.loadSnapshot([instance], window, undefined, { partsOnly: true });
+    const narrow: FlowInstance = { ...instance, partition };
+    return { start: snapshot.start, end: snapshot.end, data: projectSnapshot(snapshot, groups, [narrow], [[narrow]], [narrow]) };
   }
 
   /** Every MergeTree table on the cluster over the interval. */

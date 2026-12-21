@@ -77,10 +77,13 @@ it('opens query links on the requested detail tab', () => {
 
 it('opens Part flow on the table Part flow lists under the same key, including names with dots and quotes', () => {
   const [entry] = logicalTables([{ host: 'h', database: 'my.db', table: "ev'ents.v2", uuid: 'u', engine: 'MergeTree', definition: '' }]);
-  const url = new URL(buildPartFlowLinkUrl('my.db', "ev'ents.v2", "('2026-12', 3)"), 'https://tracehouse.local');
-  expect(url.pathname).toBe('/analytics');
+  const url = new URL(buildPartFlowLinkUrl({ database: 'my.db', table: "ev'ents.v2", partition: "('2026-12', 3)" }), 'https://tracehouse.local');
+  expect(url.pathname).toBe('/merges');
   expect(url.searchParams.get('tab')).toBe('partflow');
   expect(url.searchParams.get('pf_table')).toBe(entry.key);
   expect(url.searchParams.get('pf_partition')).toBe("('2026-12', 3)");
-  expect(new URL(buildPartFlowLinkUrl('a', 'b'), 'https://tracehouse.local').searchParams.has('pf_partition')).toBe(false);
+  expect(new URL(buildPartFlowLinkUrl({ database: 'a', table: 'b' }), 'https://tracehouse.local').searchParams.has('pf_partition')).toBe(false);
+  // All tables: no table; the default time range is left out.
+  expect(buildPartFlowLinkUrl({ range: '1 HOUR' })).toBe('/merges?tab=partflow');
+  expect(buildPartFlowLinkUrl({ range: '3 HOUR' })).toBe('/merges?tab=partflow&pf_range=3+HOUR');
 });

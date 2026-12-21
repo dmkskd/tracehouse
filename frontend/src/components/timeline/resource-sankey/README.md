@@ -113,7 +113,7 @@ rows. Missing optional sampler tables produce a visible estimation warning.
 Instant snapshots have one-second resolution: a sub-second execution between ticks
 can be absent from the instant view while contributing to the range integral.
 
-The time-mode and duration controls use `TimeTravelSegments.styles` and
+The time-mode and duration controls use `common/segments.styles` and
 `TimeTravelControls.styles`. Server selection reuses `TimeTravelServerSelector`,
 including multiple-host selection. There are no parallel control implementations.
 The available cluster hosts are separate from a pin's initial host selection.

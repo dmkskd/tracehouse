@@ -983,7 +983,7 @@ SELECT database, table, partition_id FROM t`;
     const row = { database: 'demo', table: 'events', partition_id: '202612' };
     const url = (column: string, r: Record<string, unknown> = row) => partFlowLinkUrlFor(partFlowLinkOn(directives, column)!, r);
     const params = (u: string | null) => Object.fromEntries(new URLSearchParams(u!.split('?')[1]));
-    expect(url('table')!.startsWith('/analytics?')).toBe(true);
+    expect(url('table')!.startsWith('/merges?')).toBe(true);
     expect(params(url('table'))).toEqual({ tab: 'partflow', pf_table: '["demo","events"]' });
     expect(params(url('partition_id'))).toEqual({ tab: 'partflow', pf_table: '["demo","events"]', pf_partition: '202612' });
     expect(url('partition_id', { ...row, partition_id: '' })).toBeNull();
