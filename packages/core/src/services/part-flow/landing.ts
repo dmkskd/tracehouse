@@ -105,5 +105,5 @@ export function landingReason(row: TableRow, series: LandingSeries | null): stri
   }
   if (row.state === 'warn' && row.delay > 0 && row.maxParts >= row.delay / 2) return atLimit;
   if (row.state === 'warn' && row.delayedInserts > 0) return `${row.delayedInserts} delayed inserts`;
-  return 'merges keep up with new parts';
+  return `${row.newParts} NewPart · ${row.mergedParts} MergeParts`;
 }

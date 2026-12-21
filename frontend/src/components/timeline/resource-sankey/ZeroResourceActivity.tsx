@@ -29,7 +29,7 @@ export function ZeroResourceActivity({ attribution, formattedZero, summary }: { 
   return <div role="note" aria-label="Zero resource contributions" className={style}>
     <details><summary>0 {resource} · {count.toLocaleString()} {count === 1 ? 'operation' : 'operations'}</summary>
       <div className="zero-resource-body">
-        <p>Operations with an attributed {resource} value of 0 {attribution.selection.kind === 'range' ? 'over the selected time range' : 'at the selected timestamp'} are counted but omitted from the flow.</p>
+        <p>Operations with an attributed {resource} value of 0 {attribution.selection.kind === 'range' ? 'over the selected time range' : 'at the selected timestamp'} are omitted from the flow.</p>
         {groups.map(group => <div key={group.activity}>{group.activity} · {group.count.toLocaleString()} {group.count === 1 ? 'operation' : 'operations'}{attribution.selection.kind === 'instant' ? ` · ${formattedZero}` : ''}{group.basis ? ` (${group.basis})` : ''}</div>)}
       </div>
     </details>

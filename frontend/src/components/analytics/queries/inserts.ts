@@ -71,7 +71,7 @@ WHERE event_type = 'NewPart'
 GROUP BY minute
 ORDER BY minute ASC`,
 
-  `-- @meta: title='Top Inserts by Memory' group='Inserts' interval='1 DAY' description='Heaviest INSERT queries by memory and CPU usage'
+  `-- @meta: title='Top Inserts by Memory' group='Inserts' interval='1 DAY' description='INSERT queries by memory_usage and CPU time'
 -- @link: on=query_id into='Query Detail by ID'
 -- @source: https://clickhouse.com/blog/monitoring-troubleshooting-insert-queries-clickhouse
 SELECT

@@ -187,7 +187,7 @@ export default function PartFlow() {
   const fitHeight = useFitHeight(pageRef, canvasRef, 34, !!(logical && flow));
 
   const range = logical ? flow : overview?.value ?? null;
-  const scopeHintText = `Counted: ${hosts}\nFailure outlines and block details: counted replicas\nInsert limits: per partition, every replica of the shards${scope.replica ? ' (selected replica only)' : ''}\nColumn failed-attempt totals, INSERT, SELECT: every replica of the shards`;
+  const scopeHintText = `Hosts: ${hosts}\nFailure outlines and block details: these hosts\nInsert limits: per partition, every replica of the shards${scope.replica ? ' (selected replica only)' : ''}\nColumn failed-attempt totals, INSERT, SELECT: every replica of the shards`;
   const scopeControls = logical && groups.length > 0 ? (() => {
       const pick = (instance: PartFlowScope) => { const group = groups.find(item => item.instances.some(other => instanceKey(other) === instanceKey(instance))); if (group) setScope({ group: group.key, replica: instanceKey(instance), partition: scope.partition }); };
       const options = partitionList?.value ?? [];
@@ -255,12 +255,12 @@ export default function PartFlow() {
             <h3>{`${GROUPS[g]} · ${at}`}</h3>
             <div className="strip" style={{ marginTop: 0, border: 'none', padding: '0 0 10px' }} aria-label={`${GROUPS[g]} at ${at}`}>
               <div><b>{c.groups ? countLabel(c.groups[g]) : '—'}</b><span>{`${value} active parts`}</span></div>
-              <div><b>{c.merge ? countLabel(c.merge.active[g]) : groupPartsAt?.value ? countLabel(rows.length ? num(rows[0].total) : 0) : '—'}</b><span title="Distinct physical parts active at any point in the selected interval, on the counted replicas">distinct parts active in interval</span></div>
+              <div><b>{c.merge ? countLabel(c.merge.active[g]) : groupPartsAt?.value ? countLabel(rows.length ? num(rows[0].total) : 0) : '—'}</b><span title="Distinct physical parts active at any point in the selected interval, on the hosts in Servers">distinct parts active in interval</span></div>
               {g === 0 && <div><b>{c.newParts === null ? '—' : countLabel(Math.round(c.newParts))}</b><span>new parts /min</span></div>}
               {c.merge && <>
                 <div><b className={c.merge.affected[g] ? 'err' : undefined}>{`${countLabel(c.merge.affected[g])} / ${countLabel(c.merge.active[g])}`}</b><span>source parts in failed merges</span></div>
                 <div><b className={c.merge.failedAttempts[g] ? 'err' : undefined}>{countLabel(c.merge.failedAttempts[g])}</b><span>failed merge attempts with sources in this group</span></div>
-                <div><b>{c.merge.lastSuccessfulMs[g] === null ? 'Not observed' : `${durationLabel(c.endMs + 60000 - c.merge.lastSuccessfulMs[g]!)} before interval end`}</b><span title="Successful MergeParts with source parts in this size group, on the counted replicas and selected partition; absence means none observed in loaded history">last successful merge from this group</span></div>
+                <div><b>{c.merge.lastSuccessfulMs[g] === null ? 'Not observed' : `${durationLabel(c.endMs + 60000 - c.merge.lastSuccessfulMs[g]!)} before interval end`}</b><span title="Successful MergeParts with source parts in this size group, on the hosts in Servers and selected partition; absence means none observed in loaded history">last successful merge from this group</span></div>
               </>}
               {c.pool && <div><b>{`${c.pool.tasks.toFixed(1)} / ${countLabel(c.pool.size)}`}</b><span title="metric_log BackgroundMergesAndMutationsPoolTask, average; BackgroundMergesAndMutationsPoolSize">{`merge pool tasks${flow.data.pool ? ` · ${flow.data.pool.host}` : ''}`}</span></div>}
             </div>

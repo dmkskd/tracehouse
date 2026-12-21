@@ -202,7 +202,7 @@ WHERE type = 'QueryFinish'
 ORDER BY query_duration_ms DESC
 LIMIT 20`,
 
-  `-- @meta: title='TraceHouse Memory & Rows by Component' group='Self-Monitoring' interval='1 DAY' description='Sum of per-query peak memory plus rows read per component - find the heaviest hitters'
+  `-- @meta: title='TraceHouse Memory & Rows by Component' group='Self-Monitoring' interval='1 DAY' description='Sum of per-query peak memory plus rows read per component'
 -- @chart: type=bar group_by=component value=total_memory_mb style=2d
 SELECT
     extractAllGroups(query, '${APP_RE_COMPONENT}')[1][1] AS component,

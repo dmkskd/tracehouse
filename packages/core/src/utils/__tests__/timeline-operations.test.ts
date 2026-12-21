@@ -453,7 +453,7 @@ describe('buildOperationRows — text sorting', () => {
     mutations: [],
   };
 
-  it('sorts by user, heaviest first within a user', () => {
+  it('sorts by user, largest first within a user', () => {
     const rows = buildOperationRows(input, { ...baseOptions, sortField: 'user', sortDir: 'asc' });
     expect(rows.map(r => r.id)).toEqual(['c', 'b', 'a']);
   });

@@ -269,7 +269,7 @@ describe('pinned activity exploration', () => {
     expect(note).toHaveTextContent('0 CPU usage · 1 operation');
     expect(note.querySelector('details')).not.toHaveAttribute('open');
     fireEvent.click(within(note).getByText('0 CPU usage · 1 operation'));
-    expect(note).toHaveTextContent('Operations with an attributed CPU usage value of 0 at the selected timestamp are counted but omitted from the flow.');
+    expect(note).toHaveTextContent('Operations with an attributed CPU usage value of 0 at the selected timestamp are omitted from the flow.');
     expect(note).not.toHaveTextContent('Zero attributed');
   });
   it('uses exact pin-time membership, matching Operations even when a nearby bucket contains short queries', () => {

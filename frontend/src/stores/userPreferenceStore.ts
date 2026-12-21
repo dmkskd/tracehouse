@@ -81,6 +81,9 @@ interface UserPreferenceState {
   /** Query Preview card order set by dragging the cards; empty = default order. */
   queryPreviewSectionOrder: string[];
   setQueryPreviewSectionOrder: (order: string[]) => void;
+  /** Part flow summary above the Merges filters collapsed by the user. */
+  mergesLandingCollapsed: boolean;
+  toggleMergesLanding: () => void;
 }
 
 export const useUserPreferenceStore = create<UserPreferenceState>()(
@@ -136,6 +139,8 @@ export const useUserPreferenceStore = create<UserPreferenceState>()(
       })),
       queryPreviewSectionOrder: [],
       setQueryPreviewSectionOrder: (order) => set({ queryPreviewSectionOrder: order }),
+      mergesLandingCollapsed: false,
+      toggleMergesLanding: () => set(state => ({ mergesLandingCollapsed: !state.mergesLandingCollapsed })),
     }),
     {
       name: 'tracehouse-view-preference',

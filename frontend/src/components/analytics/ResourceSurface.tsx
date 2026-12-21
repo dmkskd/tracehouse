@@ -421,8 +421,8 @@ function ViewModeSelector({
 
 const SCALE_OPTIONS: { key: StressScale; label: string; title: string }[] = [
   { key: 'share', label: 'Share', title: 'How much of the system is each table using right now? 10 tables at 10% each = all flat at 10%, even if system is maxed out.' },
-  { key: 'load', label: 'Load', title: 'Uses the busiest minute as the ceiling. Quiet periods are flat, busy periods are tall. Example: if only 3 queries ran at 13:00 but 300 ran at 14:00, the surface at 13:00 is nearly flat. In Share mode both would look the same height.' },
-  { key: 'contrast', label: 'Contrast', title: 'Stretch so the busiest lane fills the full height. Example: if the top table uses 8% and the rest use 2%, Share shows them all near the bottom. Contrast stretches 8% to full height so you can see the difference.' },
+  { key: 'load', label: 'Load', title: 'Scale: the max total of one minute in the range. Example: 3 queries at 13:00 and 300 at 14:00 leave 13:00 nearly flat; Share draws both at the same height.' },
+  { key: 'contrast', label: 'Contrast', title: 'Scale: the lane with the max value fills the full height. Example: top table 8%, others 2%: Share draws all near the bottom; Contrast stretches 8% to full height.' },
 ];
 
 function StressScaleToggle({
@@ -519,7 +519,7 @@ function AlgoInfo({ level, viewMode, laneCount }: { level: 'system' | 'table'; v
   const scaleDesc = `Scale controls how tall the surface is:\n` +
     `• Share - what % of system is each table using? With 10 tables at 10% each, all lanes are flat at 10% even if the system is maxed.\n` +
     `• Load - is the system busy? Tall = heavy load, flat = idle. Best for spotting stress periods.\n` +
-    `• Contrast - stretches the busiest lane to fill full height. Best for comparing lanes when differences are small.`;
+    `• Contrast - the lane with the max value fills the full height. Best for comparing lanes when differences are small.`;
 
   return (
     <div style={{ position: 'relative', display: 'inline-block', zIndex: 30 }}>

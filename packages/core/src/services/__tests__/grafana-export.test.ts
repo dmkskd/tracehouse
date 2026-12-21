@@ -400,15 +400,15 @@ FROM query_pressure
 
   it('makes long SQL text table columns wider and inspectable', () => {
     const panel = toGrafanaPanel({
-      sql: 'SELECT query_hash, heaviest_query FROM heavy_queries',
+      sql: 'SELECT query_hash, max_user_time_query FROM heavy_queries',
       title: 'Processes retrospectively',
-      resultColumns: ['query_hash', 'heaviest_query'],
+      resultColumns: ['query_hash', 'max_user_time_query'],
     });
 
     expect(panel.fieldConfig.overrides).toContainEqual({
-      matcher: { id: 'byName', options: 'heaviest_query' },
+      matcher: { id: 'byName', options: 'max_user_time_query' },
       properties: [
-        { id: 'displayName', value: 'Heaviest Query' },
+        { id: 'displayName', value: 'Max User Time Query' },
         { id: 'custom.width', value: 420 },
         { id: 'custom.minWidth', value: 260 },
         { id: 'custom.inspect', value: true },

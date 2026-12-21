@@ -87,7 +87,7 @@ SELECT
     userCPUms,
     duration_ms,
     cpu_per_sec,
-    heaviest_query,
+    max_user_time_query,
     max(userCPUms) OVER () AS max_cpu,
     max(executions) OVER () AS max_exec
 FROM (
@@ -98,7 +98,7 @@ FROM (
         round(sum(ProfileEvents['UserTimeMicroseconds']) / 1000, 1) AS userCPUms,
         round(sum(query_duration_ms), 1) AS duration_ms,
         round(sum(ProfileEvents['UserTimeMicroseconds']) / 1000 / greatest(sum(query_duration_ms), 1), 2) AS cpu_per_sec,
-        substring(argMax(query, ProfileEvents['UserTimeMicroseconds']), 1, 120) AS heaviest_query
+        substring(argMax(query, ProfileEvents['UserTimeMicroseconds']), 1, 120) AS max_user_time_query
     FROM {{cluster_aware:system.query_log}}
     WHERE type = 'QueryFinish' AND event_time > {{time_range}}
     GROUP BY database, query_hash

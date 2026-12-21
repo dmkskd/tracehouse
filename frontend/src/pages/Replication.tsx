@@ -445,7 +445,7 @@ export const Replication: React.FC = () => {
                         const cleared = !err.active;
                         const statusLabel = cleared ? 'cleared' : (isDist ? 'dist' : 'err');
                         const tip = cleared
-                          ? `${err.count} past error(s) — all resolved, queue drained`
+                          ? `error_count + broken_files ${err.count} · data_files 0 · is_blocked 0`
                           : (err.sample.slice(0, 120) || `${err.count} active ${isDist ? 'distribution send' : 'replication queue'} error(s)`);
                         // Cleared errors use muted styling; active errors use amber (dist) or red (repl)
                         const bgColor = cleared ? 'rgba(148,163,184,0.12)' : isDist ? 'rgba(245,158,11,0.15)' : 'rgba(239,68,68,0.15)';

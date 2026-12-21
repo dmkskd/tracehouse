@@ -136,8 +136,8 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     <T x={cx - 8} y={y + 3.5} size={10} fill={MUTED} anchor="end">{Number.isInteger(v) ? countLabel(v) : v.toFixed(1)}</T>
   </g>; });
 
-  const newPartsHint = 'New parts per minute in the selected partition on the counted replicas: part_log NewPart and DownloadPart (fetched from another replica), rows > 0. INSERT queries per minute are table level (query_log has no partition_id): column hover.';
-  const insertHint = `INSERT queries per minute writing to this table (query_log QueryFinish, table level, all replicas of the shards). Each creates one or more new parts, counted in NewPart below. Amber mark: DelayedInserts; red: RejectedInserts. ${s.partsPerInsert === null ? '' : `${s.partsPerInsert.toFixed(1)} new parts per INSERT · `}${countLabel(s.delayed ?? 0)} delayed · ${countLabel(s.rejected ?? 0)} rejected inserts`;
+  const newPartsHint = 'New parts per minute in the selected partition on the hosts in Servers: part_log NewPart and DownloadPart (fetched from another replica), rows > 0. INSERT queries per minute are table level (query_log has no partition_id): column hover.';
+  const insertHint = `INSERT queries per minute writing to this table (query_log QueryFinish, table level, all replicas of the shards). Each creates one or more new parts: NewPart below. Amber mark: DelayedInserts; red: RejectedInserts. ${s.partsPerInsert === null ? '' : `${s.partsPerInsert.toFixed(1)} new parts per INSERT · `}${countLabel(s.delayed ?? 0)} delayed · ${countLabel(s.rejected ?? 0)} rejected inserts`;
   const pinned = pinnedMs === null ? -1 : cols.findIndex(c => c.startMs === pinnedMs);
   // A pinned column holds the column tooltip; a block under the pointer still shows its own.
   const block = hover?.group != null ? { col: hover.col, group: hover.group } : null;
@@ -175,7 +175,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
     {!firstLaneData && <T x={cx + cw / 2} y={iy + ih / 2} anchor="middle" fill={MUTED}>{partition ? 'New parts unavailable (part_log)' : 'INSERT queries unavailable'}</T>}
 
     {/* Active parts as blocks: one column per bucket, largest size group at the bottom, L0 on top. */}
-    <LaneTitle x={cx} y={at} name="ACTIVE PARTS" unit="BY SIZE GROUP" colour={TEXT} hint={`${scopeHint}. Per minute from part_log, avg (time-weighted), max or min: each part counted from its creation to its merge or drop; parts active now from system.parts. Parts with no merge or drop in part_log that are no longer active are left out.`} />
+    <LaneTitle x={cx} y={at} name="ACTIVE PARTS" unit="BY SIZE GROUP" colour={TEXT} hint={`${scopeHint}. Per minute from part_log, avg (time-weighted), max or min: each part from its creation to its merge or drop; parts active now from system.parts. Parts with no merge or drop in part_log that are no longer active are left out.`} />
     {data.history && axisTicks(top).map(v => { const y = blockY(v); return y >= ay - 2 && <g key={v}>
       <line x1={cx} x2={cx + cw} y1={y} y2={y} stroke={LINE} strokeDasharray={v > 0 ? '3 4' : undefined} />
       <T x={cx - 8} y={y + 3.5} size={10} fill={MUTED} anchor="end">{countLabel(v)}</T>
@@ -220,7 +220,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         x += w + 10;
         return <g key={g} role="button" tabIndex={0} aria-pressed={sel} aria-label={`${GROUPS[g]}: ${sel ? 'close' : 'open'} details`} style={{ cursor: 'pointer' }}
           onClick={activate} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); } }}>
-          <title>{`${GROUPS[g]}: ${countLabel(now[g])} active parts${change ? ` · ${change} over ${window}` : ''}${g > 0 ? ` · ${last === null ? 'no successful merge from this group observed in loaded history' : `last successful merge from this group ${clock(last)}`}` : ''}${bad ? ` · ${countLabel(failedFrom[g])} failed merge attempts with sources in this group` : ''} · counted replicas · click for details`}</title>
+          <title>{`${GROUPS[g]}: ${countLabel(now[g])} active parts${change ? ` · ${change} over ${window}` : ''}${g > 0 ? ` · ${last === null ? 'no successful merge from this group observed in loaded history' : `last successful merge from this group ${clock(last)}`}` : ''}${bad ? ` · ${countLabel(failedFrom[g])} failed merge attempts with sources in this group` : ''} · hosts in Servers · click for details`}</title>
           <rect x={x0 - 4} y={at - 12} width={w + 4} height={17} rx={4} fill={sel ? 'rgba(65,124,223,.14)' : 'transparent'} />
           <rect x={x0} y={at - 8} width={9} height={9} rx={2} fill={COLOURS[g]} />
           <T x={x0 + 14} y={at} size={10.5} fill={bad ? RED : TEXT}>{`${GROUPS[g]} `}<tspan fontWeight={700}>{countLabel(now[g])}</tspan>{change && <tspan fontWeight={700} fill={windowChange![g] > 0 ? AMBER : MERGED}>{` ${change}`}<title>{`Change in active parts over ${window}`}</title></tspan>}{ago && <tspan fill={bad ? RED : MUTED} fontWeight={bad ? 700 : 400}>{` · ${ago}`}</tspan>}</T>
@@ -231,11 +231,11 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
 
     {/* Merge attempts per column, stacked by size group of the largest source part (largest at the bottom): each group's
         successful attempts in its colour, then its failed attempts in its shade of red. */}
-    <LaneTitle x={cx} y={rt} name="MERGE ATTEMPTS" unit={`BY LARGEST SOURCE PART · ${perColumn}`} colour={TEXT} hint={`MergeParts in part_log ending in the column, on the counted replicas${partition ? ' and the selected partition' : ''}. Each attempt counted once, in the size group of its largest source part. Successful: error = 0. Failed: error other than 0 and 236 (ABORTED); retries count again.`} />
+    <LaneTitle x={cx} y={rt} name="MERGE ATTEMPTS" unit={`BY LARGEST SOURCE PART · ${perColumn}`} colour={TEXT} hint={`MergeParts in part_log ending in the column, on the hosts in Servers${partition ? ' and the selected partition' : ''}. One per attempt, in the size group of its largest source part. Successful: error = 0. Failed: error other than 0 and 236 (ABORTED); retries count again.`} />
     {data.mergeActivity ? <>
       {[0, amax / 2, amax].map(v => { const y = ry + rh - (v / amax) * rh; return <g key={v}>
         <line x1={cx} x2={cx + cw} y1={y} y2={y} stroke={LINE} strokeDasharray={v > 0 ? '3 4' : undefined} />
-        <AxisTick x={cx - 8} y={y} side="left" label={Number.isInteger(v) ? countLabel(v) : v.toFixed(1)} lines={[`${countLabel(v)} merge attempts per column`, 'Size-group colour: successful · red shade: failed', 'Size group of the largest source part · counted replicas']} onShow={setAxisHint} onHide={() => setAxisHint(null)} />
+        <AxisTick x={cx - 8} y={y} side="left" label={Number.isInteger(v) ? countLabel(v) : v.toFixed(1)} lines={[`${countLabel(v)} merge attempts per column`, 'Size-group colour: successful · red shade: failed', 'Size group of the largest source part · hosts in Servers']} onShow={setAxisHint} onHide={() => setAxisHint(null)} />
       </g>; })}
       {cols.map((c, i) => { const at = c.merge?.attempts; if (!at) return null;
         let top = ry + rh;

@@ -17,7 +17,7 @@ describe('Merges landing', () => {
     expect(landingTables(rows, 3).map(r => r.table)).toEqual(['stuck', 'bad', 'a']);
   });
 
-  it('scopes a row to the replica holding its busiest partition, in that replica\'s shard', () => {
+  it('scopes a row to the replica with the max active parts per partition, in that replica\'s shard', () => {
     const tables = [table('a'), table('b')];
     const catalog = { tables, replicas: [replica('a'), replica('b')], placements: [], issues: [] };
     const scope = landingScope(row(), catalog)!;
@@ -49,7 +49,7 @@ describe('Merges landing', () => {
     expect(landingReason(row({ state: 'bad', failedMerges: 9 }), { ...series, failed: [[0, 0, 0, 0, 0, 0]] })).toBe('9 failed merge attempts');
     expect(landingReason(row({ state: 'warn', maxParts: 182 }), null)).toBe('active parts at 61% of parts_to_delay_insert');
     expect(landingReason(row({ state: 'warn', delayedInserts: 12 }), null)).toBe('12 delayed inserts');
-    expect(landingReason(row(), null)).toBe('merges keep up with new parts');
+    expect(landingReason(row(), null)).toBe('5 NewPart · 4 MergeParts');
   });
 
   it('loads part_log and system.parts of the row\'s replica only, and counts its merge attempts by largest source part', async () => {

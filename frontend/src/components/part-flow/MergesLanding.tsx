@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { buildPartFlowLinkUrl, flowWindow, landingAttemptStacks, landingPartStacks, landingReason, landingUrl, type LandingSegment, type LandingSeries } from '@tracehouse/core';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
+import { useUserPreferenceStore } from '../../stores/userPreferenceStore';
+import { CollapseToggle } from '../common/CollapseToggle';
 import { usePartFlowLanding, type LandingRow } from '../../hooks/usePartFlow';
 import { LimitBar } from './LoadBars';
 import { COLOURS, FAILED, RED, STATE_COLOURS, UNKNOWN } from './palette';
@@ -11,9 +13,9 @@ const W = 300, H = 30;
 
 const style = css`
   margin-top: 12px; border: 1px solid var(--border-primary); border-radius: 8px; background: var(--bg-secondary); padding: 12px 16px 6px; font-size: 13px; color: var(--text-primary);
-  .lh { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+  .lh { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
   .lh h3 { margin: 0; font-size: 10.5px; font-weight: 600; letter-spacing: 1.1px; color: var(--text-muted); }
-  .lh .q { font-weight: 600; }
+  &.collapsed { padding-bottom: 12px; } &.collapsed .lh { margin-bottom: 0; }
   .lh a { margin-left: auto; color: #417cdf; font-weight: 600; text-decoration: none; white-space: nowrap; }
   .lh a:hover { text-decoration: underline; }
   .row { display: grid; grid-template-columns: 10px minmax(180px, 1.2fr) 170px 1fr 1fr; gap: 14px; align-items: center; padding: 8px 6px; border-top: 1px solid var(--border-primary); color: inherit; text-decoration: none; }
@@ -61,14 +63,19 @@ function Row({ item, timeRange }: { item: LandingRow; timeRange: string }) {
   </Link>;
 }
 
-/** Part flow summary above the Merges filters: the busiest tables of the time range, each opening the Part flow tab. `revision` reloads it. */
+/**
+ * Part flow summary above the Merges filters: the first tables of All tables order in the time range, each opening the
+ * Part flow tab. `revision` reloads it. Collapsed (kept across sessions), it shows the title row and runs no queries.
+ */
 export function MergesLanding({ timeRange, revision }: { timeRange: string; revision: number }) {
   const services = useClickHouseServices();
   const cluster = useClusterStore(state => state.clusterName) ?? undefined;
-  const { rows, error } = usePartFlowLanding(services?.partFlowService, cluster, flowWindow(timeRange), revision);
-  return <section className={style} aria-label="Part flow">
-    <div className="lh"><h3>PART FLOW</h3><span className="q">Are merges keeping up with new parts?</span><Link to={buildPartFlowLinkUrl({ range: timeRange })}>All tables →</Link></div>
-    {error ? <p className="muted message" title={error}>Part flow unavailable</p>
+  const collapsed = useUserPreferenceStore(state => state.mergesLandingCollapsed);
+  const toggle = useUserPreferenceStore(state => state.toggleMergesLanding);
+  const { rows, error } = usePartFlowLanding(collapsed ? undefined : services?.partFlowService, cluster, flowWindow(timeRange), revision);
+  return <section className={`${style}${collapsed ? ' collapsed' : ''}`} aria-label="Part flow">
+    <div className="lh"><CollapseToggle collapsed={collapsed} onToggle={toggle}><h3>PART FLOW</h3></CollapseToggle><Link to={buildPartFlowLinkUrl({ range: timeRange })}>All tables →</Link></div>
+    {collapsed ? null : error ? <p className="muted message" title={error}>Part flow unavailable</p>
       : !rows ? <p className="muted message">Loading MergeTree tables…</p>
       : !rows.length ? <p className="muted message">No NewPart or MergeParts in this time range</p>
       : <>

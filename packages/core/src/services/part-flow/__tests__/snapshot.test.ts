@@ -110,7 +110,7 @@ describe('Part flow snapshot projections', () => {
     expect(flowColumns(none, 10).every(c => c.groups === null)).toBe(true);
   });
 
-  it('projects the merge pool of the counted host per minute, with the scope tasks and the free entries setting', () => {
+  it('projects the merge pool of the selected host per minute, with the scope tasks and the free entries setting', () => {
     const pool = [{ host: 'a', minute_ms: time(1), tasks: 10, size: 32 }, { host: 'a', minute_ms: time(3), tasks: 20, size: 32 }, { host: 'b', minute_ms: time(1), tasks: 30, size: 32 }];
     const task = (host: string, table: string, partition_id: string, minute: number, tasks: number): Row => ({ host, database: 'db', table, partition_id, minute_ms: time(minute), tasks });
     const poolTasks = [task('a', 't', 'p', 1, 2.5), task('a', 't', 'q', 1, 1), task('a', 'other', 'p', 1, 5), task('b', 't', 'p', 1, 4)];

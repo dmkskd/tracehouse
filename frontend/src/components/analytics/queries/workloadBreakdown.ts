@@ -199,7 +199,7 @@ GROUP BY category
 ORDER BY cpu_pct DESC`,
 
   // ── Top contributors: query patterns (drill into Query Detail) ──
-  `-- @meta: title='Top Query Patterns by CPU' group='Workload' interval='1 HOUR' description='Heaviest normalized query shapes by total CPU. No 1MB floor, no top-100 cap - the small-but-many queries Time Travel hides show up here.'
+  `-- @meta: title='Top Query Patterns by CPU' group='Workload' interval='1 HOUR' description='normalized_query_hash by total CPU. No 1MB floor, no top-100 cap - the small-but-many queries Time Travel hides show up here.'
 -- @link: on=query_id into='Advanced Dashboard#Query Detail by ID'
 SELECT
     lower(hex(normalized_query_hash)) AS query_hash,
@@ -236,7 +236,7 @@ ORDER BY cpu_core_sec DESC
 LIMIT 30`,
 
   // ── Where memory goes: heaviest query shapes by peak memory ──
-  `-- @meta: title='Top Query Patterns by Memory' group='Workload' interval='1 HOUR' description='Query shapes with the largest peak memory - where memory pressure comes from. Peak = the single heaviest execution; p95 = its high-end footprint. Drill into a query for detail.'
+  `-- @meta: title='Top Query Patterns by Memory' group='Workload' interval='1 HOUR' description='Query shapes with the largest peak memory - where memory pressure comes from. Peak = max memory_usage of one execution; p95 = its high-end footprint. Drill into a query for detail.'
 -- @link: on=query_id into='Advanced Dashboard#Query Detail by ID'
 SELECT
     lower(hex(normalized_query_hash)) AS query_hash,
@@ -256,7 +256,7 @@ ORDER BY max(memory_usage) DESC
 LIMIT 30`,
 
   // ── Where memory goes: heaviest merge/mutation tables by peak memory ──
-  `-- @meta: title='Top Tables by Merge/Mutation Memory' group='Workload' interval='1 HOUR' description='Tables whose merges and mutations have the largest peak memory. Peak = the single heaviest operation; p95 = its high-end footprint.'
+  `-- @meta: title='Top Tables by Merge/Mutation Memory' group='Workload' interval='1 HOUR' description='Tables whose merges and mutations have the largest peak memory. Peak = max peak_memory_usage of one merge or mutation; p95 = its high-end footprint.'
 SELECT
     database || '.' || table AS tbl,
     countIf(event_type = 'MergeParts') AS merges,

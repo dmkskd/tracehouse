@@ -221,7 +221,7 @@ export function ResourceExplorationModal({ data, atMs, initialMode, hiddenCatego
           </>}
           {selectionMode === 'range' && <li><strong>Range percentages:</strong> Each branch’s share of accumulated {mode === 'cpu' ? 'CPU time' : mode === 'memory' ? 'memory occupancy (bytes × time)' : mode === 'disk' ? 'disk I/O bytes' : 'network I/O bytes'}. The Sankey total is 100%.</li>}
           {selectionMode === 'instant' && <li><strong>Sankey percentages:</strong> Each branch’s share of total operation usage at the selected time. The operation total is 100%.</li>}
-          <li><strong>Multiple tables:</strong> Each operation’s cost is counted once under its table set. No per-table cost split is available.</li>
+          <li><strong>Multiple tables:</strong> Each operation’s cost appears once, under its table set. No per-table cost split is available.</li>
         </ul>
         </InfoPopover>
       </div>

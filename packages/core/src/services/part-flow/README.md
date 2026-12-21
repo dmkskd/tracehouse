@@ -26,11 +26,11 @@ merges that failed in the window) one row each. The largest active parts of a si
   Every table is listed, red and amber first; the name opens the table.
 - **Drill-down path:** All tables › table › Shard › replica › partition. Shard and replica buttons carry a bar of max
   active parts per partition against `parts_to_delay_insert` (a shard: its replica with the most). The partition picker
-  lists every partition of the counted replicas (each on the replica with the most active parts of it): active parts, Δ
+  lists every partition of the hosts in Servers (each on the replica with the most active parts of it): active parts, Δ
   active parts over the window, NewPart per minute and failed MergeParts, sortable by the first three. At partition level every part_log / system.parts count is filtered by `partition_id`; INSERT and
   SELECT stay table level, because query_log has no partition. So does the NewPart count behind new parts per INSERT.
 - **Scope.** All shards counts one replica per shard, because replicas hold copies. A shard view counts one chosen replica.
-- **Active parts now:** `system.parts`, active, on the counted replicas. Size groups: L0 = `level = 0`, others by `bytes_on_disk`.
+- **Active parts now:** `system.parts`, active, on the hosts in Servers. Size groups: L0 = `level = 0`, others by `bytes_on_disk`.
 - **Active parts per minute:** per-part lifetimes. Each part counts in its size group from its creation minute
   (NewPart, MergeParts, MutatePart, DownloadPart; parts older than the interval from the first minute) to its removal
   minute (merge or mutation source, or drop), or to the end if still active in `system.parts`. A part with no logged
@@ -45,7 +45,7 @@ merges that failed in the window) one row each. The largest active parts of a si
   mutation on the shard consumed in the preceding day is subtracted at its time.
 - **In / out per minute:** NewPart plus DownloadPart that no merge or mutation produced; parts removed by merges =
   sources − 1; dropped parts separately.
-- **Inserts, SELECT, limits, failed merges, merge pool:** every replica of the counted shards. Limits use the max active parts per
+- **Inserts, SELECT, limits, failed merges, merge pool:** every replica of the shards in Servers. Limits use the max active parts per
   partition on any of them and the table's own `parts_to_delay_insert` / `parts_to_throw_insert`, else the server default.
 
 ## Checks
@@ -68,7 +68,7 @@ merges that failed in the window) one row each. The largest active parts of a si
 - **Table state rule is a first draft, to tune with use** (agreed 2026-12-15). Now: red = max active parts per
   partition ≥ `parts_to_delay_insert`, or failed merges; amber = ≥ half of `parts_to_delay_insert`, or DelayedInserts.
   Not yet considered: RejectedInserts, merge pool saturation, a failed-merge threshold.
-- **SELECT on Distributed tables.** The initiator's query_log entry is counted along with the shard entries. Whether its
+- **SELECT on Distributed tables.** The initiator's query_log entry is included along with the shard entries. Whether its
   SelectedParts also contains other shards' reads is not established: on the dev cluster it equals the shard sum for
   1,717 queries, is lower for 419 and higher for 84.
 - **Sources older than 8 days** have no size, except sources of failed merges that are still active; their merges count as "unknown source size" and their removals are not

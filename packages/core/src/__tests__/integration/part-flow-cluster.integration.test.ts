@@ -111,7 +111,7 @@ describe('Part flow on a sharded, replicated cluster', { tags: ['cluster', 'merg
     expect(project(scope(1, '1')).rates!.reduce((n, r) => n + r.newParts, 0)).toBe(0);
   });
 
-  it('lists partitions of the counted replica with active parts, Δ, NewPart and failed merges', () => {
+  it('lists partitions of the selected replica with active parts, Δ, NewPart and failed merges', () => {
     expect(project(scope(0)).partitionOptions).toEqual([
       expect.objectContaining({ host: hosts[0], partition: '2', parts: 3, delta: 3, newParts: 3, failed: 0 }),
       expect.objectContaining({ host: hosts[0], partition: '1', parts: 1, delta: 1, newParts: 6, failed: 0 }),
