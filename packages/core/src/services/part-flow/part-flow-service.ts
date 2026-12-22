@@ -90,13 +90,12 @@ export class PartFlowService {
   }
 
   /**
-   * Active parts and merge attempts of one replica of a table, in one partition: part_log and system.parts of that host
-   * only, projected as Part flow projects the same replica and partition.
+   * Active parts and merge attempts of a table on `instances` (one replica per shard), every partition: part_log and
+   * system.parts of those hosts only, each replica projected on its own.
    */
-  async loadInstanceFlow(groups: StorageGroup[], instance: PartFlowScope, partition: string, window: FlowWindow): Promise<{ start: Date; end: Date; data: FlowData }> {
-    const snapshot = await this.loadSnapshot([instance], window, undefined, { partsOnly: true });
-    const narrow: FlowInstance = { ...instance, partition };
-    return { start: snapshot.start, end: snapshot.end, data: projectSnapshot(snapshot, groups, [narrow], [[narrow]], [narrow]) };
+  async loadTableFlow(groups: StorageGroup[], instances: PartFlowScope[], window: FlowWindow): Promise<{ start: Date; end: Date; data: FlowData }> {
+    const snapshot = await this.loadSnapshot(instances, window, undefined, { partsOnly: true });
+    return { start: snapshot.start, end: snapshot.end, data: projectSnapshot(snapshot, groups, instances, instances.map(instance => [instance]), instances) };
   }
 
   /** Every MergeTree table on the cluster over the interval. */

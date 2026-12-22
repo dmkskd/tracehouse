@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { landingAttemptStacks, landingFlow, landingPartStacks, landingReason, landingScope, landingSeries, landingTables, landingUrl } from '../landing.js';
 import { PartFlowService } from '../part-flow-service.js';
-import { instanceKey } from '../topology.js';
 import type { CatalogTable, PartFlowRow as Row, TableRow } from '../../../types/part-flow.js';
 
 const table = (host: string, extra: Partial<CatalogTable> = {}): CatalogTable => ({ host, database: 'app', table: 'events', uuid: `${host}-uuid`, engine: 'ReplicatedMergeTree', definition: '', ...extra });
@@ -17,18 +16,17 @@ describe('Merges landing', () => {
     expect(landingTables(rows, 3).map(r => r.table)).toEqual(['stuck', 'bad', 'a']);
   });
 
-  it('scopes a row to the replica with the max active parts per partition, in that replica\'s shard', () => {
+  it('scopes a row to the whole table, one replica per shard, and links to it without a replica or partition', () => {
     const tables = [table('a'), table('b')];
     const catalog = { tables, replicas: [replica('a'), replica('b')], placements: [], issues: [] };
     const scope = landingScope(row(), catalog)!;
-    expect(scope.instance.host).toBe('b');
-    expect(scope.group.instances.map(i => i.host)).toEqual(['a', 'b']);
+    // One shard of replicas a and b: one replica counted, whichever holds the max active parts per partition.
+    expect(scope.instances.map(i => i.host)).toEqual(['a']);
+    expect(scope.groups[0].instances.map(i => i.host)).toEqual(['a', 'b']);
     const params = (url: string) => Object.fromEntries(new URL(url, 'https://tracehouse.local').searchParams);
-    expect(params(landingUrl(row(), scope))).toEqual({ tab: 'partflow', pf_table: '["app","events"]', pf_shard: scope.group.key, pf_replica: instanceKey(scope.instance), pf_partition: '202612' });
-    expect(params(landingUrl(row(), scope, '3 HOUR')).pf_range).toBe('3 HOUR');
-    expect(params(landingUrl(row(), scope, '1 HOUR'))).not.toHaveProperty('pf_range');
-    // Unresolved scope: table and partition only.
-    expect(params(landingUrl(row(), null))).toEqual({ tab: 'partflow', pf_table: '["app","events"]', pf_partition: '202612' });
+    expect(params(landingUrl(row()))).toEqual({ tab: 'partflow', pf_table: '["app","events"]' });
+    expect(params(landingUrl(row(), '3 HOUR')).pf_range).toBe('3 HOUR');
+    expect(params(landingUrl(row(), '1 HOUR'))).not.toHaveProperty('pf_range');
     const shared = [table('a', { engine: 'SharedMergeTree' })];
     expect(landingScope(row({ host: 'a' }), { tables: shared, replicas: [], placements: [], issues: [] })).toBeNull();
   });
@@ -52,15 +50,16 @@ describe('Merges landing', () => {
     expect(landingReason(row(), null)).toBe('5 NewPart · 4 MergeParts');
   });
 
-  it('loads part_log and system.parts of the row\'s replica only, and counts its merge attempts by largest source part', async () => {
+  it('loads part_log and system.parts of the counted replicas, every partition, and counts merge attempts by largest source part', async () => {
     const start = Date.parse('2026-01-01T00:00:00Z'), MiB = 1024 ** 2;
     const at = (minute: number) => start + minute * 60000;
     const event = (host: string, name: string, minute: number, extra: Row = {}): Row => ({ host, database: 'app', table: 'events', name, partition_id: name.split('_')[0], kind: 'NewPart', rows: 10, bytes: 100, error: 0, time_ms: at(minute), merged_from: [], ...extra });
     const events = [
-      event('b', 'p_1_1_1', -5, { kind: 'MergeParts', bytes: 300 * MiB }), event('b', 'p_2_2_1', -5, { kind: 'MergeParts', bytes: 5 * MiB }),
-      event('b', 'p_1_2_2', 3, { kind: 'MergeParts', merged_from: ['p_1_1_1', 'p_2_2_1'], bytes: 305 * MiB }),
-      event('b', 'p_1_2_2', 6, { kind: 'MergeParts', merged_from: ['p_1_1_1', 'p_2_2_1'], error: 241 }),
-      event('b', 'q_1_2_2', 6, { kind: 'MergeParts', partition_id: 'q', merged_from: ['q_1_1_1', 'q_2_2_1'], error: 241 }),
+      event('a', 'p_1_1_1', -5, { kind: 'MergeParts', bytes: 300 * MiB }), event('a', 'p_2_2_1', -5, { kind: 'MergeParts', bytes: 5 * MiB }),
+      event('a', 'p_1_2_2', 3, { kind: 'MergeParts', merged_from: ['p_1_1_1', 'p_2_2_1'], bytes: 305 * MiB }),
+      event('a', 'p_1_2_2', 6, { kind: 'MergeParts', merged_from: ['p_1_1_1', 'p_2_2_1'], error: 241 }),
+      // Another partition is counted too; its sources have no creation event, so its size group is unknown.
+      event('a', 'q_1_2_2', 6, { kind: 'MergeParts', partition_id: 'q', merged_from: ['q_1_1_1', 'q_2_2_1'], error: 241 }),
     ];
     const tags: string[] = [];
     const adapter = { executeQuery: async <T>(sql: string): Promise<T[]> => {
@@ -69,13 +68,14 @@ describe('Merges landing', () => {
       return (tag === 'serverNow' ? [{ now_ms: at(10) }] : tag === 'snapshotEvents' ? events : []) as T[];
     } };
     const service = new PartFlowService(adapter as never);
-    const scope = landingScope(row({ partition: 'p' }), { tables: [table('a'), table('b')], replicas: [replica('a'), replica('b')], placements: [], issues: [] })!;
-    const flow = await service.loadInstanceFlow(scope.groups, scope.instance, 'p', { minutes: 10, endMs: at(10) });
+    const scope = landingScope(row(), { tables: [table('a'), table('b')], replicas: [replica('a'), replica('b')], placements: [], issues: [] })!;
+    const flow = await service.loadTableFlow(scope.groups, scope.instances, { minutes: 10, endMs: at(10) });
     expect(tags.sort()).toEqual(['serverNow', 'snapshotEvents', 'snapshotPartLogStart', 'snapshotParts']);
     const series = landingSeries(flow.data, 10);
     const total = (cols: number[][]) => cols.reduce((sum, col) => sum.map((v, g) => v + col[g]), [0, 0, 0, 0, 0, 0]);
     expect(total(series.successful)).toEqual([0, 0, 0, 1, 0, 0]);
     expect(total(series.failed)).toEqual([0, 0, 0, 1, 0, 0]);
+    expect(series.unknownFailed.reduce((a, b) => a + b, 0)).toBe(1);
     expect(landingFlow(flow.data, 10)).toEqual({ series, error: null });
 
     // part_log unreadable: the row reports the failed read, without charts.
@@ -84,7 +84,7 @@ describe('Merges landing', () => {
       if (tag === 'snapshotEvents') throw new Error('Not enough privileges on system.part_log');
       return (tag === 'serverNow' ? [{ now_ms: at(10) }] : []) as T[];
     } };
-    const failed = await new PartFlowService(denied as never).loadInstanceFlow(scope.groups, scope.instance, 'p', { minutes: 10, endMs: at(10) });
+    const failed = await new PartFlowService(denied as never).loadTableFlow(scope.groups, scope.instances, { minutes: 10, endMs: at(10) });
     const result = landingFlow(failed.data, 10);
     expect(result.series).toBeNull();
     expect(result.error).toMatch(/Not enough privileges on system.part_log/);

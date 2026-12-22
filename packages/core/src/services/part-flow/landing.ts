@@ -1,7 +1,7 @@
 import type { FlowData, PartFlowCatalog, PartFlowScope, StorageGroup, TableRow } from '../../types/part-flow.js';
-import { GROUPS, flowColumns } from './model.js';
+import { GROUPS, flowColumns, selectInstances } from './model.js';
 import { buildPartFlowLinkUrl } from '../../utils/deep-link-resolution.js';
-import { instanceKey, logicalTables, storageGroups } from './topology.js';
+import { logicalTables, storageGroups } from './topology.js';
 
 /** Rows of the Merges landing, and columns of its mini charts. */
 export const LANDING_TABLES = 5;
@@ -15,26 +15,24 @@ export function landingTables(rows: TableRow[], limit = LANDING_TABLES): TableRo
   return rows.filter(row => row.state !== 'ok' || row.newParts + row.mergedParts + row.failedMerges > 0).slice(0, limit);
 }
 
-/** Scope of a landing row: the replica holding the busiest partition, its shard, and the Part flow table key. */
-export interface LandingScope { tableKey: string; groups: StorageGroup[]; group: StorageGroup; instance: PartFlowScope }
+/** Scope of a landing row: the whole table as Part flow opens it, one replica per shard and every partition. */
+export interface LandingScope { tableKey: string; groups: StorageGroup[]; instances: PartFlowScope[] }
 
 /**
- * The row's replica from the catalog, with the shards of its table. Null when the table is not in the catalog, or is
- * SharedMergeTree or Distributed (Part flow resolves those separately).
+ * The shards of the row's table from the catalog, with one replica of each. Null when the table is not in the catalog,
+ * or is SharedMergeTree or Distributed (Part flow resolves those separately).
  */
-export function landingScope(row: TableRow, catalog: PartFlowCatalog, cluster?: string): LandingScope | null {
+export function landingScope(row: Pick<TableRow, 'database' | 'table'>, catalog: PartFlowCatalog, cluster?: string): LandingScope | null {
   const logical = logicalTables(catalog.tables.filter(t => t.engine.includes('MergeTree'))).find(t => t.database === row.database && t.table === row.table);
   if (!logical || logical.instances.some(t => t.engine.startsWith('Shared') || t.engine === 'Distributed')) return null;
   const groups = storageGroups(logical.instances, catalog, cluster);
-  const group = groups.find(g => g.instances.some(i => i.host === row.host));
-  const instance = group?.instances.find(i => i.host === row.host);
-  return group && instance ? { tableKey: logical.key, groups, group, instance } : null;
+  const instances = selectInstances(groups, { group: 'all', replica: null });
+  return instances.length ? { tableKey: logical.key, groups, instances } : null;
 }
 
-/** Part flow URL of the row: its table and partition over `range`, on the row's replica when `scope` resolved it. */
-export function landingUrl(row: TableRow, scope: LandingScope | null, range?: string): string {
-  return buildPartFlowLinkUrl({ database: row.database, table: row.table, partition: row.partition, range,
-    ...(scope ? { shard: scope.group.key, replica: instanceKey(scope.instance) } : {}) });
+/** Part flow URL of the row: its table over `range`, all shards and all partitions. */
+export function landingUrl(row: Pick<TableRow, 'database' | 'table'>, range?: string): string {
+  return buildPartFlowLinkUrl({ database: row.database, table: row.table, range });
 }
 
 export interface LandingSeries {
@@ -89,8 +87,8 @@ export function landingFlow(data: FlowData, columns = LANDING_COLUMNS): { series
 const sumBy = (rows: number[][], g: number) => rows.reduce((total, row) => total + row[g], 0);
 
 /**
- * Why the row has its state. bad / warn at the busiest partition against parts_to_delay_insert, then failed merge
- * attempts (the size group with most of them in the charted partition, or the table total over every replica), then
+ * Why the row has its state. bad / warn at the max active parts per partition against parts_to_delay_insert, then failed
+ * merge attempts (the size group with most of them on the charted replicas, or the table total over every replica), then
  * DelayedInserts.
  */
 export function landingReason(row: TableRow, series: LandingSeries | null): string {

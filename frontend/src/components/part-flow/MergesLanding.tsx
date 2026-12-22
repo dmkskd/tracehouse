@@ -52,9 +52,9 @@ function Row({ item, timeRange }: { item: LandingRow; timeRange: string }) {
   const { row, scope, series, error } = item;
   const where = `${row.host} · partition_id ${row.partition}`;
   const chart = (draw: (s: LandingSeries) => LandingSegment[][], title: string) => error ? <span className="muted" title={error}>unavailable</span>
-    : series ? <Mini columns={draw(series)} title={`${title} · ${where}`} />
+    : series ? <Mini columns={draw(series)} title={`${title} · all shards, all partitions`} />
     : scope ? <div className="placeholder" aria-label="Loading" /> : <span className="muted">open in Part flow</span>;
-  return <Link className="row" to={landingUrl(row, scope, timeRange)}>
+  return <Link className="row" to={landingUrl(row, timeRange)}>
     <span className="dot" style={{ background: STATE_COLOURS[row.state] }} />
     <span className="name"><b>{row.database}.{row.table}</b><span>{landingReason(row, series)}</span></span>
     <span title={where}><LimitBar parts={row.maxParts} delay={row.delay} max={row.throw} width={110} /></span>

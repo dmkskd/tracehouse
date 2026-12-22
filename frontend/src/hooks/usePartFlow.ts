@@ -46,7 +46,8 @@ export interface LandingRow { row: TableRow; scope: LandingScope | null; series:
 
 /**
  * The Merges landing: the tables of the window, then, for the first LANDING_TABLES with part activity, active parts and
- * merge attempts of the busiest partition on its replica. `rows` is null while the tables load; `series` null while a row loads.
+ * merge attempts of the whole table (one replica per shard, every partition). `rows` is null while the tables load;
+ * `series` null while a row loads.
  */
 /** The Merges landing rows; a new `revision` reloads the tables and their charts. */
 export function usePartFlowLanding(service: PartFlowService | undefined, cluster: string | undefined, window: FlowWindow, revision = 0) {
@@ -58,9 +59,9 @@ export function usePartFlowLanding(service: PartFlowService | undefined, cluster
   // The tables' interval, so each row covers the same minutes.
   const endMs = tables?.value?.end.getTime() ?? null;
   const flows = useLoaded<{ series: LandingSeries | null; error: string | null }[]>(service && rows && endMs !== null
-    ? JSON.stringify([cluster ?? '', window, endMs, rows.map(({ row }) => [row.database, row.table, row.host, row.partition])]) : null,
-    () => Promise.all(rows!.map(({ row, scope }) => !scope ? Promise.resolve({ series: null, error: null })
-      : service!.loadInstanceFlow(scope.groups, scope.instance, row.partition, { minutes: window.minutes, endMs: endMs! }).then(
+    ? JSON.stringify([cluster ?? '', window, endMs, rows.map(({ row }) => [row.database, row.table])]) : null,
+    () => Promise.all(rows!.map(({ scope }) => !scope ? Promise.resolve({ series: null, error: null })
+      : service!.loadTableFlow(scope.groups, scope.instances, { minutes: window.minutes, endMs: endMs! }).then(
         flow => landingFlow(flow.data),
         error => ({ series: null, error: message(error) })))));
   const landing = useMemo<LandingRow[] | null>(() => rows ? rows.map((item, i) => ({ ...item, series: flows?.value?.[i]?.series ?? null, error: flows?.error ?? flows?.value?.[i]?.error ?? null })) : null, [rows, flows]);
