@@ -120,6 +120,66 @@ Hover over any arc to expand its children into the next ring and see a tooltip w
 
 <FeatureVideo src="merge-health-1920.mp4" />
 
+## Part Flow
+
+:::caution[Experimental]
+Requires the experimental features toggle in Settings. The table state rule and the chart lanes may change.
+:::
+
+Part flow shows a MergeTree table as a queue of parts. Each INSERT creates new data parts, and background merges merge several parts into one larger part.
+
+The work of a SELECT grows with the number of active parts it reads. Each part has its own primary index to analyze, and its own column files to read where granules match. The number of active parts should therefore be low, or at least constant. It stays constant only while merges remove parts at the rate inserts create them.
+
+Merges remove fewer parts than inserts create when merges fail, for example with `MEMORY_LIMIT_EXCEEDED` or on a full disk. The same happens when long mutations hold the merge pool, and when frequent small inserts or inserts spread over many partitions create more parts than merges remove. Active parts then grow, SELECT queries take longer, and ClickHouse delays inserts and then rejects them with `TOO_MANY_PARTS`, often hours after the first failed merge.
+
+Part flow draws this balance between inserts and merges for one table over time. An imbalance shows as active parts rising, and the inserts, merge failures and merge pool use around that point are on the same time axis.
+
+### Size Groups
+
+Every part belongs to one size group. **L0** holds the parts with `level = 0`. Other parts are grouped by `bytes_on_disk` into &lt;10 MiB, 10–100 MiB, 100 MiB–1 GiB, 1–10 GiB and ≥10 GiB.
+
+### Lanes
+
+Part flow shows one table as five lanes on one time axis, with at most 90 columns. When the range is longer than 90 minutes, each column covers several minutes.
+
+| Lane | Source |
+|------|--------|
+| **INSERT** | INSERT queries per minute that wrote to the table (`system.query_log`, `QueryFinish`). An amber mark at the foot of a column means DelayedInserts, and a red mark means RejectedInserts. With a partition selected, the lane shows new parts per minute in that partition instead (`NewPart` and `DownloadPart`), because `system.query_log` has no `partition_id`. |
+| **Active parts** | Active parts per minute, stacked by size group with the largest group at the bottom. **Avg** is the time-weighted average in each minute, and **Max** and **Min** are the highest and the lowest count in each minute. Each part counts from its creation event in `system.part_log` (`NewPart`, `MergeParts`, `MutatePart` or `DownloadPart`) until it is removed as a merge or mutation source or by a drop. Parts still active come from `system.parts`. |
+| **Merge activity** | `MergeParts` events ending in each column, stacked by the size group of the largest source part. Successful attempts (`error = 0`) use the size group's color, and failed attempts (an error other than 0 and 236) use a shade of red. Each retry counts as another attempt. |
+| **Merge pool** | Average `BackgroundMergesAndMutationsPoolTask` from `system.metric_log` against `BackgroundMergesAndMutationsPoolSize`, on the host with the most pool tasks in the range. The blue part is the merges and mutations of the table, or of the selected partition, from `duration_ms` in `system.part_log` and `elapsed` in `system.merges`. The dashed line marks the task count above which ClickHouse lowers the maximum merge size (`number_of_free_entries_in_pool_to_lower_max_size_of_merge`). |
+| **SELECT** | The 95th percentile of `ProfileEvents['SelectedParts']` per SELECT query on the table (`QueryFinish`). Each column shows the highest per-minute value, and gaps are minutes without a SELECT. |
+
+The legend of the active parts lane lists each size group with its active parts now, the change over the range, and, for groups above L0, the time since the last successful merge with a source part in that group. The limits chip shows max active parts per partition against `parts_to_delay_insert`, the change per hour over the range, and the time until `parts_to_delay_insert` (for the partition) and `max_parts_in_total` (for the replica) at that rate.
+
+When `system.part_log` has no rows before some point in the range, because of a TTL or truncation, the active parts before that point cannot be rebuilt and are shaded as unknown.
+
+### Servers and Partitions
+
+**All shards** counts one replica per shard, because the replicas of a shard hold copies of the same parts. Choosing a server in **Servers** counts that replica only. Active parts and merge activity cover the counted replicas. INSERT and SELECT cover every replica of the counted shards.
+
+Selecting a partition filters every `system.parts` and `system.part_log` count to that `partition_id`. INSERT and SELECT stay at table level, because `system.query_log` has no `partition_id`. When one replica is counted and a partition is selected, dashed lines in the active parts lane mark `parts_to_delay_insert` and `parts_to_throw_insert` once the active parts reach 40% of `parts_to_delay_insert`.
+
+SharedMergeTree tables are not supported.
+
+### All Tables
+
+Before a table is open, the **Part flow** tab lists every MergeTree table on the cluster outside the `system` and `INFORMATION_SCHEMA` databases.
+
+| Column | Source |
+|--------|--------|
+| **Max active parts per partition** | The highest count of active parts in one partition on any replica, from `system.parts`, against the table's `parts_to_delay_insert` and `parts_to_throw_insert`. A table that does not set them uses the server defaults from `system.merge_tree_settings`. |
+| **NewPart vs MergeParts** | On the replica with the max active parts per partition, new parts (`NewPart`, and `DownloadPart` of level-0 parts, with `rows > 0`) and parts removed by successful merges (source parts − 1 per `MergeParts` event), in 30 equal buckets across the time range |
+| **New parts/min**, **Merged parts/min** | The same two counts per minute |
+| **Failed merges** | `MergeParts` events on all replicas with an error other than 236 (`ABORTED`) |
+| **Delayed inserts** | Sum of `ProfileEvents['DelayedInserts']` over INSERT queries in `system.query_log` |
+
+The dot before each table name shows its state. Tables are listed by state, then by max active parts per partition.
+
+- **Red** - max active parts per partition at or above `parts_to_delay_insert`, or at least one failed merge
+- **Amber** - max active parts per partition at or above half of `parts_to_delay_insert`, or at least one DelayedInserts
+- **Teal** - neither
+
 ## Merge History
 
 Historical merge data from `system.part_log` with:

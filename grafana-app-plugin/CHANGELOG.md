@@ -5,6 +5,23 @@ All notable changes to the TraceHouse Grafana plugin will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.24.0] - 2026-12-22
+
+### New features
+
+- **Merges:** Experimental Part flow, to trace `TOO_MANY_PARTS` back to merges and inserts.
+- **Analytics:** Dashboard tables link to a table or partition in Part flow.
+
+### Improvements
+
+- **Time Travel:** Overview range uses the shared time range picker.
+- **Analytics:** Panel descriptions use ClickHouse column and event names.
+- **Analytics:** Fullscreen for table results.
+
+### Bug fixes
+
+- **Analytics:** JSON Columns Inventory lists columns without materialized subcolumns.
+
 ## [0.23.2] - 2026-12-10
 
 ### New features

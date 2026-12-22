@@ -141,7 +141,7 @@ The target query receives the clicked value via the standard `{{drill:column | f
 
 ### `@part_flow_link` - Open a table in Part flow
 
-Makes a table column clickable. Clicking a cell opens the table from the same row in Part flow, in the same tab. The back button in Part flow returns to the dashboard. With `partition`, Part flow opens on that partition. A panel can have one `@part_flow_link:` line per clickable column.
+Makes a table column clickable. Clicking a cell opens the table from the same row in the [Part flow](./merge-tracker#part-flow) tab of the Merge Tracker, in the same browser tab, over Part flow's default range of 1 hour. With `partition`, Part flow opens on that partition. The back button in Part flow returns to the dashboard. A panel can have one `@part_flow_link:` line per clickable column.
 
 ```sql
 -- @part_flow_link: on=table database=database table=table
