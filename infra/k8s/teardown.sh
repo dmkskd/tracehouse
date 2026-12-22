@@ -12,10 +12,8 @@ NC='\033[0m'
 
 log_info() { echo -e "${GREEN}[INFO]${NC} $1"; }
 
-if kind get clusters 2>/dev/null | grep -q "^${CLUSTER_NAME}$"; then
-    log_info "Deleting Kind cluster '${CLUSTER_NAME}'..."
-    kind delete cluster --name "${CLUSTER_NAME}"
-    log_info "Cluster deleted successfully"
-else
-    log_info "Cluster '${CLUSTER_NAME}' does not exist"
-fi
+# Kind deletion is idempotent and also discovers stopped node containers.
+# Let Docker/Kind failures propagate instead of treating them as an absent cluster.
+log_info "Deleting Kind cluster '${CLUSTER_NAME}' and its local data..."
+kind delete cluster --name "${CLUSTER_NAME}"
+log_info "Cluster deleted successfully"

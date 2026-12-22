@@ -15,6 +15,6 @@ fi
 if [[ "$ACTUAL_NODES" -ne "$EXPECTED_NODES" ]]; then
     echo "Kind cluster '$CLUSTER_NAME' has $ACTUAL_NODES nodes, but $CONFIG requires $EXPECTED_NODES." >&2
     echo "The existing cluster cannot be reused for this topology. No manifests were applied." >&2
-    echo "Recreating it deletes its local data. After backing up any needed data, run just k8s-stop and retry the intended startup command." >&2
+    echo "Recreating it deletes its local data. After backing up any needed data, run just k8s-destroy and retry the intended startup command." >&2
     exit 1
 fi

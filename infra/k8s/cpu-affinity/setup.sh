@@ -53,6 +53,7 @@ check_prerequisites() {
 
 create_cluster() {
     if kind get clusters 2>/dev/null | grep -q "^${CLUSTER_NAME}$"; then
+        bash "${SCRIPT_DIR}/../cluster-lifecycle.sh" resume "$CLUSTER_NAME"
         log_warn "Cluster '${CLUSTER_NAME}' already exists"
         return 0
     fi

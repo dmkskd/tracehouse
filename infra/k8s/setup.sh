@@ -80,6 +80,7 @@ check_prerequisites() {
 create_cluster() {
     if kind get clusters 2>/dev/null | grep -q "^${CLUSTER_NAME}$"; then
         bash "${SCRIPT_DIR}/check-kind-topology.sh" "$CLUSTER_NAME" "${SCRIPT_DIR}/kind-config.yaml"
+        bash "${SCRIPT_DIR}/cluster-lifecycle.sh" resume "$CLUSTER_NAME"
         log_warn "Cluster '${CLUSTER_NAME}' already exists"
         return 0
     fi
@@ -470,7 +471,9 @@ print_info() {
     echo "  just k8s-status    # Check cluster status"
     echo "  just k8s-connect   # Open ClickHouse client"
     echo "  just k8s-logs      # View ClickHouse logs"
-    echo "  just k8s-stop      # Tear down cluster"
+    echo "  just k8s-stop      # Stop cluster, retain data"
+    echo "  just k8s-resume    # Resume existing cluster"
+    echo "  just k8s-destroy   # Delete cluster and local data"
     echo ""
 }
 

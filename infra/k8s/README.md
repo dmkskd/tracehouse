@@ -25,9 +25,38 @@ just k8s-status
 # Connect to ClickHouse
 just k8s-connect
 
-# Tear down
+# Stop, preserving resources and local data
 just k8s-stop
+
+# Resume without reapplying configuration
+just k8s-resume
+
+# Permanently delete the cluster and its local data
+just k8s-destroy
 ```
+
+## Stop, resume, and destroy
+
+`just k8s-stop` stops all Docker node containers belonging to `tracehouse-dev`,
+including the control plane. Node stops run in parallel, with progress printed for
+each node and a 10-second shutdown timeout. Docker forcibly terminates nodes
+that exceed this timeout; applications may need crash recovery on resume. Use
+`K8S_STOP_TIMEOUT=60 just k8s-stop` to allow a longer shutdown. The timeout
+controls the shutdown grace period, not a strict wall-clock bound on Docker API
+requests. It retains their filesystems, Kubernetes resources,
+and local persistent volumes. `just k8s-resume` starts the same containers and
+waits for the Kubernetes API and nodes to become ready; application pods may
+need additional recovery time. It does not rebuild Grafana or reapply manifests.
+The `k8s-start` variants also resume existing nodes before applying configuration.
+Use the same startup variant as the existing cluster.
+
+This preserves state on disk, not process memory: active queries and connections
+are interrupted. It is not a backup; removing the node containers or their Docker
+storage still loses local data. `just k8s-destroy` (or `teardown.sh`) permanently
+removes the cluster, including when it is stopped.
+
+Docker Compose has the same command names: `docker-stop`, `docker-resume`, and
+`docker-destroy`. See [the lifecycle comparison](../README.md#infrastructure-lifecycle).
 
 ## Architecture
 
@@ -95,8 +124,8 @@ The regular and large setups share the Kind cluster name `tracehouse-dev`.
 Startup refuses to reuse a cluster with a different node count: the regular
 configuration has four workers, while `k8s-start-altinity-large` requires eight.
 Switching between these configurations requires backing up any needed data,
-then running `just k8s-stop` before the intended startup command. Stopping the
-Kind cluster deletes its local data.
+then running `just k8s-destroy` before the intended startup command. Destroying the
+Kind cluster deletes its local data. `k8s-stop` retains the existing topology.
 
 ```bash
 # Using clickhouse client

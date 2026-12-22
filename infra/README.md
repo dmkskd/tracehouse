@@ -91,7 +91,7 @@ Uses the official ClickHouse Operator for declarative cluster management. Good f
 
 ```bash
 # Full setup (creates Kind cluster, installs operator, deploys everything)
-just k8s-up
+just k8s-start
 
 # Status
 just k8s-status
@@ -99,8 +99,8 @@ just k8s-status
 # Connect to ClickHouse
 just k8s-connect
 
-# Tear down
-just k8s-down
+# Stop, preserving cluster data
+just k8s-stop
 ```
 
 ### Prerequisites
@@ -123,6 +123,27 @@ Kind Cluster
 ```
 
 See `k8s/README.md` for more details on the K8s setup.
+
+## Infrastructure lifecycle
+
+| Operation | Docker Compose | Kubernetes / Kind |
+|-----------|----------------|-------------------|
+| Create or apply configuration | `just docker-start` / `docker-start-bg` / `docker-start-full-bg` | `just k8s-start` / `k8s-start-altinity` / `k8s-start-altinity-large` |
+| Stop and retain containers and disk data | `just docker-stop` | `just k8s-stop` |
+| Resume existing containers without rebuilding or applying configuration | `just docker-resume` | `just k8s-resume` |
+| Permanently delete containers and local persistent data | `just docker-destroy` | `just k8s-destroy` |
+
+Docker stop/resume/destroy cover all Compose profiles. Resume only starts existing
+containers, so it retains the previously created set of services. Use a start
+variant to create missing services or apply configuration changes. For Kind, use
+the original startup variant when applying configuration to an existing cluster.
+
+Previously, `docker-stop` removed containers and networks but retained named
+volumes; it now retains containers too. Previously, `k8s-stop` deleted the cluster
+and its local data; that operation is now `k8s-destroy`. `docker-destroy` uses
+Compose `down --volumes --remove-orphans`, deleting the project's named volumes
+as well as containers and networks; repository files mounted into containers are
+retained. Stop/resume preserves disk state, not running queries or process memory.
 
 ## Test Data
 

@@ -1,6 +1,6 @@
 {
   "name": "tracehouse",
-  "version": "0.23.3-dev",
+  "version": "0.24.0-dev",
   "private": true,
   "workspaces": [
     "packages/*",
@@ -17,7 +17,8 @@
     "test:html": "npm run test --workspaces --if-present",
     "test:tag": "npm run test --workspaces --if-present -- --tags-filter",
     "test:list-tags": "npm run test --workspaces --if-present -- --list-tags",
-    "security:scan": "semgrep --config auto packages/ frontend/src/"
+    "security:scan": "semgrep --config auto packages/ frontend/src/",
+    "lint:terms": "node scripts/lint-terms.mjs"
   },
   "overrides": {
     "three": "^0.182.0",

@@ -274,10 +274,20 @@ docker-refresh-grafana-plugin-fast grafana_version="13.1.0": grafana-plugin-buil
     @GRAFANA_VERSION="{{grafana_version}}" docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.plugin.yml --profile full restart grafana
     @echo "Grafana plugin fast-refreshed at http://localhost:3001"
 
-# Stop docker infrastructure (all profiles)
+# Stop Docker containers in all profiles, preserving containers and data
 [group('docker')]
 docker-stop:
-    @docker compose -f infra/docker/docker-compose.yml --profile full down
+    @docker compose -f infra/docker/docker-compose.yml --profile '*' stop --timeout 60
+
+# Resume existing Docker containers without rebuilding or recreating services
+[group('docker')]
+docker-resume:
+    @docker compose -f infra/docker/docker-compose.yml --profile '*' start
+
+# Delete Docker containers, networks, and persistent volumes in all profiles
+[group('docker')]
+docker-destroy:
+    @docker compose -f infra/docker/docker-compose.yml --profile '*' down --volumes --remove-orphans
 
 # Restart docker infrastructure
 [group('docker')]
@@ -302,11 +312,20 @@ k8s-start-altinity:
 k8s-grafana: grafana-plugin-build
     @bash infra/k8s/deploy-grafana.sh
 
-# Delete Kind cluster
+# Stop Kind nodes, preserving cluster resources and local data
 [group('k8s')]
 k8s-stop:
-    @kind delete cluster --name tracehouse-dev
-    @echo "Kind cluster deleted"
+    @bash infra/k8s/cluster-lifecycle.sh stop
+
+# Resume the existing Kind cluster without reapplying manifests
+[group('k8s')]
+k8s-resume:
+    @bash infra/k8s/cluster-lifecycle.sh resume
+
+# Delete the Kind cluster and its local data permanently
+[group('k8s')]
+k8s-destroy:
+    @bash infra/k8s/teardown.sh
 
 # Show cluster status
 [group('k8s')]
