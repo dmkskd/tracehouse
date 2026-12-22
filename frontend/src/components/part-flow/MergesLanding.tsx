@@ -10,6 +10,7 @@ import { LimitBar } from './LoadBars';
 import { COLOURS, FAILED, RED, STATE_COLOURS, UNKNOWN } from './palette';
 
 const W = 300, H = 30;
+const HINT = 'Inserts create parts, merges remove them. Active parts and merge activity per table: one replica per shard, all partitions.';
 
 const style = css`
   margin-top: 12px; border: 1px solid var(--border-primary); border-radius: 8px; background: var(--bg-secondary); padding: 12px 16px 6px; font-size: 13px; color: var(--text-primary);
@@ -65,16 +66,16 @@ function Row({ item, timeRange }: { item: LandingRow; timeRange: string }) {
 
 /**
  * Part flow summary above the Merges filters: the first tables of All tables order in the time range, each opening the
- * Part flow tab. `revision` reloads it. Collapsed (kept across sessions), it shows the title row and runs no queries.
+ * Part flow tab. `revision` reloads it. Closed by default (the open state is kept across sessions); closed, it shows the title row and runs no queries.
  */
 export function MergesLanding({ timeRange, revision }: { timeRange: string; revision: number }) {
   const services = useClickHouseServices();
   const cluster = useClusterStore(state => state.clusterName) ?? undefined;
-  const collapsed = useUserPreferenceStore(state => state.mergesLandingCollapsed);
+  const collapsed = !useUserPreferenceStore(state => state.mergesLandingOpen);
   const toggle = useUserPreferenceStore(state => state.toggleMergesLanding);
   const { rows, error } = usePartFlowLanding(collapsed ? undefined : services?.partFlowService, cluster, flowWindow(timeRange), revision);
   return <section className={`${style}${collapsed ? ' collapsed' : ''}`} aria-label="Part flow">
-    <div className="lh"><CollapseToggle collapsed={collapsed} onToggle={toggle}><h3>PART FLOW</h3></CollapseToggle><Link to={buildPartFlowLinkUrl({ range: timeRange })}>All tables →</Link></div>
+    <div className="lh"><CollapseToggle collapsed={collapsed} onToggle={toggle}><h3 title={HINT}>PART FLOW</h3></CollapseToggle><Link to={buildPartFlowLinkUrl({ range: timeRange })}>All tables →</Link></div>
     {collapsed ? null : error ? <p className="muted message" title={error}>Part flow unavailable</p>
       : !rows ? <p className="muted message">Loading MergeTree tables…</p>
       : !rows.length ? <p className="muted message">No NewPart or MergeParts in this time range</p>
