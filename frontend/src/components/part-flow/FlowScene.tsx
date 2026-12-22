@@ -231,7 +231,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
 
     {/* Merge attempts per column, stacked by size group of the largest source part (largest at the bottom): each group's
         successful attempts in its colour, then its failed attempts in its shade of red. */}
-    <LaneTitle x={cx} y={rt} name="MERGE ATTEMPTS" unit={`BY LARGEST SOURCE PART · ${perColumn}`} colour={TEXT} hint={`MergeParts in part_log ending in the column, on the hosts in Servers${partition ? ' and the selected partition' : ''}. One per attempt, in the size group of its largest source part. Successful: error = 0. Failed: error other than 0 and 236 (ABORTED); retries count again.`} />
+    <LaneTitle x={cx} y={rt} name="MERGE ACTIVITY" unit={`BY SIZE GROUP · ${perColumn}`} colour={TEXT} hint={`MergeParts in part_log ending in the column, on the hosts in Servers${partition ? ' and the selected partition' : ''}. One per attempt, in the size group of its largest source part. Successful: error = 0. Failed: error other than 0 and 236 (ABORTED); retries count again.`} />
     {data.mergeActivity ? <>
       {[0, amax / 2, amax].map(v => { const y = ry + rh - (v / amax) * rh; return <g key={v}>
         <line x1={cx} x2={cx + cw} y1={y} y2={y} stroke={LINE} strokeDasharray={v > 0 ? '3 4' : undefined} />
@@ -258,7 +258,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
             {items.map(item => <g key={item.key}><rect x={item.x} y={rt - 8} width={9} height={9} rx={2} fill={item.fill} /><T x={item.x + 14} y={rt} size={10.5}>{item.label}</T></g>)}
           </>}
         </g>; })()}
-    </> : <T x={cx + cw / 2} y={ry + rh / 2} anchor="middle" fill={MUTED}>Merge attempts unavailable (part_log)</T>}
+    </> : <T x={cx + cw / 2} y={ry + rh / 2} anchor="middle" fill={MUTED}>Merge activity unavailable (part_log)</T>}
 
     {/* Merge pool of one host: per column, tasks of the scope at the bottom, other pool tasks above; scale 0 to pool size. */}
     <LaneTitle x={cx} y={pt} name="MERGE POOL" unit={pool ? `TASKS · ${pool.host}` : 'TASKS'} colour={TEXT} hint={pool ? `metric_log BackgroundMergesAndMutationsPoolTask on ${pool.host}, average per column, of BackgroundMergesAndMutationsPoolSize. ${poolScope ? `Blue: merges and mutations of ${scopeName} running (part_log duration_ms, system.merges elapsed). ` : ''}Dashed: above ${countLabel(pool.lowerAt)} tasks the maximum merge size is lowered (number_of_free_entries_in_pool_to_lower_max_size_of_merge).` : 'metric_log unavailable'} />
@@ -392,7 +392,7 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         { label: 'new parts /min', value: signedRate(hovered.newParts, '+'), chip: NEW },
         { label: 'merged parts /min', value: signedRate(hovered.merged, '−'), chip: MERGED },
         ...(net !== null ? [{ label: 'net /min', value: signedRate(Math.abs(net), net >= 0 ? '+' : '−'), split: [NEW, MERGED] as [string, string], bold: true }] : []),
-        // Merge attempts as in the MERGE ATTEMPTS lane: counted replicas, size group of the largest source part.
+        // Merge attempts as in the MERGE ACTIVITY lane: counted replicas, size group of the largest source part.
         ...(hovered.merge ? (() => { const at = hovered.merge.attempts, ok = sumOf(at.successful) + at.unknownSuccessful, failed = sumOf(at.failed) + at.unknownFailed;
           return ['rule' as const,
             { label: 'successful merge attempts', value: countLabel(ok), bold: true },

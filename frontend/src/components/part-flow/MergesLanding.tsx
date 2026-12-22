@@ -59,7 +59,7 @@ function Row({ item, timeRange }: { item: LandingRow; timeRange: string }) {
     <span className="name"><b>{row.database}.{row.table}</b><span>{landingReason(row, series)}</span></span>
     <span title={where}><LimitBar parts={row.maxParts} delay={row.delay} max={row.throw} width={110} /></span>
     {chart(landingPartStacks, 'Active parts by size group, average')}
-    {chart(landingAttemptStacks, 'Merge attempts by size group of the largest source part · failed in red')}
+    {chart(landingAttemptStacks, 'Merge activity by size group of the largest source part · failed in red')}
   </Link>;
 }
 
@@ -79,7 +79,7 @@ export function MergesLanding({ timeRange, revision }: { timeRange: string; revi
       : !rows ? <p className="muted message">Loading MergeTree tables…</p>
       : !rows.length ? <p className="muted message">No NewPart or MergeParts in this time range</p>
       : <>
-        <div className="row head"><span /><span>TABLE</span><span>MAX ACTIVE PARTS / PARTITION</span><span>ACTIVE PARTS BY SIZE GROUP</span><span>MERGE ATTEMPTS · FAILED IN RED</span></div>
+        <div className="row head"><span /><span>TABLE</span><span>MAX ACTIVE PARTS / PARTITION</span><span>ACTIVE PARTS BY SIZE GROUP</span><span>MERGE ACTIVITY · FAILED IN RED</span></div>
         {rows.map(item => <Row key={`${item.row.database}.${item.row.table}`} item={item} timeRange={timeRange} />)}
       </>}
   </section>;
