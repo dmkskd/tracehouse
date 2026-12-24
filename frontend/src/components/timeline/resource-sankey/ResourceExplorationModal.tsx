@@ -18,6 +18,7 @@ import { ResourceLoading } from './ResourceLoading';
 import { ResourceTimeSelection } from './ResourceTimeSelection';
 import { useResourceOperations } from './useResourceOperations';
 import { useResourceData } from './useResourceData';
+import { FullscreenIcon } from '../../common/FullscreenIcon';
 import { ResourceAttributionFlow, type ResourceFlowSelection } from './ResourceAttributionFlow';
 import { explorationServerSeries, attributionConsumers, resourceConsumers, groupResourceFlow, summaryResourceFlow, applyResourceSummary, flowGroupFailedCount, type ResourceLoadResult, type ResourceDataLoader, type ResourceOperationOpen } from './resource-exploration-model';
 
@@ -180,9 +181,7 @@ export function ResourceExplorationModal({ data, atMs, initialMode, hiddenCatego
       <div className="heading modal-heading"><h2>Resource usage</h2>
         <div className="muted origin">Pinned {new Date(atMs).toLocaleString()} · {hostLabel || `${originalData.host_count} server${originalData.host_count === 1 ? '' : 's'}`}</div>
         <button className="resource-action resource-icon-action" onClick={() => setFullscreen(value => !value)} aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'} aria-pressed={fullscreen} aria-keyshortcuts="f" title={fullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: 'block' }}>
-            <path d={fullscreen ? 'M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5' : 'M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5'} />
-          </svg>
+          <FullscreenIcon exit={fullscreen} />
         </button>
         <button className="resource-action resource-icon-action" ref={closeButton} onClick={onClose} aria-label="Close resource exploration">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: 'block' }}>

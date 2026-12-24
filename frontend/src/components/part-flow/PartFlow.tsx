@@ -21,6 +21,7 @@ import { PartitionPicker } from './PartitionPicker';
 import { ServerPicker } from './ServerPicker';
 import { PartHover, type HoverPart } from './PartHover';
 import { TimeRangePicker } from '../common/TimeRangePicker';
+import { FullscreenIcon } from '../common/FullscreenIcon';
 import { MergeStatusCell } from './MergeStatusCell';
 import { useFitHeight } from './useFitHeight';
 import { bytesLabel, clock, columnTimeLabel, countLabel, durationLabel, timeOn } from './format';
@@ -37,6 +38,7 @@ export const PART_FLOW_URL = defineShareSchema({
 });
 const page = css`
   flex: 1; overflow: auto; min-height: 0; color: var(--text-primary); font-size: 13px;
+  &.fullscreen { position: fixed; inset: 0; z-index: 9999; background: var(--bg-primary); }
   .pf-header { padding: 8px 16px; border-bottom: 1px solid var(--border-primary); background: var(--bg-secondary); }
   .pf-body { padding: 12px 16px 16px; }
   > .bar > button, > .bar select, .detail button { font: inherit; color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--border-primary); border-radius: 5px; padding: 5px 10px; cursor: pointer; }
@@ -145,12 +147,16 @@ export default function PartFlow() {
   useEffect(() => { if (selected) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [selected]);
   // Escape resets the zoom, as in Time Travel. On window, after document-level handlers: a key already used
   // (popovers, dialogs, Grafana's own) or typed in a field is left alone.
+  // Escape exits fullscreen once the zoom is reset; F toggles fullscreen.
+  const [fullscreen, setFullscreen] = useState(false);
   useEffect(() => {
-    if (!unzoom) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role="dialog"]')) return;
-      if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select')) return;
-      updateUrl({ pf_range: unzoom === DEFAULT_FLOW_WINDOW ? undefined : unzoom, pf_unzoom: undefined }, { push: true });
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || document.querySelector('[role="dialog"]')) return;
+      if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      if (event.key === 'f' || event.key === 'F') { if (!event.repeat) setFullscreen(on => !on); return; }
+      if (event.key !== 'Escape') return;
+      if (unzoom) updateUrl({ pf_range: unzoom === DEFAULT_FLOW_WINDOW ? undefined : unzoom, pf_unzoom: undefined }, { push: true });
+      else setFullscreen(false);
     };
     // `window` here is the flow window: the browser's is globalThis.
     globalThis.addEventListener('keydown', onKey);
@@ -204,7 +210,7 @@ export default function PartFlow() {
   const tableFor = (row: TableRow) => tables.find(item => item.database === row.database && item.table === row.table);
 
 
-  return <div className={page} ref={pageRef}>
+  return <div className={`${page}${fullscreen ? ' fullscreen' : ''}`} ref={pageRef}>
     <header className="pf-header">
     <div className="bar head">
       {/* One back button, as on other pages: to the page that linked here, else from a table to All tables. */}
@@ -219,7 +225,8 @@ export default function PartFlow() {
       <span className="scope-box" title={range ? `${range.start.toLocaleString()} → ${range.end.toLocaleTimeString()}${window.endMs === undefined ? ' · ends 15 s ago: part_log is written in batches' : ''}` : undefined}>
         <TimeRangePicker value={timeRange} onChange={next => setTimeRange(next ?? DEFAULT_FLOW_WINDOW)} presets={WINDOW_PRESETS} customRangeLabel="below" variant="inline" compact maxSpanMinutes={MAX_FLOW_MINUTES} />
       </span>
-      <div className="scope-box"><div className={`${segmentsStyle} ${compactSegmentsStyle}`}><button type="button" onClick={() => logical ? setRevision(value => value + 1) : setTablesRevision(value => value + 1)} disabled={logical ? loading : !overview} title="Refresh">↻</button></div></div>
+      <div className="scope-box"><div className={`${segmentsStyle} ${compactSegmentsStyle}`}><button type="button" onClick={() => logical ? setRevision(value => value + 1) : setTablesRevision(value => value + 1)} disabled={logical ? loading : !overview} title="Refresh">↻</button>
+        <button type="button" onClick={() => setFullscreen(on => !on)} aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'} aria-pressed={fullscreen} aria-keyshortcuts="f" title={fullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}><FullscreenIcon exit={fullscreen} size={12} /></button></div></div>
     </div>
     </header>
     <div className="pf-body">
