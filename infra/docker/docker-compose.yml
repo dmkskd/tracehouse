@@ -222,7 +222,7 @@ services:
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:${GRAFANA_VERSION:-13.0.3}
+    image: grafana/grafana:${GRAFANA_VERSION:-13.0.16}
     container_name: tracehouse-grafana
     profiles: [monitoring, full]
     ports:

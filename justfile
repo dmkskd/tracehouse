@@ -197,24 +197,24 @@ docker-start-bg:
 
 # Start everything: ClickHouse + MinIO + Prometheus + Grafana + Tempo (builds Grafana plugin first)
 [group('docker')]
-docker-start-full grafana_version="13.1.0": grafana-plugin-build
+docker-start-full grafana_version="13.1.13": grafana-plugin-build
     GRAFANA_VERSION="{{grafana_version}}" docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.plugin.yml --profile full up
 
 # Start everything in background (builds Grafana plugin first)
 [group('docker')]
-docker-start-full-bg grafana_version="13.1.0": grafana-plugin-build
+docker-start-full-bg grafana_version="13.1.13": grafana-plugin-build
     @GRAFANA_VERSION="{{grafana_version}}" docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.plugin.yml --profile full up -d
     @echo "Waiting for ClickHouse..."
     @sleep 3
 
 # Start everything without installing or mounting the TraceHouse Grafana plugin
 [group('docker')]
-docker-start-full-no-plugin grafana_version="13.1.0":
+docker-start-full-no-plugin grafana_version="13.1.13":
     GRAFANA_VERSION="{{grafana_version}}" docker compose -f infra/docker/docker-compose.yml --profile full up
 
 # Start everything with an already-packaged Grafana plugin ZIP instead of local dist
 [group('docker')]
-docker-start-full-plugin-zip plugin_zip grafana_version="13.1.0":
+docker-start-full-plugin-zip plugin_zip grafana_version="13.1.13":
     #!/usr/bin/env bash
     set -euo pipefail
     PLUGIN_ZIP="{{plugin_zip}}"
@@ -243,7 +243,7 @@ docker-start-full-plugin-zip plugin_zip grafana_version="13.1.0":
 
 # Download the Grafana plugin ZIP from a GitHub release and run that exact packaged artifact
 [group('docker')]
-docker-start-full-release tag grafana_version="13.1.0":
+docker-start-full-release tag grafana_version="13.1.13":
     #!/usr/bin/env bash
     set -euo pipefail
     DOWNLOAD_DIR="/private/tmp/tracehouse-grafana-plugin-release-download"
@@ -261,7 +261,7 @@ docker-start-full-release tag grafana_version="13.1.0":
 
 # Rebuild plugin, recreate Grafana, and remove Grafana's persisted dashboards/cache
 [group('docker')]
-docker-refresh-grafana-plugin grafana_version="13.1.0": grafana-plugin-build
+docker-refresh-grafana-plugin grafana_version="13.1.13": grafana-plugin-build
     @GRAFANA_VERSION="{{grafana_version}}" docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.plugin.yml --profile full stop grafana
     @GRAFANA_VERSION="{{grafana_version}}" docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.plugin.yml --profile full rm -f grafana
     @docker volume rm tracehouse_tracehouse-grafana-data 2>/dev/null || true
@@ -270,7 +270,7 @@ docker-refresh-grafana-plugin grafana_version="13.1.0": grafana-plugin-build
 
 # Fast plugin iteration: rebuild mounted plugin dist and restart Grafana without reinstalling deps or clearing data
 [group('docker')]
-docker-refresh-grafana-plugin-fast grafana_version="13.1.0": grafana-plugin-build-fast
+docker-refresh-grafana-plugin-fast grafana_version="13.1.13": grafana-plugin-build-fast
     @GRAFANA_VERSION="{{grafana_version}}" docker compose -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.plugin.yml --profile full restart grafana
     @echo "Grafana plugin fast-refreshed at http://localhost:3001"
 
