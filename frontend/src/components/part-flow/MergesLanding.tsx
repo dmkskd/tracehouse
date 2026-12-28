@@ -6,6 +6,7 @@ import { useClusterStore } from '../../stores/clusterStore';
 import { useUserPreferenceStore } from '../../stores/userPreferenceStore';
 import { CollapseToggle } from '../common/CollapseToggle';
 import { InfoPopover } from '../common/InfoPopover';
+import { DOTS, PURPOSE } from './PartFlowHelp';
 import { usePartFlowLanding, type LandingRow } from '../../hooks/usePartFlow';
 import { LimitBar } from './LoadBars';
 import { COLOURS, FAILED, RED, STATE_COLOURS, UNKNOWN } from './palette';
@@ -13,8 +14,8 @@ import { COLOURS, FAILED, RED, STATE_COLOURS, UNKNOWN } from './palette';
 const W = 300, H = 30;
 /** Help behind the (?) next to the PART FLOW title. */
 const HELP = <>
-  <div>Part flow compares, for each MergeTree table, the parts that inserts create (NewPart) with the parts that merges remove (MergeParts). The number of active parts stays constant while the two are equal. When inserts create more parts than merges remove, active parts grow, each SELECT reads more parts (SelectedParts), and ClickHouse delays inserts (DelayedInserts) and then rejects them with <code>TOO_MANY_PARTS</code>.</div>
-  <div style={{ marginTop: 8 }}>The dot is red when the max active parts per partition reach <code>parts_to_delay_insert</code> or a MergeParts event has an error. It is amber when they reach half of <code>parts_to_delay_insert</code> or an insert was delayed.</div>
+  {PURPOSE}
+  {DOTS}
   <div style={{ marginTop: 8 }}>Active parts and merge activity count one replica per shard and all partitions. Selecting a row opens the table in Part flow.</div>
 </>;
 

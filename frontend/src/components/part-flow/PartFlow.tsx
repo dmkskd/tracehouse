@@ -8,6 +8,8 @@ import { useUrlState } from '../../hooks/useUrlState';
 import { useReturnToOrigin } from '../../hooks/useReturnToOrigin';
 import { BackLink } from '../common/BackLink';
 import { BackButton } from '../common/BackButton';
+import { InfoPopover } from '../common/InfoPopover';
+import { DOTS, PURPOSE, SERVERS } from './PartFlowHelp';
 import { defineShareSchema } from '../../share/shareSchema';
 import { useGroupPartsAt, useLargestParts, useMergesAt, usePartFlow, usePartFlowCatalog, usePartFlowTables, usePartFlowTopology } from '../../hooks/usePartFlow';
 import { PermissionGate } from '../shared/PermissionGate';
@@ -70,7 +72,7 @@ const page = css`
   .pager button { padding: 2px 9px; } .pager button:disabled { opacity: .4; cursor: default; }
   .err { color: #c64c59; overflow-wrap: anywhere; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .head { gap: 12px; } .head h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--text-primary); } .head .grow { flex: 1; }
+  .head { gap: 12px; } .head h2 { margin: 0 -8px 0 0; font-size: 18px; font-weight: 600; color: var(--text-primary); } .head .grow { flex: 1; }
   .scope-box { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 3px; border: 1px solid var(--border-primary); border-radius: 8px; background: var(--bg-card); }
   .scope-box .sep { width: 1px; align-self: stretch; margin: 2px 4px; background: var(--border-primary); }
   .card { border: 1px solid var(--border-primary); border-radius: 10px; background: var(--bg-secondary); box-shadow: 0 1px 3px rgba(0,0,0,.2); overflow: hidden; }
@@ -216,6 +218,7 @@ export default function PartFlow() {
       {/* One back button, as on other pages: to the page that linked here, else from a table to All tables. */}
       {cameFrom ? <BackLink from={cameFrom} /> : logical && <BackButton label="Back to All tables" onClick={() => openTable(null)} />}
       <h2>{logical ? `${logical.database}.${logical.table}` : 'All tables'}</h2>
+      <InfoPopover id="part-flow-help" label="About Part flow" align="left">{PURPOSE}{logical ? SERVERS : DOTS}</InfoPopover>
       {scopeControls}
       {logical && flow && unzoom && <button type="button" className="reset-zoom" title="Esc or double-click the chart" onClick={resetZoom}>Reset zoom<kbd>Esc</kbd></button>}
       <span className="grow" />
