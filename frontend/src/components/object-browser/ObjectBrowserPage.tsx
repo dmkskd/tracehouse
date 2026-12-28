@@ -136,7 +136,7 @@ export function ObjectBrowserPage() {
   };
   const retryCollection = () => { setSelected(null);void browse(systemTables); };
   return <div className={page}>
-    {/* One row: the diagram gets the height. Notes and help live in the ⓘ. */}
+    {/* One row: the diagram gets the height. Notes and help live in the (?). */}
     <div className="toolbar">
       <span className="title"><h1>Object browser</h1><span className="beta" title="Early access. Layout and behavior may change.">Beta</span></span>
       <input type="search" aria-label="Find an object" placeholder="Find a user, role, table or privilege" value={search} onChange={e => setSearch(e.target.value)} />
@@ -152,7 +152,7 @@ export function ObjectBrowserPage() {
         }} />
       <span className="capture-info">{graph && capture ? `${graph.nodes.length} objects · ${graph.edges.length} relationships · captured ${new Date(capture.completedAt).toLocaleTimeString()}` : loading ? 'Loading objects…' : 'Read-only catalog from the active connection'}
         <button className="icon-button" aria-label="Refresh catalog" title="Collect the catalog again" disabled={!connected || loading} onClick={retryCollection}>↻</button></span>
-      <InfoPopover id="object-browser-help" label="About the object browser" title="About the object browser">
+      <InfoPopover id="object-browser-help" label="About the object browser">
         <p style={{ margin: '0 0 6px' }}>Experimental. Shows configured metadata: grants, roles and table links. It never decides whether a user is allowed to run a query.</p>
         <ul style={{ margin: 0 }}>
           <li><strong>Click</strong> a card: highlights what it is connected to</li>

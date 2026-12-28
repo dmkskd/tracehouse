@@ -58,7 +58,7 @@ import { formatBytes } from '../utils/formatters';
 import { useUserPreferenceStore } from '../stores/userPreferenceStore';
 import { useMonitoringCapabilitiesStore } from '../stores/monitoringCapabilitiesStore';
 import { DocsLink } from '../components/common/DocsLink';
-import { InfoPopover } from '../components/common/InfoPopover';
+import { HelpGlyph, InfoPopover } from '../components/common/InfoPopover';
 import { BackLink } from '../components/common/BackLink';
 import { OperationsMenu } from '../components/timeline/OperationsMenu';
 import { TrackingStrip } from '../components/timeline/TrackingStrip';
@@ -1274,7 +1274,7 @@ export const TimeTravelPage: React.FC = () => {
           <span title={zoomDetailHint} style={{ cursor:'help' }}>
             {new Date(zoomRange[0]).toLocaleTimeString()} – {new Date(zoomRange[1]).toLocaleTimeString()}
             {/* Fixed-width slot: the chip is right-anchored, so changing its width while samples load would shift the Reset button */}
-            <span style={{ display:'inline-block', width:'1.2em', textAlign:'center', opacity:0.7 }}>{zoomLoading ? '…' : 'ⓘ'}</span>
+            <span style={{ display:'inline-block', width:'1.2em', textAlign:'center', opacity:0.7 }}>{zoomLoading ? '…' : <HelpGlyph size={12} />}</span>
           </span>
         </span>
       )}
@@ -1292,7 +1292,7 @@ export const TimeTravelPage: React.FC = () => {
             <BackLink from={cameFrom} />
             <h2 style={{ color:'var(--text-primary)', fontSize:18, fontWeight:600, margin:0 }}>Time Travel</h2>
             <DocsLink path="/features/time-travel" />
-            <InfoPopover id="time-travel-help" label="How to use the chart" title="Hover to inspect · Click to pin · Drag to zoom" align="left">
+            <InfoPopover id="time-travel-help" label="How to use the chart" align="left">
               <ul style={{ margin:0 }}>
                 <li><strong>Hover</strong> to inspect</li>
                 <li><strong>Click</strong> to pin</li>
@@ -1347,7 +1347,7 @@ export const TimeTravelPage: React.FC = () => {
                   onMouseEnter={e => { e.currentTarget.style.color = 'var(--text-primary)'; e.currentTarget.style.borderColor = 'var(--border-primary)'; }}
                   onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-muted)'; e.currentTarget.style.borderColor = 'var(--border-secondary)'; }}
                 >
-                  <span aria-hidden="true" style={{ opacity:0.8 }}>ⓘ</span>
+                  <span aria-hidden="true" style={{ opacity:0.8, display:'inline-flex' }}><HelpGlyph size={12} /></span>
                   sampled
                 </button>
                 {(timelineRamCapacity > 0 || timelineCpuCapacity > 0) && (
@@ -1481,18 +1481,9 @@ export const TimeTravelPage: React.FC = () => {
               );
               })}
               {metricMode === 'cpu' && (
-              <span
-                title="CPU % is clamped to 100%. Under heavy load, ClickHouse's metric_log collection can be delayed — when load drops, accumulated CPU time gets attributed to a short interval, producing raw values above 100%. This is amplified on VMs (GCP, AWS, Docker) due to hypervisor scheduling jitter. The Spike Analysis feature preserves unclamped values for diagnostics."
-                style={{
-                  display:'inline-flex', alignItems:'center', justifyContent:'center',
-                  width:18, height:18, borderRadius:'50%', marginLeft:4,
-                  fontSize:11, fontWeight:600, cursor:'help',
-                  color:'var(--text-muted)', background:'var(--bg-primary)',
-                  border:'1px solid var(--border-primary)', transition:'all 0.15s ease',
-                }}
-                role="img"
-                aria-label="CPU metric information: values are clamped to 100% to account for metric collection delays under heavy load"
-              >?</span>
+              <InfoPopover id="time-travel-cpu-help" label="About CPU %">
+                <div>CPU % is capped at 100% of the selected CPU cores. Under load, <code>system.metric_log</code> can write its rows late. The CPU time accumulated during the delay is then attributed to one interval, which can exceed 100% before the cap.</div>
+              </InfoPopover>
               )}
               {experimentalEnabled && (
               <>

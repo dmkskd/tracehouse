@@ -37,6 +37,7 @@ import { RadarShape } from './RadarCell';
 import { buildRadarChartPlot, type RadarChartConfig } from './radarModel';
 import { ChartEventLayer } from '../events/ChartEventLayer';
 import { ChartTimeZoom } from '../shared/ChartTimeZoom';
+import { InfoPopover } from '../common/InfoPopover';
 
 // ─── Mouse tracker for portal tooltips ───
 let _tooltipMouseX = 0, _tooltipMouseY = 0;
@@ -1487,7 +1488,6 @@ export const OverlayChart: React.FC<OverlayChartProps> = ({ panels, timeWindow, 
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   // Lightweight chart hover - just dims other lines, no correlation computation
   const [chartHoveredSeries, setChartHoveredSeries] = useState<string | null>(null);
-  const [showInfoPopover, setShowInfoPopover] = useState(false);
 
   const chartContainerRef = React.useRef<HTMLDivElement>(null);
 
@@ -1609,20 +1609,9 @@ export const OverlayChart: React.FC<OverlayChartProps> = ({ panels, timeWindow, 
         <span style={{ fontSize: 10, color: 'var(--text-muted)', fontStyle: 'italic' }}>
           {algorithm.description}
         </span>
-        <span
-          style={{ position: 'relative', marginLeft: 'auto', flexShrink: 0 }}
-          onMouseEnter={() => setShowInfoPopover(true)}
-          onMouseLeave={() => setShowInfoPopover(false)}
-        >
-          <span style={{ fontSize: 14, cursor: 'help', color: 'var(--text-secondary, #94a3b8)' }}>ⓘ</span>
-          {showInfoPopover && (
-            <div style={{
-              position: 'absolute', right: 0, top: '100%', marginTop: 4, zIndex: 9999,
-              background: 'var(--bg-primary, #1a1a2e)', border: '1px solid var(--border-primary, #333)',
-              borderRadius: 6, padding: '10px 14px', width: 340,
-              boxShadow: '0 8px 24px rgba(0,0,0,0.5)', fontSize: 11, lineHeight: 1.6,
-              color: 'var(--text-secondary, #cbd5e1)',
-            }}>
+        <span style={{ marginLeft: 'auto', flexShrink: 0 }}>
+          <InfoPopover id="correlation-help" label="Correlation guide">
+            <div>
               <div style={{ fontWeight: 600, fontSize: 12, color: 'var(--text-primary, #e2e8f0)', marginBottom: 6 }}>Correlation Guide</div>
               <div style={{ marginBottom: 8 }}>
                 <span style={{ color: 'var(--text-primary, #e2e8f0)' }}>r value</span> - strength of relationship (−1 to +1). Closer to ±1 = stronger.
@@ -1637,7 +1626,7 @@ export const OverlayChart: React.FC<OverlayChartProps> = ({ panels, timeWindow, 
               <div style={{ marginBottom: 2 }}><span style={{ color: '#eab308', background: 'rgba(234,179,8,0.15)', padding: '0 4px', borderRadius: 3 }}>lagged</span> - Cross-corr sees it, Pearson doesn't (time-delayed).</div>
               <div><span style={{ color: '#eab308', background: 'rgba(234,179,8,0.15)', padding: '0 4px', borderRadius: 3 }}>outlier-driven</span> - Pearson inflated by extreme values.</div>
             </div>
-          )}
+          </InfoPopover>
         </span>
       </div>
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>

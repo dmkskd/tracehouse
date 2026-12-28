@@ -1,4 +1,4 @@
-import type { FlowData, FlowInstance, HostLoad, Limits, PartFlowRow as Row, PartFlowScope, PartitionOption, StorageGroup, Transition } from '../../types/part-flow.js';
+import type { FlowData, FlowInstance, HostLoad, Limits, PartFlowRow as Row, PartFlowScope, PartitionOption, PoolMinute, StorageGroup, Transition } from '../../types/part-flow.js';
 import { GROUPS, num } from './model.js';
 
 export interface FlowSnapshot {
@@ -271,18 +271,27 @@ export function projectSnapshot(snapshot: FlowSnapshot, groups: StorageGroup[], 
   const firstLogged = snapshot.partLogStart && instances.length
     ? Math.max(...[...new Set(instances.map(i => i.host))].map(host => num(snapshot.partLogStart!.find(r => r.host === host)?.first_ms ?? (minutes[minutes.length - 1] ?? end) + 60000)))
     : null;
-  // Merge pool: the counted host with the most pool tasks over the interval; its tasks for the scope.
-  const poolRows = (snapshot.pool ?? []).filter(r => instances.some(i => i.host === r.host));
-  const poolLoad = new Map<string, number>();
-  for (const r of poolRows) poolLoad.set(String(r.host), (poolLoad.get(String(r.host)) ?? 0) + num(r.tasks));
-  const poolHost = [...poolLoad].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
-  const poolByMinute = new Map(poolRows.filter(r => r.host === poolHost).map(r => [num(r.minute_ms), r]));
-  const scopeTasks = new Map<number, number>();
-  for (const r of snapshot.poolTasks ?? []) if (r.host === poolHost && match(r)) scopeTasks.set(num(r.minute_ms), (scopeTasks.get(num(r.minute_ms)) ?? 0) + num(r.tasks));
-  const poolInstance = instances.find(i => i.host === poolHost);
-  const mergePool: FlowData['pool'] = snapshot.pool && poolHost && poolInstance ? {
-    host: poolHost, freeToLower: limitOf(meta, poolInstance, 'number_of_free_entries_in_pool_to_lower_max_size_of_merge'),
-    minutes: minutes.map(m => { const r = poolByMinute.get(m); return r ? { size: num(r.size), tasks: num(r.tasks), scope: snapshot.poolTasks ? scopeTasks.get(m) ?? 0 : null } : null; }),
+  // Merge pool: summed over the counted hosts per minute; the scope's tasks on them; hosts above their lowering threshold.
+  const poolHosts = [...new Set(instances.map(i => i.host))].sort();
+  const freeToLower = new Map(poolHosts.map(h => [h, limitOf(meta, instances.find(i => i.host === h)!, 'number_of_free_entries_in_pool_to_lower_max_size_of_merge')]));
+  const poolByMinute = new Map<number, PoolMinute>();
+  for (const r of snapshot.pool ?? []) {
+    const host = String(r.host);
+    if (!freeToLower.has(host)) continue;
+    const m = num(r.minute_ms), size = num(r.size), tasks = num(r.tasks), free = freeToLower.get(host)!;
+    const minute = poolByMinute.get(m) ?? { size: 0, tasks: 0, scope: snapshot.poolTasks ? 0 : null, lowered: [] };
+    minute.size += size; minute.tasks += tasks;
+    if (free > 0 && tasks > size - free) minute.lowered.push({ host, tasks, size });
+    poolByMinute.set(m, minute);
+  }
+  for (const r of snapshot.poolTasks ?? []) {
+    const minute = poolByMinute.get(num(r.minute_ms));
+    if (minute && freeToLower.has(String(r.host)) && match(r)) minute.scope = (minute.scope ?? 0) + num(r.tasks);
+  }
+  for (const minute of poolByMinute.values()) minute.lowered.sort((a, b) => b.tasks - a.tasks || a.host.localeCompare(b.host));
+  const mergePool: FlowData['pool'] = snapshot.pool && poolHosts.length ? {
+    hosts: poolHosts, freeToLower: poolHosts.length === 1 ? freeToLower.get(poolHosts[0])! : null,
+    minutes: minutes.map(m => poolByMinute.get(m) ?? null),
   } : null;
   // Failure attribution uses physical source identities on the counted replicas, not peer-replica attempt totals.
   // Anonymous system.parts count rows cannot be failed sources: snapshotPartsQuery retains those by name.

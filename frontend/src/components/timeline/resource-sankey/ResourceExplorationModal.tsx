@@ -209,7 +209,7 @@ export function ResourceExplorationModal({ data, atMs, initialMode, hiddenCatego
           </div>
       <div className="coverage">
         <span className="muted">{sampled} sampled · {attribution.coverage.estimated} estimated{missingMemory > 0 ? ` · ${missingMemory} missing memory samples` : ''}{selectionMode === 'instant' && capacity > 0 ? ` · ${capacity} cores capacity` : ''}</span>
-        <InfoPopover id={accountingId} label="Measurement details" title="How resource usage is calculated">
+        <InfoPopover id={accountingId} label="Measurement details">
         <strong>How to read these values</strong>
         <ul>
           <li><strong>Server usage:</strong> {mode === 'cpu' ? 'Total CPU usage' : mode === 'memory' ? 'Memory tracked by ClickHouse' : mode === 'disk' ? 'Total disk read and write rate' : 'Total network send and receive rate'} across the selected servers.</li>

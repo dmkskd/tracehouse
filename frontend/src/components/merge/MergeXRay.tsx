@@ -85,13 +85,13 @@ interface TimedLogEntry {
 
 const ChartCard: React.FC<{
   title: string;
-  /** Optional ⓘ help next to the title */
+  /** Optional (?) help next to the title */
   info?: React.ReactNode;
   children: React.ReactNode;
 }> = ({ title, info, children }) => (
   <div style={{ marginBottom: 6 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginBottom: 2, minHeight: info ? 26 : undefined }}>
-      {/* Title styles stay on the label so the ⓘ panel keeps normal text */}
+      {/* Title styles stay on the label so the (?) panel keeps normal text */}
       <span style={{ fontSize: 9, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
         {title}
       </span>
@@ -398,7 +398,7 @@ export const MergeXRay: React.FC<MergeXRayProps> = ({ database, table, resultPar
         <ChartCard
           title="CPU (cores)"
           info={(
-            <InfoPopover id="merge-xray-cpu-help" label="How merge CPU is calculated" title="How merge CPU is calculated" align="left">
+            <InfoPopover id="merge-xray-cpu-help" label="How merge CPU is calculated" align="left">
               {/* Long identifiers (ProfileEvents[...]) wrap instead of overflowing the panel */}
               <div style={{ overflowWrap: 'anywhere' }}>
               <strong>How this is calculated</strong>

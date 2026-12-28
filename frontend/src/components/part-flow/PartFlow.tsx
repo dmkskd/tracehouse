@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { Link, useLocation } from 'react-router-dom';
-import { DEFAULT_FLOW_WINDOW, FLOW_WINDOWS, GROUPS, MAX_FLOW_MINUTES, flowColumns, flowWindow, groupMerges, instanceKey, limitsMatchHistory, logicalTables, mergeOfPart, mergesAtSummary, num, selectInstances, selectLimitInstances, selectPeers, snapshotLoad, type FlowScope, type GroupPartSort, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
+import { DEFAULT_FLOW_WINDOW, FLOW_WINDOWS, GROUPS, MAX_FLOW_MINUTES, flowColumns, flowWindow, groupMerges, instanceKey, limitsMatchHistory, logicalTables, mergeOfPart, mergesAtSummary, num, poolHostsLabel, selectInstances, selectLimitInstances, selectPeers, snapshotLoad, type FlowScope, type GroupPartSort, type LoadStep, type PartsValue, type PartFlowScope, type TableRow } from '@tracehouse/core';
 import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
 import { useUrlState } from '../../hooks/useUrlState';
@@ -269,7 +269,7 @@ export default function PartFlow() {
                 <div><b className={c.merge.failedAttempts[g] ? 'err' : undefined}>{countLabel(c.merge.failedAttempts[g])}</b><span>failed merge attempts with sources in this group</span></div>
                 <div><b>{c.merge.lastSuccessfulMs[g] === null ? 'Not observed' : `${durationLabel(c.endMs + 60000 - c.merge.lastSuccessfulMs[g]!)} before interval end`}</b><span title="Successful MergeParts with source parts in this size group, on the hosts in Servers and selected partition; absence means none observed in loaded history">last successful merge from this group</span></div>
               </>}
-              {c.pool && <div><b>{`${c.pool.tasks.toFixed(1)} / ${countLabel(c.pool.size)}`}</b><span title="metric_log BackgroundMergesAndMutationsPoolTask, average; BackgroundMergesAndMutationsPoolSize">{`merge pool tasks${flow.data.pool ? ` · ${flow.data.pool.host}` : ''}`}</span></div>}
+              {c.pool && <div><b>{`${c.pool.tasks.toFixed(1)} / ${countLabel(c.pool.size)}`}</b><span title="metric_log BackgroundMergesAndMutationsPoolTask, average; BackgroundMergesAndMutationsPoolSize">{`merge pool tasks${flow.data.pool ? ` · ${poolHostsLabel(flow.data.pool.hosts)}` : ''}`}</span></div>}
             </div>
             {partMerges?.error && <details className="err"><summary>Merges unavailable</summary>{partMerges.error}</details>}
             {!groupPartsAt ? <p className="muted">Loading parts…</p> : groupPartsAt.error ? <p className="err">{groupPartsAt.error}</p> :

@@ -12,6 +12,7 @@ import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useRefreshConfig, clampToAllowed } from '@tracehouse/ui-shared';
 import { useRefreshSettingsStore } from '../../stores/refreshSettingsStore';
 import { useCapabilityCheck } from '../shared/RequiresCapability';
+import { InfoPopover } from '../common/InfoPopover';
 import { useMonitoringCapabilitiesStore } from '../../stores/monitoringCapabilitiesStore';
 import { EngineInternalsService } from '@tracehouse/core';
 import type { CoreTimelineData, CoreTimelineSlot, CPUSamplingByThread, EngineInternalsData, IClickHouseAdapter } from '@tracehouse/core';
@@ -321,15 +322,10 @@ export function CoreTimelineCard({ className = '', cpuCoresMeta, adapter: adapte
       <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
         <h3 style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 4 }}>
           Core Timeline
-          <span
-            title="Physical CPU core view from trace_log sampling. Scroll to zoom (centered on cursor), drag to pan. Each row is a CPU core, colored by dominant thread pool. Toggle CPU+Real vs CPU-only to filter trace types. Striped slots = Real-only (wall-clock, may include IO wait)."
-            style={{
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              width: 14, height: 14, borderRadius: '50%', fontSize: 9, fontWeight: 600,
-              color: 'var(--text-muted)', border: '1px solid var(--border-secondary)',
-              cursor: 'help', flexShrink: 0,
-            }}
-          >?</span>
+          <InfoPopover id="core-timeline-help" label="About the core timeline" align="left">
+            <div>Each row is a CPU core (<code>cpu_id</code> in <code>system.trace_log</code>), divided into 100 ms slots. A slot is colored by the thread pool of the <code>thread_name</code> with the most samples in it, and it is striped when it has only <code>Real</code> samples, which measure wall-clock time and can include IO wait.</div>
+            <div style={{ marginTop: 6 }}>The CPU+Real and CPU-only toggle filters samples by <code>trace_type</code>. Scrolling zooms the timeline around the pointer, and dragging pans it.</div>
+          </InfoPopover>
           <span style={{ fontWeight: 400, color: 'var(--text-muted)', marginLeft: 2, fontSize: 10 }}>
             per-core · 100ms slots · scroll to zoom
           </span>

@@ -5,16 +5,22 @@ import { useClickHouseServices } from '../../providers/ClickHouseProvider';
 import { useClusterStore } from '../../stores/clusterStore';
 import { useUserPreferenceStore } from '../../stores/userPreferenceStore';
 import { CollapseToggle } from '../common/CollapseToggle';
+import { InfoPopover } from '../common/InfoPopover';
 import { usePartFlowLanding, type LandingRow } from '../../hooks/usePartFlow';
 import { LimitBar } from './LoadBars';
 import { COLOURS, FAILED, RED, STATE_COLOURS, UNKNOWN } from './palette';
 
 const W = 300, H = 30;
-const HINT = 'Inserts create parts, merges remove them. Active parts and merge activity per table: one replica per shard, all partitions.';
+/** Help behind the (?) next to the PART FLOW title. */
+const HELP = <>
+  <div>Part flow compares, for each MergeTree table, the parts that inserts create (NewPart) with the parts that merges remove (MergeParts). The number of active parts stays constant while the two are equal. When inserts create more parts than merges remove, active parts grow, each SELECT reads more parts (SelectedParts), and ClickHouse delays inserts (DelayedInserts) and then rejects them with <code>TOO_MANY_PARTS</code>.</div>
+  <div style={{ marginTop: 8 }}>The dot is red when the max active parts per partition reach <code>parts_to_delay_insert</code> or a MergeParts event has an error. It is amber when they reach half of <code>parts_to_delay_insert</code> or an insert was delayed.</div>
+  <div style={{ marginTop: 8 }}>Active parts and merge activity count one replica per shard and all partitions. Selecting a row opens the table in Part flow.</div>
+</>;
 
 const style = css`
   margin-top: 12px; border: 1px solid var(--border-primary); border-radius: 8px; background: var(--bg-secondary); padding: 12px 16px 6px; font-size: 13px; color: var(--text-primary);
-  .lh { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+  .lh { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
   .lh h3 { margin: 0; font-size: 10.5px; font-weight: 600; letter-spacing: 1.1px; color: var(--text-muted); }
   &.collapsed { padding-bottom: 12px; } &.collapsed .lh { margin-bottom: 0; }
   .lh a { margin-left: auto; color: #417cdf; font-weight: 600; text-decoration: none; white-space: nowrap; }
@@ -75,7 +81,7 @@ export function MergesLanding({ timeRange, revision }: { timeRange: string; revi
   const toggle = useUserPreferenceStore(state => state.toggleMergesLanding);
   const { rows, error } = usePartFlowLanding(collapsed ? undefined : services?.partFlowService, cluster, flowWindow(timeRange), revision);
   return <section className={`${style}${collapsed ? ' collapsed' : ''}`} aria-label="Part flow">
-    <div className="lh"><CollapseToggle collapsed={collapsed} onToggle={toggle}><h3 title={HINT}>PART FLOW</h3></CollapseToggle><Link to={buildPartFlowLinkUrl({ range: timeRange })}>All tables →</Link></div>
+    <div className="lh"><CollapseToggle collapsed={collapsed} onToggle={toggle}><h3>PART FLOW</h3></CollapseToggle><InfoPopover id="part-flow-landing-help" label="About Part flow" align="left">{HELP}</InfoPopover><Link to={buildPartFlowLinkUrl({ range: timeRange })}>All tables →</Link></div>
     {collapsed ? null : error ? <p className="muted message" title={error}>Part flow unavailable</p>
       : !rows ? <p className="muted message">Loading MergeTree tables…</p>
       : !rows.length ? <p className="muted message">No NewPart or MergeParts in this time range</p>

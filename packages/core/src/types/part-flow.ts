@@ -59,19 +59,22 @@ export interface FlowData {
   levels: { level: number; parts: number }[][] | null;
   merging: { running: number; poolHost: string; poolTask: number; poolSize: number } | null;
   /**
-   * Merge pool of one counted host, the one with the most pool tasks over the interval, per minute (null: no metric_log row):
+   * Merge pool of the counted hosts per minute, summed over the hosts with a metric_log row in the minute (null: none):
    * size = BackgroundMergesAndMutationsPoolSize, tasks = average BackgroundMergesAndMutationsPoolTask, scope = average
    * merges and mutations of the scope (table or partition) running (null without part_log). freeToLower:
-   * number_of_free_entries_in_pool_to_lower_max_size_of_merge; with fewer free entries the max merge size is lowered.
+   * number_of_free_entries_in_pool_to_lower_max_size_of_merge of the one counted host (null with several); with fewer
+   * free entries the max merge size is lowered on that host.
    */
-  pool?: { host: string; freeToLower: number; minutes: (PoolMinute | null)[] } | null;
+  pool?: { hosts: string[]; freeToLower: number | null; minutes: (PoolMinute | null)[] } | null;
   /** First part_log row of the counted hosts when after the interval start: earlier minutes are unknown. Null when part_log covers the interval. */
   partLogStartMs?: number | null;
   errors: Record<string, string>;
 }
 /** A merge or mutation running in a minute. sizeGroup -1: failed, no result part. error 236 (ABORTED): cancelled. */
 export interface MinuteMerge { host: string; database: string; table: string; partition: string; part: string; kind: string; reason: string; sources: number; sourceParts: string[]; bytes: number; sizeGroup: number; startMs: number; endMs: number; error: number; errorName: string; exception: string; running: boolean; progress: number }
-export interface PoolMinute { size: number; tasks: number; scope: number | null }
+/** lowered: hosts with more pool tasks than pool size − number_of_free_entries_in_pool_to_lower_max_size_of_merge. */
+export interface PoolMinute { size: number; tasks: number; scope: number | null; lowered: PoolHost[] }
+export interface PoolHost { host: string; tasks: number; size: number }
 export interface LoadedFlow { key: string; data: FlowData; start: Date; end: Date }
 export interface LoadStep { label: string; detail: string; state: 'pending' | 'running' | 'done' | 'error'; ms: number | null; startedAt?: number }
 

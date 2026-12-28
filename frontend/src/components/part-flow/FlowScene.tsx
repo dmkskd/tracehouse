@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState, type MouseEvent, type ReactNode, type CSSProperties } from 'react';
-import { GROUPS, axisTicks, flowColumns, knownFrom, loggedMinutes, limitState, sinceLabel, summarize, trend, windowGroupChange, windowLabel, zoomRange, type FlowColumn, type LoadedFlow, type PartsValue } from '@tracehouse/core';
+import { GROUPS, axisTicks, flowColumns, knownFrom, loggedMinutes, limitState, poolHostsLabel, sinceLabel, summarize, trend, windowGroupChange, windowLabel, zoomRange, type FlowColumn, type LoadedFlow, type PartsValue } from '@tracehouse/core';
 import { COLOURS, FAILED, UNKNOWN } from './palette';
 import { laneHeights } from './layout';
 import { useWidth } from './useFitHeight';
@@ -123,9 +123,13 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
   const minutesInWindow = loggedMinutes(data);
   const partitionTrend = data.direction?.partition ? trend(data.direction.partition.parts, data.direction.partition.delta, minutesInWindow, data.direction.partition.delay) : null;
   const replica = data.direction?.replica ?? null, replicaTrend = replica ? trend(replica.parts, replica.delta, minutesInWindow, replica.maxTotal) : null;
-  // Merge pool: the largest pool size of the columns; the dashed line at pool size − number_of_free_entries_in_pool_to_lower_max_size_of_merge.
+  // Merge pool summed over the counted hosts: the largest summed pool size of the columns; with one host, the dashed line at
+  // pool size − number_of_free_entries_in_pool_to_lower_max_size_of_merge.
   const poolMax = Math.max(0, ...cols.map(c => c.pool?.size ?? 0));
-  const pool = data.pool && poolMax > 0 ? { host: data.pool.host, max: poolMax, lowerAt: data.pool.freeToLower > 0 ? poolMax - data.pool.freeToLower : 0 } : null;
+  const pool = data.pool && poolMax > 0 ? {
+    hosts: poolHostsLabel(data.pool.hosts), max: poolMax,
+    lowerAt: data.pool.freeToLower ? poolMax - data.pool.freeToLower : 0,
+  } : null;
   const poolY = (v: number) => py + ph - (v / (pool?.max ?? 1)) * ph;
   const scopeName = partition ? 'selected partition' : 'this table';
   const poolScope = cols.some(c => c.pool?.scope !== null && c.pool?.scope !== undefined);
@@ -260,21 +264,23 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         </g>; })()}
     </> : <T x={cx + cw / 2} y={ry + rh / 2} anchor="middle" fill={MUTED}>Merge activity unavailable (part_log)</T>}
 
-    {/* Merge pool of one host: per column, tasks of the scope at the bottom, other pool tasks above; scale 0 to pool size. */}
-    <LaneTitle x={cx} y={pt} name="MERGE POOL" unit={pool ? `TASKS · ${pool.host}` : 'TASKS'} colour={TEXT} hint={pool ? `metric_log BackgroundMergesAndMutationsPoolTask on ${pool.host}, average per column, of BackgroundMergesAndMutationsPoolSize. ${poolScope ? `Blue: merges and mutations of ${scopeName} running (part_log duration_ms, system.merges elapsed). ` : ''}Dashed: above ${countLabel(pool.lowerAt)} tasks the maximum merge size is lowered (number_of_free_entries_in_pool_to_lower_max_size_of_merge).` : 'metric_log unavailable'} />
+    {/* Merge pool of the counted hosts: per column, tasks of the scope at the bottom, other pool tasks above; scale 0 to the summed pool size;
+        amber mark: a host above its lowering threshold. */}
+    <LaneTitle x={cx} y={pt} name="MERGE POOL" unit={pool ? `TASKS · ${pool.hosts}` : 'TASKS'} colour={TEXT} hint={pool ? `metric_log BackgroundMergesAndMutationsPoolTask summed on ${pool.hosts}, average per column, of BackgroundMergesAndMutationsPoolSize. ${poolScope ? `Blue: merges and mutations of ${scopeName} running (part_log duration_ms, system.merges elapsed). ` : ''}${pool.lowerAt > 0 ? `Dashed: above ${countLabel(pool.lowerAt)} tasks the maximum merge size is lowered (number_of_free_entries_in_pool_to_lower_max_size_of_merge). ` : ''}Amber mark: a host above pool size − number_of_free_entries_in_pool_to_lower_max_size_of_merge in a minute of the column.` : 'metric_log unavailable'} />
     {pool ? <g data-merge-pool>
       {cols.map((c, i) => { if (!c.pool) return null;
         const scope = c.pool.scope ?? 0, all = Math.max(c.pool.tasks, scope);
         return <g key={i}>
           {all > scope && <rect x={colX(i) + 1} y={poolY(all)} width={bw} height={Math.max(.5, poolY(scope) - poolY(all) - (scope > 0 ? 1 : 0))} rx={1.5} fill={POOL_OTHER} opacity={.6} />}
           {scope > 0 && <rect x={colX(i) + 1} y={poolY(scope)} width={bw} height={py + ph - poolY(scope)} rx={1.5} fill={BLUE} />}
+          {c.pool.lowered.length > 0 && <rect x={colX(i) + 1} y={py + 1} width={bw} height={3} fill={AMBER} />}
         </g>; })}
       <line x1={cx} x2={cx + cw} y1={poolY(pool.max)} y2={poolY(pool.max)} stroke={TEXT} strokeOpacity={.5} />
       <line x1={cx} x2={cx + cw} y1={py + ph} y2={py + ph} stroke={LINE} />
       {pool.lowerAt > 0 && <line x1={cx} x2={cx + cw} y1={poolY(pool.lowerAt)} y2={poolY(pool.lowerAt)} stroke={AMBER} strokeDasharray="4 3" />}
-      <AxisTick x={cx - 8} y={poolY(pool.max)} side="left" label={countLabel(pool.max)} lines={['Merge / mutation pool capacity', `${countLabel(pool.max)} concurrent task slots`, `BackgroundMergesAndMutationsPoolSize on ${pool.host}`]} onShow={setAxisHint} onHide={() => setAxisHint(null)} />
+      <AxisTick x={cx - 8} y={poolY(pool.max)} side="left" label={countLabel(pool.max)} lines={['Merge / mutation pool capacity', `${countLabel(pool.max)} concurrent task slots`, `BackgroundMergesAndMutationsPoolSize summed on ${pool.hosts}`]} onShow={setAxisHint} onHide={() => setAxisHint(null)} />
       {pool.lowerAt > 0 && pool.max - pool.lowerAt >= pool.max / 4 && <AxisTick x={cx - 8} y={poolY(pool.lowerAt)} side="left" label={countLabel(pool.lowerAt)} fill={AMBER} lines={['Merge-size reduction threshold', `Above ${countLabel(pool.lowerAt)} concurrent tasks,`, 'ClickHouse reduces the maximum merge size.']} onShow={setAxisHint} onHide={() => setAxisHint(null)} />}
-      <AxisTick x={cx - 8} y={py + ph} side="left" label="0" lines={['Concurrent merge / mutation tasks', `Average per column on ${pool.host}`, poolScope ? `Blue: ${scopeName} · gray: other pool tasks` : 'Gray: all pool tasks']} onShow={setAxisHint} onHide={() => setAxisHint(null)} />
+      <AxisTick x={cx - 8} y={py + ph} side="left" label="0" lines={['Concurrent merge / mutation tasks', `Average per column, summed on ${pool.hosts}`, poolScope ? `Blue: ${scopeName} · gray: other pool tasks` : 'Gray: all pool tasks']} onShow={setAxisHint} onHide={() => setAxisHint(null)} />
       {(() => { const items = [...(poolScope ? [{ label: scopeName[0].toUpperCase() + scopeName.slice(1), fill: BLUE }] : []), { label: 'Other pool tasks', fill: POOL_OTHER }];
         let x = cx + cw; const placed = items.reverse().map(item => { x -= 14 + textWidth(item.label, 10.5) + 12; return { ...item, x }; }).reverse();
         return <g>{placed.map(item => <g key={item.label}><rect x={item.x} y={pt - 8} width={9} height={9} rx={2} fill={item.fill} /><T x={item.x + 14} y={pt} size={10.5}>{item.label}</T></g>)}</g>; })()}
@@ -405,6 +411,8 @@ export function FlowScene({ flow, value, selected, onSelect, partition, scopeHin
         ...(hovered.pool && pool ? ['rule' as const,
           { label: `merge pool tasks /${countLabel(hovered.pool.size)}`, value: hovered.pool.tasks.toFixed(1), chip: POOL_OTHER, colour: pool.lowerAt > 0 && hovered.pool.tasks > pool.lowerAt ? AMBER : undefined },
           ...(hovered.pool.scope !== null ? [{ label: scopeName, value: hovered.pool.scope.toFixed(1), sub: true }] : []),
+          ...(hovered.pool.lowered.length ? [{ label: 'max merge size lowered', value: countLabel(hovered.pool.lowered.length), colour: AMBER, bold: true },
+            ...hovered.pool.lowered.map(h => ({ label: h.host, value: `${h.tasks.toFixed(1)} / ${countLabel(h.size)}`, colour: AMBER, sub: true }))] : []),
         ] : []),
         'rule',
         { label: 'SELECT p95 parts read', value: hovered.p95Parts !== null ? countLabel(Math.round(hovered.p95Parts)) : '—', chip: PURPLE },

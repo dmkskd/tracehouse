@@ -110,23 +110,32 @@ describe('Part flow snapshot projections', () => {
     expect(flowColumns(none, 10).every(c => c.groups === null)).toBe(true);
   });
 
-  it('projects the merge pool of the selected host per minute, with the scope tasks and the free entries setting', () => {
-    const pool = [{ host: 'a', minute_ms: time(1), tasks: 10, size: 32 }, { host: 'a', minute_ms: time(3), tasks: 20, size: 32 }, { host: 'b', minute_ms: time(1), tasks: 30, size: 32 }];
+  it('sums the merge pool of the selected hosts per minute, with the scope tasks and the hosts above the lowering threshold', () => {
+    const pool = [{ host: 'a', minute_ms: time(1), tasks: 10, size: 32 }, { host: 'a', minute_ms: time(3), tasks: 26, size: 32 },
+      { host: 'c', minute_ms: time(1), tasks: 30, size: 32 }, { host: 'c', minute_ms: time(3), tasks: 4, size: 32 }, { host: 'b', minute_ms: time(1), tasks: 31, size: 32 }];
     const task = (host: string, table: string, partition_id: string, minute: number, tasks: number): Row => ({ host, database: 'db', table, partition_id, minute_ms: time(minute), tasks });
-    const poolTasks = [task('a', 't', 'p', 1, 2.5), task('a', 't', 'q', 1, 1), task('a', 'other', 'p', 1, 5), task('b', 't', 'p', 1, 4)];
+    const poolTasks = [task('a', 't', 'p', 1, 2.5), task('a', 't', 'q', 1, 1), task('a', 'other', 'p', 1, 5), task('c', 't', 'p', 1, 4), task('b', 't', 'p', 1, 9)];
+    const free = (host: string) => ({ host, name: 'number_of_free_entries_in_pool_to_lower_max_size_of_merge', value: '8' });
     const base = snapshot();
-    const s: FlowSnapshot = { ...base, pool, poolTasks, metadata: { ...base.metadata!, settings: [{ host: 'a', name: 'number_of_free_entries_in_pool_to_lower_max_size_of_merge', value: '8' }] } };
-    const data = project(s);
-    // Host b is not counted; table 'other' is not in scope.
-    expect(data.pool!.host).toBe('a');
-    expect(data.pool!.freeToLower).toBe(8);
-    expect(data.pool!.minutes.slice(0, 3)).toEqual([{ size: 32, tasks: 10, scope: 3.5 }, null, { size: 32, tasks: 20, scope: 0 }]);
-    expect(project(s, 'a', 'p').pool!.minutes[0]).toEqual({ size: 32, tasks: 10, scope: 2.5 });
+    const s: FlowSnapshot = { ...base, pool, poolTasks, metadata: { ...base.metadata!, settings: [free('a'), free('c')] } };
+    const two = [instance('a'), instance('c')];
+    const data = projectSnapshot(s, groups, two, [two], two);
+    // Hosts a and c are counted, b is not; table 'other' is not in scope; above 32 − 8 = 24 tasks a host is listed.
+    expect(data.pool!.hosts).toEqual(['a', 'c']);
+    expect(data.pool!.freeToLower).toBeNull();
+    expect(data.pool!.minutes.slice(0, 3)).toEqual([
+      { size: 64, tasks: 40, scope: 7.5, lowered: [{ host: 'c', tasks: 30, size: 32 }] }, null,
+      { size: 64, tasks: 30, scope: 0, lowered: [{ host: 'a', tasks: 26, size: 32 }] }]);
+    // One counted host: its pool and setting, as before.
+    const one = project(s);
+    expect(one.pool!.hosts).toEqual(['a']);
+    expect(one.pool!.freeToLower).toBe(8);
+    expect(project(s, 'a', 'p').pool!.minutes[0]).toEqual({ size: 32, tasks: 10, scope: 2.5, lowered: [] });
     expect(project({ ...s, poolTasks: null }).pool!.minutes[0]!.scope).toBeNull();
     expect(project({ ...s, pool: null }).pool).toBeNull();
-    // A column averages the minutes with a metric_log row.
-    expect(flowColumns(data, 5)[1].pool).toEqual({ size: 32, tasks: 20, scope: 0 });
-    expect(flowColumns(data, 5)[0].pool).toEqual({ size: 32, tasks: 10, scope: 3.5 });
+    // A column averages the minutes with a metric_log row and keeps each host above the threshold with its most tasks.
+    expect(flowColumns(data, 5)[0].pool).toEqual({ size: 64, tasks: 40, scope: 7.5, lowered: [{ host: 'c', tasks: 30, size: 32 }] });
+    expect(flowColumns(data, 2)[0].pool).toEqual({ size: 64, tasks: 35, scope: 3.75, lowered: [{ host: 'c', tasks: 30, size: 32 }, { host: 'a', tasks: 26, size: 32 }] });
     expect(flowColumns(data, 5)[2].pool).toBeNull();
   });
 

@@ -131,12 +131,23 @@ export function minuteBuckets(minutes: number, columns: number): [number, number
  * minute averages; max / min = the minute in the bucket with the highest / lowest total (null before the first consistent minute). Rates and INSERT queries: per-minute average. Failed merges, delayed and rejected inserts: totals; failedGroupsPerMinute: failed merges per minute by size group.
  * SELECT: max p95 parts read over minutes with queries (null without queries).
  */
-/** Merge pool of a column: averages over its minutes with a metric_log row, the largest pool size; null without one. */
+/** Hosts of the merge pool lane: the host name when one, else the count. */
+export const poolHostsLabel = (hosts: string[]) => hosts.length === 1 ? hosts[0] : `${hosts.length} hosts`;
+
+/**
+ * Merge pool of a column: averages over its minutes with a metric_log row, the largest pool size; null without one.
+ * lowered: each host above its lowering threshold in any of the minutes, with its most tasks.
+ */
 function poolColumn(minutes: (PoolMinute | null)[]): PoolMinute | null {
   const rows = minutes.filter((m): m is PoolMinute => m !== null);
   if (!rows.length) return null;
   const avg = (pick: (m: PoolMinute) => number) => rows.reduce((t, m) => t + pick(m), 0) / rows.length;
-  return { size: Math.max(...rows.map(m => m.size)), tasks: avg(m => m.tasks), scope: rows.some(m => m.scope === null) ? null : avg(m => m.scope!) };
+  const lowered = new Map<string, PoolMinute['lowered'][number]>();
+  for (const h of rows.flatMap(m => m.lowered)) if (h.tasks > (lowered.get(h.host)?.tasks ?? -1)) lowered.set(h.host, h);
+  return {
+    size: Math.max(...rows.map(m => m.size)), tasks: avg(m => m.tasks), scope: rows.some(m => m.scope === null) ? null : avg(m => m.scope!),
+    lowered: [...lowered.values()].sort((a, b) => b.tasks - a.tasks || a.host.localeCompare(b.host)),
+  };
 }
 
 /** Merge attempts ending in [startMs, endMs) per size group of the largest source part; unknown: a source size unknown. */

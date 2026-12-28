@@ -10,6 +10,7 @@ import { useRefreshConfig, clampToAllowed } from '@tracehouse/ui-shared';
 import { useRefreshSettingsStore } from '../../stores/refreshSettingsStore';
 import { useMonitoringCapabilitiesStore } from '../../stores/monitoringCapabilitiesStore';
 import { useCapabilityCheck } from '../shared/RequiresCapability';
+import { InfoPopover } from '../common/InfoPopover';
 import { EngineInternalsService } from '@tracehouse/core';
 import type { CPUSamplingData, CPUSamplingByThread, TopCPUFunction, IClickHouseAdapter } from '@tracehouse/core';
 
@@ -172,15 +173,10 @@ export function CPUSamplingCard({ className = '', adapter: adapterOverride }: CP
       <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-secondary)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <h3 style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 4 }}>
           CPU Sampling Attribution
-          <span
-            title="These percentages show the relative share of sampled CPU time across thread pools — not absolute server load. If the server is mostly idle, even a small amount of background work (like regular part merges) can appear as a large percentage because it dominates the few samples collected."
-            style={{
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              width: 14, height: 14, borderRadius: '50%', fontSize: 9, fontWeight: 600,
-              color: 'var(--text-muted)', border: '1px solid var(--border-secondary)',
-              cursor: 'help', flexShrink: 0,
-            }}
-          >?</span>
+          <InfoPopover id="cpu-sampling-help" label="About CPU sampling attribution" align="left">
+            <div>Each percentage is the share of the CPU samples in <code>system.trace_log</code> that belong to a thread pool, out of all samples collected. It does not measure server load.</div>
+            <div style={{ marginTop: 6 }}>On an idle server <code>system.trace_log</code> collects few CPU samples, so background merges can account for a large share of them.</div>
+          </InfoPopover>
           <span style={{ fontWeight: 400, color: 'var(--text-muted)', marginLeft: 2, fontSize: 10 }}>
             trace_log · may lag ~60s under load
           </span>

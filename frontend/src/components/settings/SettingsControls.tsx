@@ -1,4 +1,5 @@
 import type React from 'react';
+import { HelpGlyph } from '../common/InfoPopover';
 
 /**
  * One layout for every control in the settings popover. Each section was
@@ -27,7 +28,7 @@ export function SettingsSection({ label, hint, children }: {
         }}
       >
         {label}
-        {hint ? <span aria-hidden style={{ textTransform: 'none', letterSpacing: 0, fontSize: 10 }}>ⓘ</span> : null}
+        {hint ? <HelpGlyph size={11} /> : null}
       </div>
       {children}
     </div>

@@ -16,7 +16,7 @@ function fixture(): LoadedFlow {
 describe('Part flow failure and limit rendering', () => {
   it('explains each merge pool axis tick on hover or focus without a static axis legend', () => {
     const flow = fixture();
-    flow.data.pool = { host: 'server-a', freeToLower: 8, minutes: flow.data.minutes.map(() => ({ size: 32, tasks: 4, scope: 1 })) };
+    flow.data.pool = { hosts: ['server-a'], freeToLower: 8, minutes: flow.data.minutes.map(() => ({ size: 32, tasks: 4, scope: 1, lowered: [] })) };
     const { container } = render(<FlowScene flow={flow} value="avg" selected={null} onSelect={() => {}} scopeHint="test" />);
     expect(container.textContent).not.toContain('Left axis:');
     for (const [tick, text] of [
